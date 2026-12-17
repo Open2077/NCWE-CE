@@ -379,7 +379,12 @@ public sealed partial class GameArchiveIndex
 
     // --- Template families ------------------------------------------------------------------
 
-    private static readonly string[] HiddenTemplates = ["invisible", "blackwall", "silverhand", "cloak", "hud_", "gi_visible", "particles_", "fillable_fluid", "vehicle_destr", "proxy_ad"];
+    private static readonly string[] HiddenTemplates = ["invisible", "blackwall", "silverhand", "cloak", "hud_", "gi_visible", "particles_", "fillable_fluid", "proxy_ad"];
+    // What a template stands for before its parameters are read: layers blended through a mask
+    // (vehicle_destr_blendshape.mt is the body of every vehicle: the same layers, with the blend
+    // shapes of its damage), or nothing to draw.
+    public static bool IsLayeredTemplate(string template) => template.Contains("multilayered") || template.Contains("vehicle_destr_blendshape");
+    public static bool IsHiddenTemplate(string template) => !IsLayeredTemplate(template) && HiddenTemplates.Any(template.Contains);
     private static readonly string[] EmissiveTemplates = ["neon_tubes", "signages", "parallaxscreen", "television_ad", "hologram", "neon_parallax", "diode_pavements", "animated_ceiling"];
 
     // cutUnmasked: an instance that is not masked still cuts at the threshold it carries (road bakes).
@@ -387,14 +392,50 @@ public sealed partial class GameArchiveIndex
     {
         string t = chain.Template; var v = chain.Values;
         if (t.Length == 0) return null;
-        if (t.Contains("multilayered"))
+        // (Vehicle bodies once stood among the hidden templates: the shuttle hung in the space
+        // exhibition, made of a vehicle's parts, was not drawn.)
+        if (IsLayeredTemplate(t))
         {
             // Terrain cells: their UVs come from the position.
             var layered = Multilayer(v);
             // Their tint (BaseColor, a colour map over the cell) multiplies the layers.
             return layered is not null && t.Contains("terrain") && V4(v, "UVGenScaleOffset") is { } generated ? layered with { GeneratedUv = generated, BaseColor = Tex(v, "BaseColor") } : layered;
         }
-        if (HiddenTemplates.Any(t.Contains)) return new(key, SurfaceKind.Hidden);
+        if (IsHiddenTemplate(t)) return new(key, SurfaceKind.Hidden);
+        // The Earth seen from the orbital station, its moon and the stars around them. Their pictures
+        // are their templates' own values, which the instances do not set again: read as plain
+        // standard surfaces they were grey spheres.
+        // - The halo is a shell half as large again as the globe, on which the game draws the air
+        //   around a radius it is given; the city lights are added to the night side. Neither is a surface.
+        if (t.Contains("earth_globe_atmosphere") || t.Contains("earth_globe_lights")) return new(key, SurfaceKind.Hidden);
+        if (t.Contains("earth_globe"))
+        {
+            var defaults = TemplateDefaults(t);
+            ulong Picture(string name) => Tex(v, name) is var own and not 0 ? own : Tex(defaults, name);
+            float P(string name, float fallback) => F(v, name, F(defaults, name, fallback));
+            // Seas shine and the land does not: the water mask (white on water) stands for the roughness.
+            const float land = .85f;
+            return new(key, SurfaceKind.Standard)
+            {
+                Backdrop = true, BaseColor = Picture("BaseColor"), Normal = Picture("Normal"), NormalStrength = P("NormalStrength", .4f),
+                Roughness = Picture("WaterMask"), RoughnessScale = Math.Clamp(P("OceanRoughness", .2f), .05f, 1) - land, RoughnessBias = land,
+                Clouds = Picture("Clouds"), Opacity = Math.Clamp(P("CloudIntensity", 1), 0, 1)
+            };
+        }
+        if (t.Contains("starfield"))
+        {
+            // The band of the galaxy is its picture; the stars themselves are a cube map of the engine, not drawn here.
+            // The picture is four times as wide as high: all the way round, 45 degrees either side of
+            // the sphere's equator (the Magellanic Clouds lie where they should), black beyond.
+            var defaults = TemplateDefaults(t);
+            ulong galaxy = Tex(v, "Galaxy") is var own and not 0 ? own : Tex(defaults, "Galaxy");
+            return new(key, SurfaceKind.Emissive)
+            {
+                Backdrop = true, BaseColor = galaxy, UvTransform = new(1, 2, 0, -.5f), EmissiveColor = Vector3.One,
+                // At the station's 0.5 the picture shows at about its own values.
+                EmissiveIntensity = Math.Clamp(F(v, "GalaxyIntensity", F(defaults, "GalaxyIntensity", 1)) * 1.5f, .2f, 4)
+            };
+        }
         if (t.Contains("water"))
         {
             // Bright scattering (pools) lets the bottom show; the dark ocean is nearly opaque.
@@ -594,19 +635,52 @@ public sealed partial class GameArchiveIndex
 
     // --- Textures and masks ---------------------------------------------------------------------
 
+    // Textures and masks read before come from this cache (set by the host) instead of a WolvenKit parse.
+    public TextureDiskCache? TextureCache { get; set; }
+
+    // The cache key of a texture or mask held by an archive entry (its own, or the mesh file that embeds it).
+    private string? TextureKey(ulong texture, ulong holder, int maximumSize, bool mask)
+        => TextureCache is not null && PerfSwitches.On("texture-cache") && Provenance(holder).EntrySha1 is { Length: 40 } sha ? TextureDiskCache.Key(texture, sha, maximumSize, mask) : null;
+
     public Task<TextureData?> ReadTextureAsync(ulong hash, int maximumSize, CancellationToken cancellation = default) => Task.Run(() =>
     {
         // The user's own decal pictures first (their hashes are under ncwe\decals, never the game's).
         if (!_entries.ContainsKey(hash) && Decals?.Texture(hash, maximumSize) is { } own) return own;
+        if (!_entries.ContainsKey(hash) && Vfx?.Texture(hash, maximumSize) is { } effectPicture) return effectPicture;
         // A texture kept in a mesh's own file.
         if (!_entries.ContainsKey(hash) && _embeddedTextures.TryGetValue(hash, out ulong holder))
-            try { return WithResource(holder, file => file.EmbeddedFiles.FirstOrDefault(e => e.FileName.GetRedHash() == hash)?.Content is CBitmapTexture kept ? TextureMips(kept, maximumSize) : null); }
+        {
+            string? kept = TextureKey(hash, holder, maximumSize, mask: false);
+            if (kept is not null && TextureCache!.ReadTexture(kept) is { } stored) return stored;
+            try
+            {
+                var embedded = WithResource(holder, file => file.EmbeddedFiles.FirstOrDefault(e => e.FileName.GetRedHash() == hash)?.Content is CBitmapTexture inside ? TextureMips(inside, maximumSize) : null);
+                if (kept is not null && embedded is not null) TextureCache!.Store(kept, embedded);
+                return embedded;
+            }
             catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException or InvalidCastException or ArgumentException) { return null; }
-        try { return WithResource(hash, file => file.RootChunk is CBitmapTexture texture ? TextureMips(texture, maximumSize) : null); }
+        }
+        string? key = _entries.ContainsKey(hash) ? TextureKey(hash, hash, maximumSize, mask: false) : null;
+        if (key is not null && TextureCache!.ReadTexture(key) is { } cached) return cached;
+        try
+        {
+            var read = WithResource(hash, file => file.RootChunk is CBitmapTexture texture ? TextureMips(texture, maximumSize) : null);
+            if (key is not null && read is not null) TextureCache!.Store(key, read);
+            return read;
+        }
         catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException or InvalidCastException or ArgumentException) { return null; }
     }, cancellation);
 
     public Task<MaskData?> ReadMaskAsync(ulong hash, int maximumSize, CancellationToken cancellation = default) => Task.Run(() =>
+    {
+        string? key = _entries.ContainsKey(hash) ? TextureKey(hash, hash, maximumSize, mask: true) : null;
+        if (key is not null && TextureCache!.ReadMask(key) is { } cached) return cached;
+        var decoded = DecodeMask(hash, maximumSize);
+        if (key is not null && decoded is not null) TextureCache!.Store(key, decoded);
+        return decoded;
+    }, cancellation);
+
+    private MaskData? DecodeMask(ulong hash, int maximumSize)
     {
         try
         {
@@ -622,7 +696,7 @@ public sealed partial class GameArchiveIndex
             });
         }
         catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException or InvalidCastException or ArgumentException) { return null; }
-    }, cancellation);
+    }
 
     // The bytes from one row (of pixels, or of 4x4 blocks) to the next in a stored level. Some
     // textures declare garbage there (1024 px multilayer colour textures say 2,042,520,512): a

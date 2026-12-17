@@ -13,7 +13,8 @@ namespace NCWE.Studio.Session;
 //   served under depot paths of their own, prepared as the material uses them (a channel of a
 //   roughness map, a normal map's green flipped) and with their mips.
 // partSlots: the slots of drawables the index does not know (meshes edited in place), else null.
-internal sealed class ProjectMaterialSource(IMaterialSource inner, GameArchiveIndex index, Func<ulong, IReadOnlyDictionary<string, string[]>?>? partSlots = null) : IMaterialSource
+// own: the surface of a custom mesh from its own materials (those that glow), else null.
+internal sealed class ProjectMaterialSource(IMaterialSource inner, GameArchiveIndex index, Func<ulong, IReadOnlyDictionary<string, string[]>?>? partSlots = null, Func<ulong, MeshSurface?>? own = null) : IMaterialSource
 {
     public sealed record Dressing(ulong Base, IReadOnlyDictionary<string, SurfaceMaterial?> Slots, MeshAsset? Custom);
     private sealed record OwnTexture(string File, Func<RgbaImage, RgbaImage> Prepare, bool Srgb);
@@ -34,7 +35,12 @@ internal sealed class ProjectMaterialSource(IMaterialSource inner, GameArchiveIn
 
     public async Task<MeshSurface?> ReadSurfaceAsync(ulong mesh, CancellationToken cancellation)
     {
-        if (!_dressings.TryGetValue(mesh, out var dressing)) return await inner.ReadSurfaceAsync(mesh, cancellation).ConfigureAwait(false);
+        if (!_dressings.TryGetValue(mesh, out var dressing))
+        {
+            // An imported model's glowing materials are drawn as the game will draw them (a flat colour cannot glow).
+            if (own is not null && await Task.Run(() => own(mesh), cancellation).ConfigureAwait(false) is { } surface) return surface;
+            return await inner.ReadSurfaceAsync(mesh, cancellation).ConfigureAwait(false);
+        }
         var basis = dressing.Custom is { } custom ? CustomSurface(dressing.Base, custom) : await inner.ReadSurfaceAsync(dressing.Base, cancellation).ConfigureAwait(false);
         if (basis is null) return null;
         var slots = await Task.Run(() => partSlots?.Invoke(dressing.Base) ?? index.PartSlots(dressing.Base), cancellation).ConfigureAwait(false);

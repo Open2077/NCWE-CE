@@ -142,6 +142,14 @@ public static class NeighborhoodPolicy
     public static SectorSnapshot Variant(SectorSnapshot sector, StreamingDescriptor descriptor, VariantSelection selection)
     {
         var enabled = EnabledRanges(sector, descriptor, selection);
+        // A stand-in that only a chosen variant switches on (the base game's proxies of Dogtown,
+        // which the game keeps off beside Phantom Liberty's own) has no near-hide distance and
+        // stands for no node: it would cover the detailed place it is shown with, at any distance.
+        // It makes way near the camera like the sector's other proxies.
+        var added = selection.SameAs(VariantSelection.Default) ? null : enabled.Except(EnabledRanges(sector, descriptor, VariantSelection.Default)).ToHashSet();
+        float standInHide = added is { Count: > 0 } ? StandInHideDistance(sector) : 0;
+        SourcePlacement Shown(SourcePlacement p) => standInHide > 0 && p.NearHideDistance <= 0 && added!.Contains(p.RangeIndex) && IsDistantProxy(p)
+            ? p with { NearHideDistance = standInHide } : p;
         // Quest-prefab placements (street doors, devices, shop props) are streamed like the rest:
         // the game shows them by default; quests only address them. They stay read-only (doors
         // excepted) at conversion.
@@ -149,10 +157,24 @@ public static class NeighborhoodPolicy
         int Range(int placement) { int range = 0; for (int i = 0; i < starts.Length && starts[i] <= placement; i++) range = i; return range; }
         return sector with
         {
-            Placements = sector.Placements.Where(p => enabled.Contains(p.RangeIndex)).ToImmutableArray(),
+            Placements = sector.Placements.Where(p => enabled.Contains(p.RangeIndex)).Select(Shown).ToImmutableArray(),
             CollisionActors = sector.CollisionActors.IsDefaultOrEmpty ? sector.CollisionActors
                 : sector.CollisionActors.Where(a => enabled.Contains(Range(a.PlacementIndex))).ToImmutableArray()
         };
+    }
+
+    // Distant proxy representations (not an entity's own proxy, nor a road's, which is the road).
+    private static bool IsDistantProxy(SourcePlacement p) => p.Source.NodeType.EndsWith("ProxyMeshNode", StringComparison.Ordinal)
+        && p.Source.NodeType is not ("worldEntityProxyMeshNode" or "worldRoadProxyMeshNode");
+
+    // The distance at which a variant's stand-in hides: the largest near-hide distance of the
+    // sector's own proxies (they are of one level), or this when it has none.
+    public const float StandInHideFallback = 200;
+    private static float StandInHideDistance(SectorSnapshot sector)
+    {
+        float most = 0;
+        foreach (var p in sector.Placements) if (IsDistantProxy(p)) most = Math.Max(most, p.NearHideDistance);
+        return most > 0 ? most : StandInHideFallback;
     }
 
     // What this sector keeps off as the game starts: each variant with the box and the count of
@@ -210,7 +232,9 @@ public sealed record StreamingMetrics(long Revision, long Generation, int Desire
 public sealed class NeighborhoodStreamer
 {
     // Used is refreshed in place on every request pass (a record copy per wanted mesh was thousands of allocations).
-    private sealed class CachedMesh(MeshAsset asset, long used) { public MeshAsset Asset { get; } = asset; public long Used = used; }
+    // Bytes: the mesh's size, measured once (MeshAsset.CpuBytes looks it up in a weak table on every call,
+    // and the drawable set is walked whole several times a second while the world streams in).
+    private sealed class CachedMesh(MeshAsset asset, long used) { public MeshAsset Asset { get; } = asset; public long Used = used; public long Bytes { get; } = asset.CpuBytes; }
     private sealed record Work(bool Mesh, ulong Hash, long Allowance, CancellationTokenSource Cancellation, Task<Outcome> Task);
     private sealed record Outcome(SectorSnapshot? Sector = null, MeshAsset? Mesh = null, string? Error = null, bool Cancelled = false,
         (ulong Mesh, Bounds3 Box)[]? Summary = null, long DecodedBytes = 0, ImmutableArray<VariantContent> Off = default);
@@ -249,8 +273,8 @@ public sealed class NeighborhoodStreamer
         {
             long bytes = 0;
             foreach (var h in _wantedMeshes)
-                if (_cache.TryGetValue(h, out var entry) && bytes + entry.Asset.CpuBytes <= Budgets.GpuBytes)
-                { bytes += entry.Asset.CpuBytes; yield return new(h, entry.Asset); }
+                if (_cache.TryGetValue(h, out var entry) && bytes + entry.Bytes <= Budgets.GpuBytes)
+                { bytes += entry.Bytes; yield return new(h, entry.Asset); }
         }
     }
     private long SectorBytes => _sectorBytes;
@@ -262,16 +286,34 @@ public sealed class NeighborhoodStreamer
     {
         get
         {
-            if (_gpuRevision != _revision) { _gpuReserved = DrawableMeshes.Sum(m => m.Value.CpuBytes); _gpuRevision = _revision; }
+            // The drawable set moves with the mesh set (MeshRevision), not with every sector that arrives:
+            // summing it again at each arrival was most of Advance's cost while new ground streamed in.
+            if (_gpuRevision != _meshRevision)
+            {
+                long bytes = 0;
+                foreach (var h in _wantedMeshes) if (_cache.TryGetValue(h, out var entry) && bytes + entry.Bytes <= Budgets.GpuBytes) bytes += entry.Bytes;
+                _gpuReserved = bytes; _gpuRevision = _meshRevision;
+            }
             return _gpuReserved;
         }
     }
     private int MissingMeshes => _wantedMeshes.Count(h => !_cache.ContainsKey(h) && !_errors.ContainsKey((true, h)));
-    public StreamingMetrics Metrics => new(_revision, _generation, _desired.Length, _sectors.Count,
-        _desired.Count(d => !_sectors.ContainsKey(d.Sector.Hash) && !_errors.ContainsKey((false, d.Sector.Hash))),
-        _pendingMeshes.Count, Math.Max(0, MissingMeshes - _pendingMeshes.Count), _work.Count,
-        SectorBytes, MeshBytes, _work.Count == 0 ? 0 : Budgets.WorkerReservationBytes, GpuReserved,
-        _cache.Count, _completed, _cancelled, _stale, _evicted, _errors.Count);
+    // Counted once per Advance (it walks the wanted lists): the interface and the profilers ask more often.
+    private (long Tick, long Revision, int Work, int Pending, int Errors, StreamingMetrics Value)? _metrics;
+    public StreamingMetrics Metrics
+    {
+        get
+        {
+            if (_metrics is { } known && known.Tick == _tick && known.Revision == _revision && known.Work == _work.Count && known.Pending == _pendingMeshes.Count && known.Errors == _errors.Count) return known.Value;
+            var value = new StreamingMetrics(_revision, _generation, _desired.Length, _sectors.Count,
+                _desired.Count(d => !_sectors.ContainsKey(d.Sector.Hash) && !_errors.ContainsKey((false, d.Sector.Hash))),
+                _pendingMeshes.Count, Math.Max(0, MissingMeshes - _pendingMeshes.Count), _work.Count,
+                SectorBytes, MeshBytes, _work.Count == 0 ? 0 : Budgets.WorkerReservationBytes, GpuReserved,
+                _cache.Count, _completed, _cancelled, _stale, _evicted, _errors.Count);
+            _metrics = (_tick, _revision, _work.Count, _pendingMeshes.Count, _errors.Count, value);
+            return value;
+        }
+    }
 
     public NeighborhoodStreamer(IStreamingSource source, StreamingBudgets budgets)
     { budgets.Validate(); _source = source; Budgets = budgets; }
@@ -298,7 +340,7 @@ public sealed class NeighborhoodStreamer
     // and its error forgotten, so it is read again while it is wanted.
     public void Invalidate(ulong hash)
     {
-        if (_cache.Remove(hash, out var cached)) _meshBytes -= cached.Asset.CpuBytes;
+        if (_cache.Remove(hash, out var cached)) _meshBytes -= cached.Bytes;
         _errors.Remove((true, hash)); _budgetErrors.Remove((true, hash));
         foreach (var work in _work) if (work.Mesh && work.Hash == hash) work.Cancellation.Cancel();
         _revision++; _meshRevision++;
@@ -409,6 +451,7 @@ public sealed class NeighborhoodStreamer
         }
         finally { _deferRefresh = false; }
         if (sectorArrived) RefreshMeshRequests();
+        if (MemoryPressure && _tick >= _nextPressureEviction) { _nextPressureEviction = _tick + 240; EvictUnderPressure(); }
         if (_work.Count >= Budgets.MaximumWorkers) return;
         EvictUnused(Budgets.MaximumMeshBytes + Budgets.MaximumSectorBytes);
         foreach (var (key, previous) in _budgetErrors.ToArray())
@@ -479,12 +522,12 @@ public sealed class NeighborhoodStreamer
             }
             else
             {
-                if (_cache.TryGetValue(work.Hash, out var replaced)) _meshBytes -= replaced.Asset.CpuBytes;
+                if (_cache.TryGetValue(work.Hash, out var replaced)) _meshBytes -= replaced.Bytes;
                 long gpu = GpuReserved;
                 _cache[work.Hash] = new(mesh, _tick); _meshBytes += mesh.CpuBytes; _completed++; _revision++; _meshRevision++;
                 // A wanted mesh admitted under the GPU check extends the drawable set; keep the
                 // cached sum current instead of rescanning the wanted list per completion.
-                if (replaced is null) { _gpuReserved = gpu + mesh.CpuBytes; _gpuRevision = _revision; }
+                if (replaced is null) { _gpuReserved = gpu + mesh.CpuBytes; _gpuRevision = _meshRevision; }
             }
         }
     }
@@ -515,6 +558,22 @@ public sealed class NeighborhoodStreamer
         return boxes.Select(b => (b.Key, new Bounds3(b.Value.Min, b.Value.Max))).ToArray();
     }
 
+    // The machine is short of memory (the caller says so): the meshes no resident sector uses, kept
+    // for a quick return, leave the cache, the least recently used first. Without it they stay until
+    // the budget is reached (several gigabytes after a long session). They are not drawn, so the
+    // drawable set does not change; they are read again from the disk cache if the camera comes back.
+    public bool MemoryPressure { get; set; }
+    private long _nextPressureEviction;
+    private void EvictUnderPressure()
+    {
+        int count = 0;
+        foreach (var entry in _cache.Where(e => !_wantedSet.Contains(e.Key) && e.Value.Used < _tick - 600).OrderBy(e => e.Value.Used).Take(4000).ToArray())
+        {
+            _cache.Remove(entry.Key); _meshBytes -= entry.Value.Bytes; count++;
+        }
+        if (count != 0) { _evicted += count; _revision++; }
+    }
+
     private void EvictUnused(long reserve)
     {
         long meshBytes = MeshBytes;
@@ -523,7 +582,7 @@ public sealed class NeighborhoodStreamer
         foreach (var entry in _cache.Where(e => !wanted.Contains(e.Key)).OrderBy(e => e.Value.Used).ToArray())
         {
             if (meshBytes + SectorBytes + reserve <= Budgets.CpuBytes - Budgets.WorkerReservationBytes) break;
-            _cache.Remove(entry.Key); meshBytes -= entry.Value.Asset.CpuBytes; _meshBytes -= entry.Value.Asset.CpuBytes; _evicted++; _revision++; _meshRevision++;
+            _cache.Remove(entry.Key); meshBytes -= entry.Value.Bytes; _meshBytes -= entry.Value.Bytes; _evicted++; _revision++; _meshRevision++;
         }
     }
 

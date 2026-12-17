@@ -25,7 +25,15 @@ internal sealed partial class StudioSession : IDisposable
     private Task _streamStop = Task.CompletedTask;
     private long _streamRevision = -1, _publishedRevision = -1;
     private double _nextPlan, _nextPublish;
-    private bool _sceneDirty = true;
+    // Whatever makes the scene dirty marks the project's own drawing (PublishInstances' "rest" group) to be made
+    // again at once. The streaming pass takes its mark back: what streams in only concerns that group through the
+    // meshes and sectors it waits for, and it is then made again twice a second at most. It was made again at every
+    // arrival, five times a second in flight: 4,000 objects of the project given new places on the card each time.
+    private bool _sceneDirtyFlag = true, _restDirty = true, _restStale;
+    private double _restBuiltAt = double.NegativeInfinity;
+    private object? _restChanges;
+    private readonly bool _restThrottle = PerfSwitches.On("rest-throttle");
+    private bool _sceneDirty { get => _sceneDirtyFlag; set { _sceneDirtyFlag = value; if (value) _restDirty = true; } }
     private ScenePlacement? _selected;
     private long _selectedRevision = -1;
     private string? _selectedFor;
@@ -46,7 +54,8 @@ internal sealed partial class StudioSession : IDisposable
     public string? SelectedId { get; private set; }
     public IReadOnlyDictionary<ulong, MeshAsset> Assets => _assets;
     public IReadOnlyDictionary<ulong, string> AssetErrors => _assetErrors;
-    public StreamingMetrics? StreamMetrics => _streamer?.Metrics;
+    // The sectors that wait to be attached count as pending: the world is not all there before.
+    public StreamingMetrics? StreamMetrics => _streamer?.Metrics is { } m ? _attachWaiting > 0 ? m with { PendingSectors = m.PendingSectors + _attachWaiting } : m : null;
     public object? StreamerInspection => _streamer?.Inspect();
     public StreamingBudgets? Budgets => _streamer?.Budgets;
     public long CacheHits => _source?.CacheHits ?? 0;
@@ -129,17 +138,20 @@ internal sealed partial class StudioSession : IDisposable
             var catalog = await candidate.LoadWorldCatalogCachedAsync(world.Hash, new SnapshotCache(Path.Combine(StudioSettings.StateDirectory, "Cache", "Catalog-v1")),
                 new Progress<string>(SetStatus), _shutdown.Token);
             _renderer.MaterialSource = null; _renderer.ResetMaterials();
-            Index?.Dispose(); Index = candidate; candidate = null;
-            Index.Custom = CustomMeshes; Index.Decals = CustomDecals;
+            StopPuppets(); Index?.Dispose(); Index = candidate; candidate = null;
+            Index.Custom = CustomMeshes; Index.Decals = CustomDecals; Index.Vfx = new NCWE.Formats.Fx.VfxLibrarySource(Vfx);
             // Surfaces of game materials, once read, come from the disk (a quarter of the mesh cache's room).
             var cacheFolder = Path.Combine(StudioSettings.StateDirectory, "Cache");
             Index.SurfaceCache = new SurfaceDiskCache(Path.Combine(cacheFolder, "Surfaces"), Math.Clamp(DiskCacheBudget(cacheFolder) / 4, 1L << 30, 6L << 30));
+            // Their textures and layer masks too, at the size they are shown at (as much room as the meshes' at most).
+            Index.TextureCache = new TextureDiskCache(Path.Combine(cacheFolder, "Textures"), Math.Clamp(DiskCacheBudget(cacheFolder), 4L << 30, 24L << 30));
             _renderer.MaterialSource = DressedMaterials(EditedMaterials(TerrainMaterials(new ArchiveMaterialSource(Index))));
             // Meshes of mesh particles (debris), read as they come into view.
             var particleIndex = Index;
             _renderer.ParticleMeshSource = async hash => particleIndex.Find(hash) is null ? null : await particleIndex.ReadMeshConcurrentAsync(hash, default, 64L << 20);
             _effects.Clear(); _effectPreview = null;
             ResetTerrain();
+            ResetNavigation();
             Catalog = catalog; Spatial = new(catalog.Descriptors);
             Hold = LoadingHold.Follow; _held = []; _lastDesired = []; HoldLoading = HoldOutside = false; HoldLeftOut = 0;
             Settings.Game = path; Settings.Save();
@@ -281,34 +293,68 @@ internal sealed partial class StudioSession : IDisposable
             _streamer.Advance();
             AdvanceMilliseconds = watch.Elapsed.TotalMilliseconds; FrameProfile.Record("advance", AdvanceMilliseconds);
             RequestDoorSurfaces(now);
+            // Door sectors that wait to be drawn with their textured meshes: a few per publish, ten times a second.
+            if (_doorRebuildQueue.Count != 0 && now >= _nextDoorRebuild) { bool rest = _restDirty; _sceneDirty = true; _restDirty = rest; _nextDoorRebuild = now + .1; }
+            if (now >= _nextPressureCheck)
+            {
+                _nextPressureCheck = now + 1;
+                _streamer.MemoryPressure = _evictUnderPressure && SystemMemory.Load() >= .88;
+            }
             if ((_streamer.Revision != _streamRevision || _bendArrived) && now >= _nextPublish)
             {
                 watch.Restart();
                 _bendArrived = false;
+                // Sectors that left, a few at a time too (the rest at the next pass).
+                int evictedSectors = 0, leaving = 0;
                 foreach (var hash in _streamedSectors.Where(h => !_streamer.Sectors.ContainsKey(h)).ToArray())
-                { Document.Evict(hash); _streamedSectors.Remove(hash); }
+                {
+                    if (_attachBudget && evictedSectors >= AttachSectors) { leaving++; continue; }
+                    Document.Evict(hash); _streamedSectors.Remove(hash); evictedSectors++;
+                }
                 // A streamed sector missing from the document (replaced by an opened project while it
                 // arrived) is attached again rather than staying invisible until evicted.
+                // A few sectors at a time: twenty to forty arrive together while flying, and attached
+                // in one go they held the frame for 40 to 90 ms (their drawing is built and given its
+                // place on the card in the same tick). The rest follows within a few frames.
+                int attachedSectors = 0, attachedPlacements = 0, waiting = 0;
                 foreach (var (hash, sector) in _streamer.Sectors)
-                    if (_streamedSectors.Add(hash) || !Document.ResidentSectors.ContainsKey(hash)) Document.Attach(sector, remember: false);
+                {
+                    if (_streamedSectors.Contains(hash) && Document.ResidentSectors.ContainsKey(hash)) continue;
+                    if (_attachBudget && attachedSectors > 0 && (attachedSectors >= AttachSectors || attachedPlacements >= AttachPlacements)) { waiting++; continue; }
+                    _streamedSectors.Add(hash); Document.Attach(sector, remember: false);
+                    attachedSectors++; attachedPlacements += sector.Placements.Length;
+                }
+                _attachWaiting = waiting;
                 var part = System.Diagnostics.Stopwatch.StartNew();
                 // The drawable mesh set only changes with mesh arrivals/evictions, not sectors.
-                bool meshesChanged = _streamer.MeshRevision != _meshRevision;
+                bool meshesChanged = _streamer.MeshRevision != _meshRevision, wholeTable = false;
                 if (meshesChanged)
                 {
-                    _assets.Clear(); _assets[0] = SyntheticMesh.Cube(); _bendedInAssets.Clear();
-                    foreach (var (hash, mesh) in _streamer.DrawableMeshes) _assets.Add(hash, mesh);
+                    // The meshes that came and went since the last time, not the whole table again
+                    // (20,000 meshes, several times a second while new ground streams in). The whole
+                    // table is still made again now and then: what other sources added goes with it.
+                    wholeTable = !PerfSwitches.On("asset-diff") || now >= _assetsWholeAt + 20 || !SyncStreamedAssets();
+                    if (wholeTable)
+                    {
+                        FrameProfile.Record("att.n.whole", 1);
+                        _assets.Clear(); _assets[0] = SyntheticMesh.Cube(); _bendedInAssets.Clear(); _streamedAssets.Clear();
+                        foreach (var (hash, mesh) in _streamer.DrawableMeshes) { _assets.Add(hash, mesh); _streamedAssets.Add(hash); }
+                        _assetsWholeAt = now;
+                    }
                     _meshRevision = _streamer.MeshRevision;
                 }
                 FrameProfile.Record("att.assets", part.Elapsed.TotalMilliseconds); part.Restart();
                 bool bendedChanged = AddBendedAssets() | AddRoadAssets() | AddDoorSurfaceAssets() | AddTerrainAssets() | AddEditedAssets() | AddDressedAssets();
                 FrameProfile.Record("att.bend", part.Elapsed.TotalMilliseconds); part.Restart();
-                if (meshesChanged || bendedChanged) SetWorldAssets();
-                _sceneDirty = true;
+                // The streamed meshes alone changed, and which ones is known: the renderer is told so.
+                if (_worldDelta && meshesChanged && !wholeTable && !bendedChanged) SetWorldAssetsDelta();
+                else if (meshesChanged || bendedChanged) SetWorldAssets();
+                { bool rest = _restDirty; _sceneDirty = true; _restDirty = rest; }
                 FrameProfile.Record("att.setworld", part.Elapsed.TotalMilliseconds);
-                _streamRevision = _streamer.Revision;
-                // Coalesce bursts of arrivals into a few publications per second.
-                _nextPublish = now + .2;
+                // Sectors still waiting: this pass runs again shortly. Otherwise bursts of arrivals
+                // are gathered into a few publications per second.
+                _streamRevision = waiting + leaving > 0 ? -1 : _streamer.Revision;
+                _nextPublish = now + (waiting + leaving > 0 ? .03 : .2);
                 AttachMilliseconds = watch.Elapsed.TotalMilliseconds; FrameProfile.Record("attach", AttachMilliseconds);
             }
             if (_streamer.Errors.Count != _assetErrorCount)
@@ -323,9 +369,14 @@ internal sealed partial class StudioSession : IDisposable
         AutoPreflight(now);
         UpdateRoadAssets(now);
         UpdateTerrain(now);
+        UpdateNavigation(now);
         UpdateElevators();
         UpdateMeshEdits();
         UpdateMaterialDressing();
+        EnsurePopulationVisuals();
+        UpdatePuppet(now);
+        // The project's own drawing left as it was by a streaming publish: made again once its half second is over.
+        if (_restStale && now >= _restBuiltAt + .5) { _restStale = false; _sceneDirty = true; }
         watch.Restart();
         if (PublishInstances()) { PublishMilliseconds = watch.Elapsed.TotalMilliseconds; FrameProfile.Record("publish", PublishMilliseconds); }
         BuildOverlays();
@@ -377,13 +428,48 @@ internal sealed partial class StudioSession : IDisposable
         public HashSet<Core.Terrain.TerrainCell>? FoliageCells;
     }
     // A marker node (light, sound, effect, decal, collision) at its current view-space position.
-    internal readonly record struct MarkerEntry(string Id, Vector3 Position, DebugMarker Marker, bool Editable, ElementProperties? Properties = null, Quaternion Rotation = default);
+    // Scale: kept for the zones, drawn by their outline under the node's whole transform.
+    internal readonly record struct MarkerEntry(string Id, Vector3 Position, DebugMarker Marker, bool Editable, ElementProperties? Properties = null, Quaternion Rotation = default, Vector3 Scale = default);
     private readonly Dictionary<ulong, SectorRender> _sectorRender = [];
     private HashSet<ulong> _publishedDrawable = [];
     // Bumped when the drawable set changed; _assetsVersion when the renderer's mesh table was
     // given a changed _assets (SetWorldAssets).
     private long _drawableVersion, _assetsVersion, _publishedAssetsVersion = -1;
-    private void SetWorldAssets() { _renderer.SetWorld(_assets); _assetsVersion++; }
+    private void SetWorldAssets() { _renderer.SetWorld(_assets); _assetsVersion++; _drawableWhole = true; _drawableCame.Clear(); _drawableGone.Clear(); }
+    private void SetWorldAssetsDelta()
+    {
+        if (_assetsAdded.Count == 0 && _assetsRemoved.Count == 0) return;
+        _renderer.UpdateWorld(_assets, _assetsRemoved, _assetsAdded); _assetsVersion++;
+        _drawableCame.AddRange(_assetsAdded); _drawableGone.AddRange(_assetsRemoved);
+    }
+    private readonly bool _worldDelta = PerfSwitches.On("world-delta"), _attachBudget = PerfSwitches.On("attach-budget");
+    // Sectors the streamer holds that are not in the document yet (see Tick).
+    private int _attachWaiting;
+    private static readonly int AttachSectors = int.TryParse(Environment.GetEnvironmentVariable("NCWE_ATTACH_SECTORS"), out int sectors) && sectors > 0 ? sectors : 8;
+    private static readonly int AttachPlacements = int.TryParse(Environment.GetEnvironmentVariable("NCWE_ATTACH_PLACEMENTS"), out int placements) && placements > 0 ? placements : 12000;
+    // What SyncStreamedAssets changed in the table, and what the next publish has to take in.
+    private readonly List<ulong> _assetsAdded = [], _assetsRemoved = [], _drawableCame = [], _drawableGone = [];
+    private bool _drawableWhole = true;
+
+    // The streamed meshes of the asset table brought in line with the streamer's drawable set.
+    // False when a mesh was replaced by another reading of itself (or stands under another
+    // source's key): the caller makes the table again, as before.
+    private HashSet<ulong> _streamedAssets = [], _streamedSpare = [];
+    private double _assetsWholeAt = double.NegativeInfinity;
+    private bool SyncStreamedAssets()
+    {
+        var next = _streamedSpare; next.Clear();
+        _assetsAdded.Clear(); _assetsRemoved.Clear();
+        foreach (var (hash, mesh) in _streamer!.DrawableMeshes)
+        {
+            next.Add(hash);
+            if (_assets.TryGetValue(hash, out var current)) { if (!ReferenceEquals(current, mesh)) return false; }
+            else { _assets.Add(hash, mesh); _assetsAdded.Add(hash); }
+        }
+        foreach (ulong hash in _streamedAssets) if (!next.Contains(hash) && _assets.Remove(hash)) _assetsRemoved.Add(hash);
+        _streamedSpare = _streamedAssets; _streamedAssets = next;
+        return true;
+    }
     private List<RenderGroupSet> _publishSpare = [];
     private RenderGroupSet? _restSet;
     private object? _publishedEdits;
@@ -411,13 +497,26 @@ internal sealed partial class StudioSession : IDisposable
             // only when one of their meshes came or went.
             if (_assetsVersion != _publishedAssetsVersion)
             {
-                var drawable = _assets.Keys.ToHashSet();
-                // A mesh that left the drawable set may come back with different bounds.
-                var lost = _publishedDrawable.Where(h => !drawable.Contains(h)).ToHashSet();
+                HashSet<ulong> lost, changed;
+                if (_drawableWhole)
+                {
+                    var drawable = _assets.Keys.ToHashSet();
+                    // A mesh that left the drawable set may come back with different bounds.
+                    lost = _publishedDrawable.Where(h => !drawable.Contains(h)).ToHashSet();
+                    changed = [.. lost]; changed.UnionWith(drawable.Where(h => !_publishedDrawable.Contains(h)));
+                    _publishedDrawable = drawable;
+                }
+                else
+                {
+                    // Only what came and went since the last publish (the whole table was copied each time).
+                    lost = []; changed = [];
+                    foreach (ulong hash in _drawableGone) if (!_assets.ContainsKey(hash) && _publishedDrawable.Remove(hash)) { lost.Add(hash); changed.Add(hash); }
+                    foreach (ulong hash in _drawableCame) if (_assets.ContainsKey(hash) && _publishedDrawable.Add(hash)) changed.Add(hash);
+                }
+                _drawableWhole = false; _drawableCame.Clear(); _drawableGone.Clear();
                 if (lost.Count != 0) foreach (var entry in _sectorRender.Values) foreach (var hash in lost) entry.Groups.Remove(hash);
-                var changed = lost; changed.UnionWith(drawable.Where(h => !_publishedDrawable.Contains(h)));
                 long previous = _drawableVersion;
-                _publishedDrawable = drawable; _publishedAssetsVersion = _assetsVersion;
+                _publishedAssetsVersion = _assetsVersion;
                 if (changed.Count != 0)
                 {
                     _drawableVersion++;
@@ -465,8 +564,37 @@ internal sealed partial class StudioSession : IDisposable
             if (_publishedPlaceholders != _showPlaceholders) _sectorRender.Clear();
             if (_doorSurfacesBuilt != _doorSurfacesVersion)
             {
-                foreach (var (hash, entry) in _sectorRender.Where(e => e.Value.Markers.Any(m => m.Marker.Kind == "Door")).ToArray()) _sectorRender.Remove(hash);
+                // Only the sectors with a door that draw a mesh whose textured version just arrived:
+                // a door part waiting for it is drawn under its mesh's own key, and the sector's
+                // drawing only changes if it holds that key. Every sector with a door was built
+                // again at each arrival: a hundred sectors around a street, 170,000 objects given
+                // new places on the card, 90 to 170 ms, and doors get their textures one after the
+                // other as the camera comes near them.
+                var fresh = _doorSurfacesFresh;
+                bool Affected(SectorRender entry)
+                {
+                    bool door = false;
+                    foreach (var m in entry.Markers) if (m.Marker.Kind == "Door") { door = true; break; }
+                    if (!door || !_doorRebuildNarrow) return door;
+                    foreach (var (mesh, _) in fresh) if (entry.ByMesh.ContainsKey(mesh)) return true;
+                    return false;
+                }
+                // And a few at a time: twenty sectors around a door mesh that just arrived were still
+                // 70,000 objects given new places in one frame (90 to 115 ms in flight). A door keeps
+                // its plain look a moment longer.
+                foreach (var (hash, entry) in _sectorRender.Where(e => Affected(e.Value)).ToArray())
+                    if (_doorRebuildNarrow) _doorRebuildQueue.Add(hash); else _sectorRender.Remove(hash);
+                fresh.Clear();
                 _doorSurfacesBuilt = _doorSurfacesVersion;
+            }
+            if (_doorRebuildQueue.Count != 0)
+            {
+                int taken = 0;
+                foreach (ulong hash in _doorRebuildQueue.ToArray())
+                {
+                    _doorRebuildQueue.Remove(hash);
+                    if (_sectorRender.Remove(hash) && ++taken >= 3) break;
+                }
             }
             foreach (var hash in _sectorRender.Keys.Where(h => !Document.ResidentSectors.ContainsKey(h)).ToArray()) _sectorRender.Remove(hash);
             var build = System.Diagnostics.Stopwatch.StartNew();
@@ -482,6 +610,8 @@ internal sealed partial class StudioSession : IDisposable
             UiParallel.For(toBuild.Count, i => built[i] = BuildSector(toBuild[i].Sector, edits, hiddenNow, _sectorRender.GetValueOrDefault(toBuild[i].Hash)));
             for (int i = 0; i < built.Length; i++) _sectorRender[toBuild[i].Hash] = built[i];
             FrameProfile.Record("pub.build", build.Elapsed.TotalMilliseconds);
+            if (toBuild.Count != 0) FrameProfile.Record("pub.n.sectors", toBuild.Count);
+            if (dirtySectors.Count != 0) FrameProfile.Record("pub.n.dirty", dirtySectors.Count);
             _publishedEdits = edits; _publishedPlaceholders = _showPlaceholders;
         }
         // One set of groups per sector, kept while the sector's drawing is unchanged: the renderer
@@ -489,6 +619,7 @@ internal sealed partial class StudioSession : IDisposable
         // previous publish but one is reused.
         var sets = _publishSpare; sets.Clear();
         var isolated = _isolated;
+        int probeRedrawn = 0, probeGroups = 0, probeSets = 0;
         // Isolation: the sectors' own drawing is left out; isolated game objects join the dynamic group.
         if (isolated is null)
             foreach (var entry in _sectorRender.Values)
@@ -499,14 +630,15 @@ internal sealed partial class StudioSession : IDisposable
                     foreach (var (mesh, bucket) in entry.ByMesh)
                     {
                         if (!_assets.ContainsKey(mesh)) continue;
-                        if (!entry.Groups.TryGetValue(mesh, out var group)) entry.Groups[mesh] = group = new(bucket);
+                        if (!entry.Groups.TryGetValue(mesh, out var group)) { entry.Groups[mesh] = group = new(bucket); probeGroups++; }
                         drawn.Add(group);
                     }
-                    entry.Drawn = drawn.ToArray(); entry.DrawnVersion = _drawableVersion; entry.Set = null;
+                    entry.Drawn = drawn.ToArray(); entry.DrawnVersion = _drawableVersion; entry.Set = null; probeRedrawn++;
                 }
                 bool placeholders = _showPlaceholders && entry.Placeholders.Length != 0;
                 if (entry.Set is null || entry.SetPlaceholders != placeholders)
                 {
+                    probeSets++;
                     entry.Set = new(placeholders ? [.. entry.Drawn, entry.PlaceholderGroup ??= new(entry.Placeholders)] : entry.Drawn);
                     entry.SetPlaceholders = placeholders;
                 }
@@ -515,8 +647,12 @@ internal sealed partial class StudioSession : IDisposable
         // What is drawn outside the sectors and does not move while the selection is dragged
         // (edited and added objects, project doors, isolated ones) is one group, rebuilt only on
         // structural changes: a drag republishes the selection's group alone.
-        if (structural || _restGroup is null)
+        bool restDue = _restGroup is null || structural && (!_restThrottle || _restDirty || !ReferenceEquals(Document.Project.Changes, _restChanges) || _now >= _restBuiltAt + .5);
+        if (structural && !restDue) _restStale = true;
+        if (restDue)
         {
+            _restDirty = false; _restStale = false; _restBuiltAt = _now; _restChanges = Document.Project.Changes;
+            FrameProfile.Record("pub.n.rest", 1);
             var rest = new List<RenderPlacement>();
             if (isolated is not null)
                 foreach (var id in isolated)
@@ -534,7 +670,7 @@ internal sealed partial class StudioSession : IDisposable
                 if (!_selectionSet.Contains(added.Id) && IsShown(added.Id)) AddInstance(rest, added.Id, added.Mesh, added.Transform, false);
             // Project doors: the meshes of their template appearance.
             foreach (var element in Document.Project.Changes.Elements.Values)
-                if (element.Properties.Kind is ElementKind.Door or ElementKind.Entity && !_selectionSet.Contains(element.Id) && IsShown(element.Id) && ElementParts(element) is { IsDefaultOrEmpty: false } doorParts)
+                if (element.Properties.Kind is ElementKind.Door or ElementKind.Entity or ElementKind.NpcSpawner && !_selectionSet.Contains(element.Id) && IsShown(element.Id) && ElementParts(element) is { IsDefaultOrEmpty: false } doorParts)
                     AddInstance(rest, element.Id, null, element.Transform, false, parts: doorParts);
             _restGroup = new RenderGroup(rest.ToArray());
             _restSet = new([_restGroup]);
@@ -548,6 +684,9 @@ internal sealed partial class StudioSession : IDisposable
         AddRoadInstances(dynamic);
         AddElevatorInstances(dynamic);
         sets.Add(new([new RenderGroup(dynamic.ToArray())]));
+        if (probeRedrawn != 0) FrameProfile.Record("pub.n.redrawn", probeRedrawn);
+        if (probeGroups != 0) FrameProfile.Record("pub.n.groups", probeGroups);
+        if (probeSets != 0) FrameProfile.Record("pub.n.sets", probeSets);
         var prepare = System.Diagnostics.Stopwatch.StartNew();
         _renderer.SetWorldSets(sets);
         PublishDecals(structural);
@@ -660,7 +799,7 @@ internal sealed partial class StudioSession : IDisposable
                 // Moved markers show where they were moved to; deleted ones disappear.
                 var at = p.Transform;
                 if (edits.TryGetValue(p.Id, out var edit)) { if (edit.Deleted) continue; at = edit.Transform ?? at; }
-                markers.Add(new(p.Id, Coordinates.GameToView(at.Position), marker, p.CanEdit, p.Element, at.Rotation));
+                markers.Add(new(p.Id, Coordinates.GameToView(at.Position), marker, p.CanEdit, p.Element, at.Rotation, p.Element?.Kind == ElementKind.Zone ? at.Scale : default));
                 // A decal is drawn too, where its edit puts it (a selected one with the selection).
                 if (p.Decal is { } decal && !_selectionSet.Contains(p.Id)) (decals ??= []).Add(GameDecal(p, decal, at, false));
                 // Doors are drawn too (their icon is in addition to their meshes).
@@ -706,7 +845,7 @@ internal sealed partial class StudioSession : IDisposable
                 // Destructible nodes: one drawn copy per instance, all picking the same node.
                 if (p.InstanceOffsets.IsDefaultOrEmpty)
                     list.Add(new(p.Id, meshKey, transform.ViewMatrix, false, HideNear: roadProxy ? 0 : p.NearHideDistance, Appearance: p.Mesh.Appearance, TypeKey: typeKey, HideFar: p.MaxStreamingDistance,
-                        Ground: roadProxy || p.Source.NodeType == "worldTerrainMeshNode"));
+                        Ground: roadProxy || p.Source.NodeType == "worldTerrainMeshNode", Proxy: NodeFamilies.IsProxy(p.Source.NodeType)));
                 else foreach (var offset in p.InstanceOffsets)
                     list.Add(new(p.Id, meshKey, p.Transform.Apply(offset).ViewMatrix, false, Appearance: p.Mesh.Appearance, TypeKey: typeKey, HideFar: p.MaxStreamingDistance));
             }
@@ -739,7 +878,8 @@ internal sealed partial class StudioSession : IDisposable
         }
         if (mesh is not null && _assets.ContainsKey(MeshKeyFor(id, mesh)))
         {
-            if (offsets.IsDefaultOrEmpty) instances.Add(new(id, MeshKeyFor(id, mesh), transform.ViewMatrix, selected, Appearance: mesh.Appearance));
+            if (offsets.IsDefaultOrEmpty) instances.Add(new(id, MeshKeyFor(id, mesh), transform.ViewMatrix, selected, Appearance: mesh.Appearance,
+                Proxy: NodeFamilies.IsProxy(Document.TryGetObject(id)?.Original?.Source.NodeType)));
             else foreach (var offset in offsets) instances.Add(new(id, MeshKeyFor(id, mesh), transform.Apply(offset).ViewMatrix, selected, Appearance: mesh.Appearance));
         }
         // Markers are drawn as icons, not placeholders.
@@ -752,7 +892,7 @@ internal sealed partial class StudioSession : IDisposable
     private const ulong FoliageTypeKey = (1UL << 32) | 0x46B43CUL;
     private static ulong TypeKey(string t) => (1UL << 32) | t switch
     {
-        "worldStaticMeshNode" => 0x5A8CF0UL,
+        "worldStaticMeshNode" or "worldCookedStaticMeshNode" => 0x5A8CF0UL,
         "worldInstancedMeshNode" => 0x33C8C8UL,
         "worldInstancedDestructibleMeshNode" or "worldPhysicalDestructionNode" => 0xF08C33UL,
         "worldFoliageNode" => FoliageTypeKey & 0xFFFFFFUL,
@@ -845,19 +985,23 @@ internal sealed partial class StudioSession : IDisposable
     public PlacementTransform? Preview => SelectedId is not null && _previews is not null && _previews.TryGetValue(SelectedId, out var t) ? t : null;
     public long SelectionVersion { get; private set; }
 
-    public void Select(string? id)
+    public void Select(string? id, bool recordHistory = true)
     {
+        if (TryPopulationLink(id)) return;
         if (id is null ? _selection.Count == 0 : _selection.Count == 1 && SelectedId == id) return;
         _selection.Clear(); _selectionSet.Clear();
         if (id is not null) { _selection.Add(id); _selectionSet.Add(id); }
-        SelectionChanged(id);
+        SelectionChanged(id, recordHistory);
     }
 
-    public void SelectMany(IEnumerable<string> ids)
+    public void SelectMany(IEnumerable<string> ids, bool recordHistory = true)
     {
+        // Materialize first: callers can pass a query over the current selection.
+        var next = ids.Where(id => !string.IsNullOrEmpty(id)).Distinct(StringComparer.Ordinal).ToArray();
+        if (_selection.SequenceEqual(next)) return;
         _selection.Clear(); _selectionSet.Clear();
-        foreach (var id in ids) if (!string.IsNullOrEmpty(id) && _selectionSet.Add(id)) _selection.Add(id);   // scripts may send nulls
-        SelectionChanged(_selection.LastOrDefault());
+        foreach (var id in next) { _selectionSet.Add(id); _selection.Add(id); }
+        SelectionChanged(_selection.LastOrDefault(), recordHistory);
     }
 
     public void ToggleSelect(string id)
@@ -867,9 +1011,11 @@ internal sealed partial class StudioSession : IDisposable
         SelectionChanged(_selection.LastOrDefault());
     }
 
-    private void SelectionChanged(string? primary)
+    private void SelectionChanged(string? primary, bool recordHistory = true, bool syncDocument = true)
     {
+        if (syncDocument) Document.Select(_selection, recordHistory);
         SelectedId = primary; _previews = null; _sceneDirty = true; SelectionVersion++;
+        if (primary is not null && SelectedLane is not null) SelectLane(null);
         // An object selected means the elevator is not (and the other way round, SelectElevator).
         if (primary is not null && SelectedElevatorId is not null) { SelectedElevatorId = null; SelectedElevatorFloor = -1; _elevatorPreview = null; ElevatorVersion++; }
     }
@@ -929,7 +1075,7 @@ internal sealed partial class StudioSession : IDisposable
     {
         if (SelectedElevator is not null) { DeleteSelectedElevator(); return; }
         var targets = EditableSelection(Loc.T("removed")).Select(o => o.Id).ToArray();
-        if (targets.Length != 0 && Apply(() => Document.DeleteMany(targets))) Select(null);
+        if (targets.Length != 0 && Apply(() => Document.DeleteMany(targets))) Select(null, recordHistory: false);
     }
 
     public void DuplicateSelected()
@@ -937,7 +1083,7 @@ internal sealed partial class StudioSession : IDisposable
         if (SelectedElevator is not null) { DuplicateSelectedElevator(); return; }
         var targets = SelectedObjects().Where(o => o.CanEdit && !o.Deleted).Select(o => o.Id).ToArray();
         IReadOnlyList<string> created = [];
-        if (targets.Length != 0 && Apply(() => created = Document.DuplicateMany(targets))) SelectMany(created);
+        if (targets.Length != 0 && Apply(() => created = Document.DuplicateMany(targets))) SelectMany(created, recordHistory: false);
     }
 
     public void ResetSelected()
@@ -967,8 +1113,16 @@ internal sealed partial class StudioSession : IDisposable
         Status = moves.Count == 1 ? Loc.T("Dropped to the ground.") : Loc.F("Dropped {0} objects to the ground.", moves.Count);
     }
 
-    public void Undo() { Document.Undo(); _previews = null; _elevatorPreview = null; _sceneDirty = true; ElevatorVersion++; }
-    public void Redo() { Document.Redo(); _previews = null; _elevatorPreview = null; _sceneDirty = true; ElevatorVersion++; }
+    public void Undo() { Document.Undo(); RestoreHistorySelection(); }
+    public void Redo() { Document.Redo(); RestoreHistorySelection(); }
+
+    private void RestoreHistorySelection()
+    {
+        _selection.Clear(); _selectionSet.Clear();
+        foreach (var id in Document.Selection) { _selection.Add(id); _selectionSet.Add(id); }
+        SelectionChanged(_selection.LastOrDefault(), syncDocument: false);
+        _elevatorPreview = null; ElevatorVersion++;
+    }
 
     // lineUp: beside another object, it is turned and slid so their edges meet (StudioSession.Placing).
     public void AddMesh(ArchiveResource resource, Vector3 gamePosition, bool lineUp = false)
@@ -985,7 +1139,7 @@ internal sealed partial class StudioSession : IDisposable
         // Custom meshes are named after their library entry, game ones after their file.
         if (Apply(() => id = Document.Add(new(resource.Hash, resource.Path), transform, CustomMeshes.ByHash(resource.Hash)?.Name)))
         {
-            Select(id); _nextPlan = 0;
+            Select(id, recordHistory: false); _nextPlan = 0;
             Status = beside is { Length: > 0 } ? Loc.F("Added {0}, lined up with {1} (hold Alt to place freely).", Path.GetFileName(resource.Path), beside)
                 : Loc.F("Added {0}; its geometry streams in like the rest of the world.", Path.GetFileName(resource.Path));
             _lineUpPending = later ? (id!, resource.Hash, _now + 15) : null;
@@ -1004,6 +1158,17 @@ internal sealed partial class StudioSession : IDisposable
     // The same goes for the light gradients in front of facades: a click goes through them.
     public string? Pick(Vector2 pixel, Vector2 viewport, bool additive = false, bool decals = false)
     {
+        // Navigation layer: the zones only (the mesh itself follows them).
+        if (Layer == EditLayer.Navigation) { SelectNavZone(PickNavZone(pixel, viewport)); return SelectedNavZoneId; }
+        if (Layer is EditLayer.Interior or EditLayer.Zone)
+        {
+            // Interiors and Zones layers: their zones alone.
+            var zone = Layer == EditLayer.Zone ? PickZone(pixel, viewport) : PickInterior(pixel, viewport);
+            if (SelectedRoadId is not null) SelectRoad(null);
+            if (additive) { if (zone is not null) ToggleSelect(zone); }
+            else Select(zone);
+            return zone;
+        }
         if (Layer != EditLayer.Scene)
         {
             // Collision layer: collision only. Occlusion layer: occluders first, then meshes (their occlusion settings).
@@ -1011,6 +1176,15 @@ internal sealed partial class StudioSession : IDisposable
             if (SelectedRoadId is not null) SelectRoad(null);
             if (additive) { if (target is not null) ToggleSelect(target); }
             else Select(target);
+            return target;
+        }
+        if (PopulationMode)
+        {
+            var target = IconAt(pixel)?.Id;
+            if (SelectedRoadId is not null) SelectRoad(null);
+            if (SelectedElevatorId is not null) SelectElevator(null);
+            if (PopulationLinking is not null || !additive) Select(target);
+            else if (target is not null) ToggleSelect(target);
             return target;
         }
         // Icons (lights, sounds, effects, decals) sit in front of the geometry.
@@ -1108,12 +1282,20 @@ internal sealed partial class StudioSession : IDisposable
         var resident = Document.ResidentSectors.Values.ToArray();
         Document = new(ProjectData.Create(Loc.T("Untitled world")));
         foreach (var sector in resident) Document.Attach(sector, remember: false);
-        ProjectPath = null; Select(null); _sceneDirty = true; Error = "";
+        ProjectPath = null; Select(null, recordHistory: false); _sceneDirty = true; Error = "";
+        ResetNavigationProject();
         Status = Loc.T("New world project. Edits are stored separately from the game files.");
     }
 
     public void SaveProject(string path)
     {
+        // The file of a project moved to a game update keeps its old version beside it, once.
+        if (_rebasedFile is { } original && string.Equals(Path.GetFullPath(path), original, StringComparison.OrdinalIgnoreCase) && File.Exists(original))
+        {
+            string backup = Path.Combine(Path.GetDirectoryName(original)!, Path.GetFileNameWithoutExtension(original) + ".before-game-update" + Path.GetExtension(original));
+            if (!File.Exists(backup)) File.Copy(original, backup);
+            _rebasedFile = null;
+        }
         ProjectStorage.WriteAtomic(path, Document.Project); Document.MarkSaved(); ProjectPath = Path.GetFullPath(path);
         Settings.RememberProject(ProjectPath, Document.Project.Name);
         Status = Loc.F("Project saved: {0}", Path.GetFileName(path));
@@ -1134,6 +1316,12 @@ internal sealed partial class StudioSession : IDisposable
         catch (Exception ex) { Error = ex.Message; }
         finally { Busy = false; }
     }
+
+    // The last project opened was made for another version of the game and moved to this one:
+    // what followed its objects and what was left out (shown once, TakeRebased).
+    public ProjectRebase.Result? Rebased { get; private set; }
+    private string? _rebasedFile;
+    public ProjectRebase.Result? TakeRebased() { var result = Rebased; Rebased = null; return result; }
 
     // A project from elsewhere (the cloud, a collaboration session): no file yet, nothing unsaved.
     public async Task<bool> OpenProjectDataAsync(ProjectData project, string status)
@@ -1158,16 +1346,31 @@ internal sealed partial class StudioSession : IDisposable
         TryAutosave();
         // Edited sources must be resident to show and validate their edits.
         var restored = new List<SectorSnapshot>();
-        foreach (var source in project.Sources.Values.Where(s => !Document.ResidentSectors.ContainsKey(s.Hash)))
+        var installed = new Dictionary<ulong, SectorSnapshot?>();
+        foreach (var source in project.Sources.Values)
         {
+            if (Document.ResidentSectors.TryGetValue(source.Hash, out var resident)) { installed[source.Hash] = resident; continue; }
             Status = Loc.F("Restoring sector {0}", source.Path);
-            restored.Add(await Index!.LoadSectorAsync(source.Hash, _shutdown.Token));
+            // A game update may remove a sector: its edits are left out below.
+            try { var sector = await Index!.LoadSectorAsync(source.Hash, _shutdown.Token); restored.Add(sector); installed[source.Hash] = sector; }
+            catch (FileNotFoundException) { installed[source.Hash] = null; }
+        }
+        // Made for another version of the game: its edits follow their objects to the installed
+        // sectors (the file is not touched until it is saved).
+        var saved = project;
+        Rebased = null; _rebasedFile = null;
+        if (ProjectRebase.Outdated(project, h => installed.GetValueOrDefault(h)?.Resource).Count != 0)
+        {
+            Status = Loc.T("Moving the project's edits to the installed version of the game…");
+            var baselines = await Task.Run(() => new SnapshotBaselines(Path.Combine(StudioSettings.StateDirectory, "Cache", "Sectors-v1")));
+            var result = await Task.Run(() => ProjectRebase.Rebase(saved, h => installed.GetValueOrDefault(h), baselines.Find));
+            project = result.Project; Rebased = result; _rebasedFile = path;
         }
         // The streamed sectors as they are now, after the awaits: those that arrived meanwhile
         // went to the old document only, and a snapshot taken before would lose them for good.
         var document = BuildDocument(project);
         foreach (var sector in restored) document.Attach(sector);
-        document.MarkSaved();
+        document.MarkSaved(saved);
         ReplaceDocument(document, path);
         var focus = project.Changes.Added.Values.Select(a => a.Transform.Position)
             .Concat(project.Changes.Modified.Values.Select(m => m.Transform?.Position).OfType<Vector3>()).ToArray();
@@ -1189,8 +1392,9 @@ internal sealed partial class StudioSession : IDisposable
 
     public void ReplaceDocument(EditorDocument document, string? path)
     {
-        Document = document; ProjectPath = path; Select(null); _sceneDirty = true; _nextPlan = 0;
+        Document = document; ProjectPath = path; Select(null, recordHistory: false); _sceneDirty = true; _nextPlan = 0;
         _previews = null; _elevatorPreview = null; ElevatorVersion++;
+        ResetNavigationProject();
         _streamRevision = -1;   // next frame: attach pass (repairs anything still missing)
     }
 
@@ -1214,14 +1418,30 @@ internal sealed partial class StudioSession : IDisposable
 
     public string RecoveryDirectory => Path.Combine(StudioSettings.StateDirectory, "Recovery");
     private double _lastAutosave;
+    // Every 30 s, on a worker: the project is an immutable snapshot, and writing a big one (mesh edits
+    // with their UVs: megabytes of JSON) froze the editor about a second each time. One write at a
+    // time; a failure shows on the next tick.
+    private Task? _autosaving;
+    private volatile string? _autosaveFailure;
+
     private void AutosaveIfNeeded(double now)
     {
-        if (now - _lastAutosave < 30 || Busy) return;
-        _lastAutosave = now; TryAutosave();
+        if (_autosaveFailure is { } failure) { _autosaveFailure = null; Error = Loc.F("Autosave failed: {0}", failure); }
+        if (now - _lastAutosave < 30 || Busy || _autosaving is { IsCompleted: false }) return;
+        _lastAutosave = now;
+        if (!Document.IsDirty) return;
+        var project = Document.Project;
+        string path = Path.Combine(RecoveryDirectory, $"{project.Id:N}.ncwe.json");
+        _autosaving = Task.Run(() =>
+        {
+            try { ProjectStorage.WriteAtomic(path, project); }
+            catch (Exception ex) { _autosaveFailure = ex.Message; }
+        });
     }
     public void TryAutosave()
     {
-        if (!Document.IsDirty) return;
+        // The worker's write of the same file is under way: it holds a recent enough copy.
+        if (!Document.IsDirty || _autosaving is { IsCompleted: false }) return;
         try { ProjectStorage.WriteAtomic(Path.Combine(RecoveryDirectory, $"{Document.Project.Id:N}.ncwe.json"), Document.Project); }
         catch (Exception ex) { Error = Loc.F("Autosave failed: {0}", ex.Message); }
     }
@@ -1263,6 +1483,29 @@ internal sealed partial class StudioSession : IDisposable
             return result;
         }
         catch (OperationCanceledException) { LastExportCancelled = true; if (!_shutdown.IsCancellationRequested) Status = Loc.T("Export cancelled"); return null; }
+        catch (Exception ex) { Error = ex.Message; Status = Loc.T("Export failed"); return null; }
+        finally { _exportCancel = null; Busy = false; }
+    }
+
+    // Effects of the VFX library alone as an ArchiveXL mod (their .effect, .particle and pictures, no
+    // world): for effects a game mode plays and moves itself. The mod is named after `name`.
+    public async Task<ExportResult?> ExportLibraryEffectsAsync(IReadOnlyCollection<string> ids, string folder, string name)
+    {
+        if (Busy || Index is null) { Error = Loc.T("Open the game and wait for the current operation to finish."); return null; }
+        if (ids.Count == 0) { Error = Loc.T("Choose at least one effect."); return null; }
+        Busy = true; Error = "";
+        using var cancel = _exportCancel = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+        try
+        {
+            // A stable mod name for one package name, so that a new export replaces the previous one.
+            var id = new Guid(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes("ncwe-vfx-package/" + name)));
+            var project = ProjectData.Create(name) with { Id = id };
+            var result = await ModExporter.ExportAsync(project, Index, folder, ExportStatus(), cancel.Token, null, ids);
+            LastExportDirectory = result.Directory;
+            Status = Loc.F("Exported {0} effects to {1}", ids.Count, result.Directory);
+            return result;
+        }
+        catch (OperationCanceledException) { if (!_shutdown.IsCancellationRequested) Status = Loc.T("Export cancelled"); return null; }
         catch (Exception ex) { Error = ex.Message; Status = Loc.T("Export failed"); return null; }
         finally { _exportCancel = null; Busy = false; }
     }
@@ -1438,5 +1681,5 @@ internal sealed partial class StudioSession : IDisposable
         Status = Loc.T("Preparing the cache for the whole city in the background…");
     }
 
-    public void Dispose() { Preflight.Dispose(); Index?.Dispose(); _shutdown.Dispose(); if (GameSoundsReady is { } sounds) sounds.Dispose(); }
+    public void Dispose() { StopPuppets(); Preflight.Dispose(); Index?.Dispose(); _shutdown.Dispose(); if (GameSoundsReady is { } sounds) sounds.Dispose(); }
 }

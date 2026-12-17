@@ -16,7 +16,7 @@ internal sealed partial class Automation
         points = detail ? lane.Outline.Select(p => new[] { R(p.X), R(p.Y), R(p.Z) }).ToArray() : null, point_count = lane.Outline.Length,
         start = A(lane.Outline[0]), end = A(lane.Outline[^1]),
         leads_to = lane.Out.Select(l => detail ? (object)new { lane = l.Lane, exit = l.ExitPosition, entry = l.EntryPosition, sharp = l.Sharp } : l.Lane).ToArray(),
-        comes_from = lane.In.ToArray(), twin = s.TwinOf(key), changed = s.LaneEdit(key) is not null, deleted = s.IsLaneDeleted(key)
+        comes_from = lane.In.ToArray(), twin = s.TwinOf(key), changed = s.LaneEdit(key) is not null, deleted = s.IsLaneDeleted(key), crowd = detail ? lane.Crowd : null
     };
 
     private static TrafficLaneFlags? FlagsFrom(JsonElement c)

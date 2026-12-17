@@ -21,6 +21,21 @@ internal static class MarkerIcons
         var color = icon.Color;
         switch (icon.Kind)
         {
+            case "Npc":
+            case "Community":
+                draw.AddCircleFilled(c + new Vector2(0, -r * .35f), r * .25f, U(color), 12);
+                draw.AddRectFilled(c + new Vector2(-r * .3f, 0), c + new Vector2(r * .3f, r * .6f), U(color), r * .15f);
+                if (icon.Kind == "Community")
+                {
+                    draw.AddCircleFilled(c + new Vector2(-r * .65f, -r * .15f), r * .17f, U(color), 10);
+                    draw.AddCircleFilled(c + new Vector2(r * .65f, -r * .15f), r * .17f, U(color), 10);
+                    draw.AddLine(c + new Vector2(-r * .65f, r * .1f), c + new Vector2(-r * .65f, r * .6f), U(color), 3);
+                    draw.AddLine(c + new Vector2(r * .65f, r * .1f), c + new Vector2(r * .65f, r * .6f), U(color), 3);
+                }
+                break;
+            case "Interaction":
+                draw.AddTriangleFilled(c + new Vector2(-r * .35f, -r * .65f), c + new Vector2(r * .6f, 0), c + new Vector2(-r * .35f, r * .65f), U(color));
+                break;
             case "Light":
             {
                 float peak = MathF.Max(color.X, MathF.Max(color.Y, color.Z));
@@ -59,6 +74,14 @@ internal static class MarkerIcons
                 draw.AddLine(c + new Vector2(0, r * .08f), c + new Vector2(0, r * .6f), U(color), 1.4f);
                 draw.AddLine(c + new Vector2(-r * .45f, r * .32f), c + new Vector2(0, r * .6f), U(color), 1.4f);
                 draw.AddLine(c + new Vector2(r * .45f, r * .32f), c + new Vector2(0, r * .6f), U(color), 1.4f);
+                break;
+            case "Zone":
+                // A shield.
+                draw.PathLineTo(c + new Vector2(-r * .5f, -r * .5f)); draw.PathLineTo(c + new Vector2(r * .5f, -r * .5f)); draw.PathLineTo(c + new Vector2(r * .5f, r * .05f));
+                draw.PathLineTo(c + new Vector2(0, r * .62f)); draw.PathLineTo(c + new Vector2(-r * .5f, r * .05f));
+                draw.PathStroke(U(color), ImDrawFlags.Closed, 1.6f);
+                draw.AddLine(c + new Vector2(-r * .2f, -r * .05f), c + new Vector2(-r * .03f, r * .14f), U(color), 1.5f);
+                draw.AddLine(c + new Vector2(-r * .03f, r * .14f), c + new Vector2(r * .24f, -r * .22f), U(color), 1.5f);
                 break;
             case "Decal":
                 draw.AddRect(c - new Vector2(r * .5f), c + new Vector2(r * .5f), U(color), 1.5f, ImDrawFlags.None, 1.4f);

@@ -16,6 +16,8 @@ public struct FxParticle
     public float BaseAlpha, Alpha;
     public float InitialFrame, Frame;
     public uint Seed;
+    // Birth order in its emitter (trails join the particles in that order; the array is not kept in it).
+    public uint Order;
     public Vector3 Turbulence;
     public float TurbulenceLeft;
     public int Mesh;
@@ -50,7 +52,7 @@ public sealed class FxEmitterInstance
 
     private readonly FxModule[] _initializers, _modificators;
     private readonly bool _local;
-    private uint _random;
+    private uint _random, _born;
     private float _time, _delay, _duration, _debt;
     private int _loop;
     private bool _ended, _started;
@@ -91,6 +93,17 @@ public sealed class FxEmitterInstance
         }
         Advance(dt, context);
         if (!_ended && context.Emit) Emit(dt, context); else if (!context.Emit && !_ended) Idle(dt);
+        _previousOrigin = context.ToWorld.Translation; _moved = true;
+    }
+
+    // Where the emitter stood the step before: sub-frame emission spreads births along the way since.
+    private Vector3 _previousOrigin;
+    private bool _moved;
+    private Vector3 Back(float fraction, float dt, in FxContext context)
+    {
+        if (!Emitter.SubFrameEmission || _local || !_moved || dt <= 0) return Vector3.Zero;
+        var origin = context.ToWorld.Translation;
+        return (_previousOrigin - origin) * (1 - Math.Clamp(fraction / dt, 0, 1));
     }
 
     private void Idle(float dt) { _time += dt; }
@@ -106,15 +119,19 @@ public sealed class FxEmitterInstance
             float step = MathF.Min(left, _duration - _time);
             float normalized = _time / _duration;
             float rate = MathF.Max(0, Emitter.BirthRate.Float(normalized, NextFloat())) * context.Emission;
+            // Time of this sub-step since the frame began: births are placed along it (sub-frame emission).
+            float begun = dt - left;
             _debt += rate * step;
-            while (_debt >= 1) { _debt -= 1; Spawn(context, normalized); }
+            int due = (int)_debt, born = 0;
+            while (_debt >= 1) { _debt -= 1; Spawn(context, normalized, Back(begun + step * ++born / Math.Max(due, 1), dt, context)); }
             for (int i = 0; i < _burstNext.Length; i++)
             {
                 var burst = Emitter.Bursts[i];
                 while (_burstNext[i] >= 0 && _burstNext[i] <= _time + step && _burstNext[i] < _duration + 1e-4f)
                 {
                     int count = (int)MathF.Round(burst.Count * context.Emission);
-                    for (int n = 0; n < count; n++) Spawn(context, normalized);
+                    var back = Back(begun + MathF.Max(0, _burstNext[i] - _time), dt, context);
+                    for (int n = 0; n < count; n++) Spawn(context, normalized, back);
                     _burstNext[i] = burst.Repeat > 1e-3f ? _burstNext[i] + burst.Repeat : -1;
                 }
             }
@@ -128,12 +145,13 @@ public sealed class FxEmitterInstance
         }
     }
 
-    private void Spawn(in FxContext context, float normalized)
+    // back: where along the frame's motion it is born, from the emitter's current place (world particles).
+    private void Spawn(in FxContext context, float normalized, Vector3 back = default)
     {
         if (Count >= Particles.Length) return;
         ref var p = ref Particles[Count];
         p = default;
-        p.Seed = NextSeed(); p.Life = 1; p.BaseSize = Vector3.One; p.BaseColor = Vector3.One; p.BaseAlpha = 1;
+        p.Seed = NextSeed(); p.Order = _born++; p.Life = 1; p.BaseSize = Vector3.One; p.BaseColor = Vector3.One; p.BaseAlpha = 1;
         var position = Vector3.Zero; var velocity = Vector3.Zero;
         for (int i = 0; i < _initializers.Length; i++)
         {
@@ -202,7 +220,7 @@ public sealed class FxEmitterInstance
         for (int i = 0; i < _modificators.Length; i++)
             if (_modificators[i].Kind == FxModuleKind.TextureAnimation) p.InitialFrame = _modificators[i].A.Float(normalized, Hash(p.Seed + 977 + (uint)i));
         if (Emitter.Meshes.Length > 1) p.Mesh = (int)(Hash(p.Seed + 4441) * Emitter.Meshes.Length) % Emitter.Meshes.Length;
-        p.Position = _local ? position : position + context.ToWorld.Translation;
+        p.Position = _local ? position : position + context.ToWorld.Translation + back;
         p.BaseVelocity = velocity; p.Velocity = velocity;
         p.Size = p.BaseSize * context.Size; p.Rotation = p.BaseRotation; p.RotationRate = p.BaseRotationRate; p.Rotation3D = p.BaseRotation3D;
         p.Color = p.BaseColor; p.Alpha = p.BaseAlpha * context.Alpha; p.Frame = p.InitialFrame;

@@ -382,6 +382,21 @@ public sealed class CustomMeshLibrary : ICustomMeshSource
         };
     }
 
+    // A custom mesh's surface for the material view: its parts' UVs and, for each part, the material
+    // `surface` gives (null: the part keeps its baked look, a flat colour or its picture). Null when
+    // no part asks for one.
+    public MeshSurface? OwnSurface(ulong hash, Func<CustomMeshInfo, CustomMaterial, SurfaceMaterial?> surface)
+    {
+        if (ByHash(hash) is not { } info) return null;
+        var geometry = Geometry(info);
+        var materials = new SurfaceMaterial?[geometry.Submeshes.Length];
+        for (int i = 0; i < materials.Length; i++)
+            if (info.Materials.ElementAtOrDefault(geometry.Submeshes[i].Material) is { } material) materials[i] = surface(info, material);
+        if (materials.All(m => m is null)) return null;
+        return new MeshSurface(hash, [.. geometry.Submeshes.Select(s => s.Uv is { Length: > 0 } uv ? (Vector2[])uv.Clone() : null)], [.. geometry.Submeshes.Select(s => s.Positions.Length)],
+            new Dictionary<string, SurfaceMaterial?[]> { ["default"] = materials });
+    }
+
     // --- Cooking -------------------------------------------------------------------------------------------------
 
     public IReadOnlyList<CookedFile> Cook(ulong hash, GameArchiveIndex index, IProgress<string>? progress, CancellationToken cancellation) =>

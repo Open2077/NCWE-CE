@@ -34,7 +34,7 @@ public sealed partial class GameArchiveIndex
             for (int i = 0; i < setups.Count; i++)
             {
                 var setup = setups[i];
-                if (setup.NodeIndex >= sector.Nodes.Count || sector.Nodes[setup.NodeIndex].Chunk is not worldTerrainCollisionNode node) continue;
+                if (setup.NodeIndex() >= sector.Nodes.Count || sector.Nodes[setup.NodeIndex()].Chunk is not worldTerrainCollisionNode node) continue;
                 if (TerrainCollisionReader.FromNode(sectorHash, entry.FileName ?? sectorHash.ToString("X16"), i, setup, node) is { } collision)
                     result.Add(collision with { ExpectedNodes = setups.Count, Node = (worldTerrainCollisionNode)node.DeepCopy() });
             }
@@ -129,8 +129,8 @@ public sealed partial class GameArchiveIndex
                 for (int i = 0; i < setups.Count; i++)
                 {
                     var setup = setups[i];
-                    if (setup.NodeIndex >= sector.Nodes.Count || sector.Nodes[setup.NodeIndex].Chunk is not worldFoliageNode node) continue;
-                    if (setup.Position.X < minimum.X || setup.Position.X > maximum.X || setup.Position.Y < minimum.Y || setup.Position.Y > maximum.Y) continue;
+                    if (setup.NodeIndex() >= sector.Nodes.Count || sector.Nodes[setup.NodeIndex()].Chunk is not worldFoliageNode node) continue;
+                    if (setup.Transform.Position.X < minimum.X || setup.Transform.Position.X > maximum.X || setup.Transform.Position.Y < minimum.Y || setup.Transform.Position.Y > maximum.Y) continue;
                     ulong hash = node.FoliageResource.DepotPath.GetRedHash();
                     if (!resources.TryGetValue(hash, out var resource)) resources[hash] = resource = ReadFoliageResource(hash);
                     if (resource is null && hash != 0 && !(carried ??= []).TryGetValue(hash, out resource)) carried[hash] = resource = FoliagePopulation.Carried(file, hash);
@@ -138,8 +138,8 @@ public sealed partial class GameArchiveIndex
                     var span = node.PopulationSpanInfo;
                     int begin = (int)(uint)span.StancesBegin, count = (int)(uint)span.StancesCount, bucketBegin = (int)(uint)span.CketBegin, buckets = (int)(uint)span.CketCount;
                     if (count == 0 || begin < 0 || begin + count > r.Stances.Length || bucketBegin + buckets > r.Buckets.Length) continue;
-                    var transform = new PlacementTransform(new(setup.Position.X, setup.Position.Y, setup.Position.Z),
-                        System.Numerics.Quaternion.Normalize(new(setup.Orientation.I, setup.Orientation.J, setup.Orientation.K, setup.Orientation.R)),
+                    var transform = new PlacementTransform(new(setup.Transform.Position.X, setup.Transform.Position.Y, setup.Transform.Position.Z),
+                        System.Numerics.Quaternion.Normalize(new(setup.Transform.Orientation.I, setup.Transform.Orientation.J, setup.Transform.Orientation.K, setup.Transform.Orientation.R)),
                         new(setup.Scale.X, setup.Scale.Y, setup.Scale.Z));
                     result.Add(new(entry.FileName ?? d.Path, setups.Count, i, transform, (worldFoliageNode)node.DeepCopy(),
                         r.Stances.AsSpan(begin, count).ToArray(), r.Buckets.AsSpan(bucketBegin, buckets).ToArray(), hash));

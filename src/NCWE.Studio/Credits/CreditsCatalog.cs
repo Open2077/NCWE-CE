@@ -137,6 +137,7 @@ internal static class CreditsCatalog
         "Microsoft.WindowsAppSDK" => Loc.T("The Windows interface (WinUI 3)."),
         "Microsoft.Windows.SDK.BuildTools" => Loc.T("Builds the Windows interface; not shipped."),
         "System.Drawing.Common" => Loc.T("Screenshots and images."),
+        "DotRecast.Recast" or "DotRecast.Core" => Loc.T("Rebuilds the navigation mesh from collision (Recast, in C#)."),
         _ => ""
     };
 
@@ -158,6 +159,7 @@ internal static class CreditsCatalog
             "ImGui.NET" => "ImGui.NET.txt",
             "K4os.Compression.LZ4" => "K4os.Compression.LZ4.txt",
             _ when id.StartsWith("SharpDX", StringComparison.Ordinal) => "SharpDX.txt",
+            _ when id.StartsWith("DotRecast", StringComparison.Ordinal) => "DotRecast.txt",
             _ => Str(info, "bundledNotice") is { Length: > 0 } notice ? Path.GetFileName(notice) : null
         };
         if (kept is not null && Resource("Credits/licenses/" + kept) is { } file)
@@ -189,6 +191,7 @@ internal static class CreditsCatalog
         if (text.Contains("Permission is hereby granted, free of charge", StringComparison.Ordinal)) names.Add("MIT");
         if (text.Contains("Redistribution and use in source and binary forms", StringComparison.Ordinal)) names.Add("BSD");
         if (text.Contains("Apache License", StringComparison.Ordinal)) names.Add("Apache-2.0");
+        if (text.Contains("Altered source versions must be plainly marked as such", StringComparison.Ordinal)) names.Add("zlib");
         if (text.Contains("Six Labors Split License", StringComparison.Ordinal)) names.Add("Six Labors Split License");
         if (text.Contains("MICROSOFT SOFTWARE LICENSE TERMS", StringComparison.OrdinalIgnoreCase)) names.Add(Loc.T("Microsoft license terms"));
         return names.Count == 0 ? Loc.T("See the text") : string.Join(" + ", names.Distinct());

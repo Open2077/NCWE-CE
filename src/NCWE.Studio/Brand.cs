@@ -16,7 +16,7 @@ internal static class Brand
     // The modding toolkit NCWE reads and writes the game's files with (credited on the home screen).
     public const string WolvenKitUrl = "https://github.com/WolvenKit/WolvenKit";
     // The ArchiveXL framework the exported worlds load through (credited beside WolvenKit).
-    public const string ArchiveXlUrl = "https://github.com/psiberx/cp2077-archive-xl";
+    public const string ArchiveXlUrl = "https://github.com/Open2077/archive-xl/releases";
 
     // A window's icon in the taskbar and Alt+Tab.
     public static void SetIcon(Microsoft.UI.Xaml.Window window)

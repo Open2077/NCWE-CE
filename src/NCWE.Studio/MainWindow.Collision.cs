@@ -27,19 +27,49 @@ public sealed partial class MainWindow
     internal void SetLayer(StudioSession.EditLayer layer)
     {
         if (Session is not { } s) return;
-        if (s.Layer != layer) s.Select(null);
+        // (Going to the Interiors or Zones layer keeps what is selected: a zone can be added around it.)
+        if (s.Layer != layer && layer is not (StudioSession.EditLayer.Interior or StudioSession.EditLayer.Zone)) s.Select(null);
         s.Layer = layer;
-        SceneLayerButton.IsChecked = ScenePanelLayer.IsChecked = layer == StudioSession.EditLayer.Scene;
-        CollisionLayerButton.IsChecked = CollisionPanelLayer.IsChecked = layer == StudioSession.EditLayer.Collision;
-        OcclusionLayerButton.IsChecked = OcclusionPanelLayer.IsChecked = layer == StudioSession.EditLayer.Occlusion;
+        if (layer != StudioSession.EditLayer.Navigation) s.SelectNavZone(null);
+        // The toolbar's button names the layer and opens the list; World ▸ Display has the same list.
+        SceneLayerButton.IsChecked = layer == StudioSession.EditLayer.Scene;
+        CollisionLayerButton.IsChecked = layer == StudioSession.EditLayer.Collision;
+        OcclusionLayerButton.IsChecked = layer == StudioSession.EditLayer.Occlusion;
+        NavigationLayerButton.IsChecked = layer == StudioSession.EditLayer.Navigation;
+        InteriorLayerButton.IsChecked = layer == StudioSession.EditLayer.Interior;
+        ZoneLayerButton.IsChecked = layer == StudioSession.EditLayer.Zone;
+        (LayerButtonIcon.Glyph, LayerButtonText.Text) = layer switch
+        {
+            StudioSession.EditLayer.Collision => ("", Loc.T("Collision")),
+            StudioSession.EditLayer.Occlusion => ("", Loc.T("Occlusion")),
+            StudioSession.EditLayer.Navigation => ("", Loc.T("Navigation")),
+            StudioSession.EditLayer.Interior => ("", Loc.T("Interiors")),
+            StudioSession.EditLayer.Zone => ("\uE83D", Loc.T("Zones")),
+            _ => ("", Loc.T("Scene"))
+        };
+        _syncingLayerBox = true;
+        try { LayerPanelBox.SelectedIndex = (int)layer; } finally { _syncingLayerBox = false; }
         if (_viewport is { } v && v.Tool is EditorTool.Place or EditorTool.Road or EditorTool.Element && layer != StudioSession.EditLayer.Scene) SetTool(EditorTool.Select);
         s.Status = layer switch
         {
             StudioSession.EditLayer.Collision => Loc.T("Collision layer: click collision to select it, Shift+drag to select several; Move/Rotate tools and Del work on it."),
             StudioSession.EditLayer.Occlusion => Loc.T("Occlusion layer: click an occluder (or a mesh, for its occlusion settings)."),
+            StudioSession.EditLayer.Navigation => Loc.T("Navigation layer: the game's navigation mesh. Add zones to change it (Inspector); click a zone to select it, Move/Rotate/Scale tools and Del work on it."),
+            StudioSession.EditLayer.Interior => Loc.T("Interiors layer: the zones where the game sounds like a room and keeps the weather out. Add one in the Inspector; click a zone to select it, Move/Rotate/Scale tools and Del work on it."),
+            StudioSession.EditLayer.Zone => Loc.T("Zones layer: where the game forbids the player something (weapons, running, vehicles) and its security areas. Add one in the Inspector; click a zone to select it, Move/Rotate/Scale tools and Del work on it."),
             _ => Loc.T("Scene layer.")
         };
-        _shownCollision = null; _inspected = null;
+        _shownCollision = null; _inspected = null; _navigationShown = null; _interiorShown = null; _zoneShown = null;
+        if (layer is StudioSession.EditLayer.Navigation or StudioSession.EditLayer.Interior or StudioSession.EditLayer.Zone) ShowTab("Inspector");
+    }
+
+    private bool _syncingLayerBox;
+
+    // World ▸ Display: the layer chosen in the list.
+    private void OnLayerPanelChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingLayerBox || LayerPanelBox.SelectedItem is not ComboBoxItem { Tag: string tag } || !Enum.TryParse<StudioSession.EditLayer>(tag, out var layer)) return;
+        SetLayer(layer);
     }
 
     private void OnShowCollisionBox(object sender, RoutedEventArgs e) { if (Session is { } s) s.ShowCollision = ShowCollisionBox.IsChecked == true; }
@@ -95,7 +125,7 @@ public sealed partial class MainWindow
 
     private void UpdateLayerPanel(StudioSession s)
     {
-        bool on = s.Layer != StudioSession.EditLayer.Scene && _viewport?.Tool != EditorTool.Traffic;
+        bool on = s.Layer is StudioSession.EditLayer.Collision or StudioSession.EditLayer.Occlusion && _viewport?.Tool != EditorTool.Traffic;
         LayerPanel.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         if (!on) return;
         if (_tab == "Inspector" && s.Selected is null) InspectorEmpty.Visibility = Visibility.Collapsed;
@@ -125,7 +155,7 @@ public sealed partial class MainWindow
             if (collision)
             {
                 int actors = s.Document.ResidentSectors.Values.Sum(x => x.CollisionActors.Length);
-                int gameEdits = changes.Modified.Values.Count(m => m.Source.NodeType == "worldCollisionNode");
+                int gameEdits = changes.Modified.Values.Count(m => NodeFamilies.IsCollision(m.Source.NodeType));
                 LayerStats.Text = Loc.F("{0:N0} game collision actors loaded · {1} project collision{2} · {3} game actor{4} edited.{5}", actors, changes.Collisions.Count, (changes.Collisions.Count == 1 ? "" : "s"), gameEdits, (gameEdits == 1 ? "" : "s"), capped);
             }
             else
@@ -216,6 +246,8 @@ public sealed partial class MainWindow
     {
         CollisionInspector.Children.Clear();
         CollisionSelectionHeader.Text = "";
+        if (selected.Element?.Properties.Kind == ElementKind.Interior) { InteriorInspector(s, selected); return; }
+        if (selected.ElementProperties?.Kind == ElementKind.Zone) { ZoneInspector(s, selected); return; }
         if (selected.AuthoredCollision is { } project) ProjectCollisionInspector(s, project);
         else if (selected.Original is { IsCollisionActor: true } actor) GameCollisionInspector(s, selected, actor);
         else if (selected.Original?.OccluderNode == true || selected.Element?.Properties.Kind == ElementKind.Occluder) OccluderInspector(s, selected);
@@ -421,7 +453,7 @@ public sealed partial class MainWindow
     {
         CollisionSelectionHeader.Text = Loc.T("Mesh occlusion");
         CollisionInspector.Children.Add(new TextBlock { Text = selected.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-        bool editable = selected.Added is not null || selected.Original?.Source.NodeType is "worldStaticMeshNode" or "worldMeshNode";
+        bool editable = selected.Added is not null || selected.Original?.Source.NodeType is "worldStaticMeshNode" or "worldCookedStaticMeshNode" or "worldMeshNode";
         if (!editable) { CollisionInspector.Children.Add(Caption(Loc.F("Occluder type {0} (this node family keeps its settings).", occluder.Type))); return; }
         CollisionInspector.Children.Add(Caption(occluder.Type == "None" ? Loc.T("This mesh never hides what is behind it.") : Loc.T("This mesh hides what is behind it from the renderer. Set None if things vanish behind it in the game.")));
         CollisionInspector.Children.Add(OccluderControls(occluder.Type, occluder.AutohideScale, (type, scale) =>

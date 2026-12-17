@@ -39,11 +39,34 @@ internal sealed partial class StudioSession
         PollDoorVisuals();
         // Collision and occlusion layers: clicks go to wireframes, icons would only hide them.
         if (Layer != EditLayer.Scene) return;
-        AddElementIcons(frame, viewport);
-        if (ShowMarkers || ShowDoorIcons || ElementsMode) AddGameIcons(frame, viewport);
+        if (PopulationMode) AddPopulationIcons(frame, viewport);
+        else
+        {
+            AddElementIcons(frame, viewport);
+            if (ShowMarkers || ShowDoorIcons || ElementsMode) AddGameIcons(frame, viewport);
+        }
         // Far icons first, so the nearest ones are drawn on top and win picking ties.
         _icons.Sort((a, b) => b.Depth.CompareTo(a.Depth));
         if (_icons.Count > MaximumIcons) _icons.RemoveRange(0, _icons.Count - MaximumIcons);
+    }
+
+    private void AddPopulationIcons(CameraFrame frame, Vector2 viewport)
+    {
+        float range = Math.Clamp(PopulationMarkerRange, 10, 150);
+        foreach (var item in PopulationSceneObjects())
+        {
+            if (!MatchesPopulationFilter(item.ElementProperties!.Kind) || !IsShown(item.Id)) continue;
+            bool selected = IsSelected(item.Id);
+            var at = _previews?.GetValueOrDefault(item.Id) ?? item.Transform;
+            var position = Coordinates.GameToView(at.Position);
+            float distance = Vector3.Distance(position, Camera.Eye);
+            if (distance > range && !selected) continue;
+            if (ProjectView(position, frame, viewport) is not { } screen || screen.X < 0 || screen.Y < 0 || screen.X > viewport.X || screen.Y > viewport.Y) continue;
+            // Never leave an invisible hit target at the edge of the range.
+            float alpha = selected ? 1 : Math.Clamp((range - distance) / (range * .3f), .35f, 1);
+            var kind = item.ElementProperties.Kind;
+            _icons.Add(new(item.Id, screen, distance < 12 ? 12 : 10.5f, PopulationColor(kind), IconKind(kind), selected, item.CanEdit, alpha, distance) { Authored = item.Element is not null });
+        }
     }
 
     private void AddGameIcons(CameraFrame frame, Vector2 viewport)
@@ -52,7 +75,8 @@ internal sealed partial class StudioSession
         foreach (var entry in _sectorRender.Values)
             foreach (var m in entry.Markers)
             {
-                if (m.Marker.Kind == "Collision") continue;
+                // (The game's zones are thousands: they show in their own layer, by their outline.)
+                if (m.Marker.Kind is "Collision" or "Zone") continue;
                 if (_isolated is not null && !_isolated.Contains(m.Id)) continue;
                 bool door = m.Marker.Kind == "Door";
                 if (!ElementsMode && !(door ? ShowDoorIcons : ShowMarkers)) continue;
@@ -93,6 +117,21 @@ internal sealed partial class StudioSession
     {
         if (_renderer.RenderedWorldCamera is not { } frame) return 0;
         var min = Vector2.Min(a, b); var max = Vector2.Max(a, b);
+        if (Layer == EditLayer.Navigation) return 0;
+        if (Layer == EditLayer.Interior)
+        {
+            var zones = InteriorsInRectangle(min, max, frame, viewport);
+            SelectMany(additive ? _selection.Concat(zones).ToArray() : zones);
+            Status = zones.Count == 0 ? Loc.T("No interior zone in the rectangle.") : Loc.F("{0} interior zone{1} selected · Move/Rotate/Scale tools, Del, Ctrl+D", _selection.Count, (_selection.Count == 1 ? "" : "s"));
+            return zones.Count;
+        }
+        if (Layer == EditLayer.Zone)
+        {
+            var zones = ZonesInRectangle(min, max, frame, viewport);
+            SelectMany(additive ? _selection.Concat(zones).ToArray() : zones);
+            Status = zones.Count == 0 ? Loc.T("No zone in the rectangle.") : Loc.F("{0} zone{1} selected · Move/Rotate/Scale tools, Del, Ctrl+D", _selection.Count, (_selection.Count == 1 ? "" : "s"));
+            return zones.Count;
+        }
         if (Layer != EditLayer.Scene)
         {
             var layered = Layer == EditLayer.Collision ? CollisionInRectangle(min, max, frame, viewport) : OccludersInRectangle(min, max, frame, viewport);
@@ -102,6 +141,14 @@ internal sealed partial class StudioSession
             return layered.Count;
         }
         bool Inside(Vector2 p) => p.X >= min.X && p.Y >= min.Y && p.X <= max.X && p.Y <= max.Y;
+        if (PopulationMode)
+        {
+            if (PopulationLinking is not null) return 0;
+            var chosenPopulation = _icons.Where(i => Inside(i.Screen) && i.Editable && !IsLocked(i.Id)).Select(i => i.Id).ToArray();
+            if (SelectedRoadId is not null) SelectRoad(null);
+            SelectMany(additive ? _selection.Concat(chosenPopulation).ToArray() : chosenPopulation);
+            return chosenPopulation.Length;
+        }
         var occluders = new MarqueeOccluders(_renderer.DrawnPlacements, _assets, frame, viewport, min, max, PickFronts);
         Matrix4x4.Invert(frame.View, out var inverseView); var eye = inverseView.Translation;   // camera-relative eye
 

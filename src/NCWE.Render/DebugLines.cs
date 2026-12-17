@@ -41,11 +41,11 @@ public sealed partial class D3DRenderer
     // Large x-ray wireframes (hundreds of thousands of lines) kept in their own vertex buffer:
     // uploaded when a slot's version changes, drawn every frame without copying. Vertices are
     // relative to the camera origin of the upload; the draw shifts them to the current one.
-    // Slots: 0 collision, 1 occluders, 2 traffic lanes.
-    private readonly List<DebugLine>?[] _staticXray = new List<DebugLine>?[3];
-    private readonly long[] _staticVersion = new long[3], _uploadedVersion = new long[3];
+    // Slots: 0 collision, 1 occluders, 2 traffic lanes, 3 navigation, 4 the edited mesh's wireframe.
+    private readonly List<DebugLine>?[] _staticXray = new List<DebugLine>?[5];
+    private readonly long[] _staticVersion = new long[5], _uploadedVersion = new long[5];
     // Slots drawn x-ray (with dimmed copies where hidden) or only where visible.
-    private readonly bool[] _staticDimmed = [true, true, true];
+    private readonly bool[] _staticDimmed = [true, true, true, true, true];
     private int _xrayFaintCount;
     private ID3D11Buffer? _xrayBuffer;
     private int _xrayCapacity, _xrayCount;
@@ -55,6 +55,7 @@ public sealed partial class D3DRenderer
     public void SetStaticXray(int slot, List<DebugLine>? lines, long version, bool dimmed = true)
     { _staticXray[slot] = lines; _staticVersion[slot] = lines is null ? 0 : version; _staticDimmed[slot] = dimmed; }
     public int StaticXrayCount => _staticXray.Sum(l => l?.Count ?? 0);
+    public int StaticXrayLines(int slot) => _staticXray[slot]?.Count ?? 0;
 
     private void CreateLinePipeline()
     {

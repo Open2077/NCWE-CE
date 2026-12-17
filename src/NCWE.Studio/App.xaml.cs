@@ -33,6 +33,9 @@ public partial class App : Application
         // Streaming churns large arrays; prefer background gen2 collections to blocking ones.
         System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
         NCWE.Studio.Session.AllocationTrace.StartIfRequested();
+        NCWE.Studio.Session.GcWatch.Start();
+        NCWE.Studio.Session.StallDump.StartIfRequested();
+        if (NCWE.Core.PerfSwitches.Disabled.Length > 0) TraceLine($"Performance work turned off for this run: {NCWE.Core.PerfSwitches.Disabled}");
         Heartbeat.Start();
         UnhandledException += (_, e) => WriteCrash(e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => WriteCrash(e.ExceptionObject as Exception);

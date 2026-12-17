@@ -11,7 +11,7 @@ using Vortice.Mathematics;
 
 namespace NCWE.Render;
 
-public sealed record RenderPlacement(string Id, ulong MeshHash, Matrix4x4 Transform, bool Selected, bool Placeholder = false, float HideNear = 0, string? Appearance = null, ulong TypeKey = 0, float HideFar = 0, bool Ground = false);
+public sealed record RenderPlacement(string Id, ulong MeshHash, Matrix4x4 Transform, bool Selected, bool Placeholder = false, float HideNear = 0, string? Appearance = null, ulong TypeKey = 0, float HideFar = 0, bool Ground = false, bool Proxy = false);
 // A stable batch of placements (for example one sector). Republishing the same group
 // object reuses its prepared bounds, normal matrices and GPU instance slots.
 public sealed class RenderGroup(RenderPlacement[] items)
@@ -99,7 +99,11 @@ public sealed partial class D3DRenderer
         public int[] Slots = new int[64];
         public int Count, Start;
         public GpuPart[] Parts = [];
+        // The world version Parts was read at (the parts of a mesh change only when it is uploaded again).
+        public long PartsVersion = -1;
         public Vector4[]? Colors;
+        // One constant buffer per part color, found once (see PartColorBuffer).
+        public ID3D11Buffer?[]? ColorBuffers;
         // Ground: its instances are drawn pushed away from the camera (marked in the stencil).
         public bool Detailed, Mirrored, Ground;
         public string? Appearance;
@@ -155,6 +159,7 @@ public sealed partial class D3DRenderer
     public bool AutomaticWorldLod { get; set; } = true;
     public bool CameraRelative { get; set; } = true;
     public bool ShowDistantProxies { get; set; } = true;
+    public bool EditDistantProxies { get; set; }
     // Nothing whose box is further than this from the camera is drawn (metres; 0: no limit), to
     // lighten the view on slower machines. Loading does not change. Objects are culled by their
     // boxes; the pixel stages cut what reaches beyond the limit and thin out what nears it
@@ -176,46 +181,65 @@ public sealed partial class D3DRenderer
         List<ulong>? removed = null;
         foreach (var (hash, identity) in _worldIdentities)
             if (!meshes.TryGetValue(hash, out var m) || m.SourceHash != identity.Fingerprint) (removed ??= []).Add(hash);
-        if (removed is not null)
-        if (removed is not null)
-        {
-            var gone = removed.ToHashSet();
-            foreach (var hash in removed)
-            {
-                if (_worldMeshes.Remove(hash, out var parts))
-                {
-                    foreach (var part in parts) part.Dispose();
-                    MeshGpuBytes -= _worldIdentities[hash].Bytes;
-                }
-                // A pending upload is cancelled; the uploader or the drain disposes its parts.
-                if (_worldUploads.Remove(hash, out var upload)) upload.Cancelled = true;
-                _worldIdentities.Remove(hash);
-                _worldBounds.Remove(hash); _worldLods.Remove(hash); _appearances.Remove(hash); ForgetSurface(hash);
-            }
-            // One pass over the tables (an eviction of thousands of meshes was quadratic).
-            foreach (var key in _lodParts.Keys.Where(k => gone.Contains(k.Hash)).ToArray()) _lodParts.Remove(key);
-            foreach (var key in _batches.Keys.Where(k => gone.Contains(k.Hash)).ToArray()) _batches.Remove(key);
-            // Groups using a removed mesh are prepared again (a replaced resource may have
-            // other bounds); every other group keeps its preparation and GPU slots.
-            foreach (var prepared in _worldGroups)
-                if (!prepared.Released && (prepared.Mesh != 0 ? gone.Contains(prepared.Mesh) : prepared.Items.Any(i => gone.Contains(i.Source.MeshHash))))
-                {
-                    Release(prepared);
-                    if (prepared.Set is { } set) ReleaseSet(set);
-                }
-        }
+        if (removed is not null) RemoveWorldMeshes(removed);
         foreach (var (hash, mesh) in meshes)
-            if (!_worldIdentities.ContainsKey(hash))
+            if (!_worldIdentities.ContainsKey(hash)) AddWorldMesh(hash, mesh);
+    }
+
+    // The same, told which meshes left the table and which entered it since the last call: the whole
+    // table (28,000 meshes around a district) was read twice at each arrival, 5 ms several times a second.
+    public void UpdateWorld(IReadOnlyDictionary<ulong, MeshAsset> meshes, IReadOnlyList<ulong> gone, IReadOnlyList<ulong> came)
+    {
+        if (_worldInstances is null) { SetWorld(meshes); return; }
+        _worldVersion++;
+        List<ulong>? removed = null;
+        foreach (ulong hash in gone)
+            if (_worldIdentities.TryGetValue(hash, out var identity) && (!meshes.TryGetValue(hash, out var m) || m.SourceHash != identity.Fingerprint)) (removed ??= []).Add(hash);
+        foreach (ulong hash in came)
+            if (_worldIdentities.TryGetValue(hash, out var identity) && (!meshes.TryGetValue(hash, out var m) || m.SourceHash != identity.Fingerprint)) (removed ??= []).Add(hash);
+        if (removed is not null) RemoveWorldMeshes(removed);
+        foreach (ulong hash in came)
+            if (meshes.TryGetValue(hash, out var mesh) && !_worldIdentities.ContainsKey(hash)) AddWorldMesh(hash, mesh);
+    }
+
+    private void RemoveWorldMeshes(List<ulong> removed)
+    {
+        var gone = removed.ToHashSet(); MeshesGone += gone.Count;
+        foreach (var hash in gone)
+        {
+            if (_worldMeshes.Remove(hash, out var parts))
             {
-                _worldIdentities.Add(hash, (mesh.SourceHash, mesh.CpuBytes));
-                _worldVertexCounts[hash] = mesh.Parts.Select(p => p.Vertices.Length).ToArray();
-                _worldBounds.Add(hash, mesh.Bounds); _worldLods.Add(hash, mesh.LodMasks);
-                if (mesh.AppearanceColors is { Count: > 0 } colors) _appearances[hash] = (colors.Keys.ToArray(), colors.Values.ToArray());
-                var upload = new Upload(hash, mesh);
-                _worldUploads.Add(hash, upload);
-                EnsureUploader();
-                _uploadRequests.Add(upload);
+                foreach (var part in parts) part.Dispose();
+                MeshGpuBytes -= _worldIdentities[hash].Bytes;
             }
+            // A pending upload is cancelled; the uploader or the drain disposes its parts.
+            if (_worldUploads.Remove(hash, out var upload)) upload.Cancelled = true;
+            _worldIdentities.Remove(hash);
+            _worldBounds.Remove(hash); _worldLods.Remove(hash); _appearances.Remove(hash); ForgetSurface(hash);
+        }
+        // One pass over the tables (an eviction of thousands of meshes was quadratic).
+        foreach (var key in _lodParts.Keys.Where(k => gone.Contains(k.Hash)).ToArray()) _lodParts.Remove(key);
+        foreach (var key in _batches.Keys.Where(k => gone.Contains(k.Hash)).ToArray()) _batches.Remove(key);
+        // Groups using a removed mesh are prepared again (a replaced resource may have
+        // other bounds); every other group keeps its preparation and GPU slots.
+        foreach (var prepared in _worldGroups)
+            if (!prepared.Released && (prepared.Mesh != 0 ? gone.Contains(prepared.Mesh) : prepared.Items.Any(i => gone.Contains(i.Source.MeshHash))))
+            {
+                Release(prepared);
+                if (prepared.Set is { } set) ReleaseSet(set);
+            }
+    }
+
+    private void AddWorldMesh(ulong hash, MeshAsset mesh)
+    {
+        _worldIdentities.Add(hash, (mesh.SourceHash, mesh.CpuBytes));
+        _worldVertexCounts[hash] = mesh.Parts.Select(p => p.Vertices.Length).ToArray();
+        _worldBounds.Add(hash, mesh.Bounds); _worldLods.Add(hash, mesh.LodMasks);
+        if (mesh.AppearanceColors is { Count: > 0 } colors) _appearances[hash] = (colors.Keys.ToArray(), colors.Values.ToArray());
+        var upload = new Upload(hash, mesh);
+        _worldUploads.Add(hash, upload);
+        EnsureUploader();
+        _uploadRequests.Add(upload);
     }
 
     private void EnsureUploader()
@@ -328,7 +352,7 @@ public sealed partial class D3DRenderer
     private CameraFrame _cullFrame;
     private int _cullGeneration;
     private long _cullWorldVersion, _worldVersion;
-    private (int Height, bool Culling, bool Lod, bool Proxies, bool Materials, float Range, SceneShading Shading, float Far) _cullOptions;
+    private (int Height, bool Culling, bool Lod, bool Proxies, bool Materials, float Range, SceneShading Shading, float Far, bool EditProxies) _cullOptions;
     private int _cullCulled, _cullUnbatched;
     private readonly List<(ulong Mesh, float Distance)> _cullWanted = [];
 
@@ -428,7 +452,9 @@ public sealed partial class D3DRenderer
         int count = 0;
         foreach (var set in orderedSets) { ordered.AddRange(set.Groups); count += set.Instances; }
         _spareGroups = _worldGroups; _spareGroups.Clear(); _worldGroups = ordered;
-        if (freshSets is not null) foreach (var (index, _) in freshSets) foreach (var group in orderedSets[index].Groups) if (group.SlotStart < 0) AssignSlots(group);
+        int assigned = 0;
+        if (freshSets is not null) foreach (var (index, _) in freshSets) foreach (var group in orderedSets[index].Groups) if (group.SlotStart < 0) { AssignSlots(group); assigned += group.Items.Length; }
+        FreshInstances += assigned;
         // Heavy fragmentation: repack every group contiguously (one full upload).
         int free = 0;
         foreach (var f in _freeSlots) free += f.Count;
@@ -513,7 +539,7 @@ public sealed partial class D3DRenderer
             break;
         }
         if (start < 0) { start = _slotTop; _slotTop += count; }
-        if (_slotTop > _slots.Length) Array.Resize(ref _slots, Math.Max(_slotTop, Math.Max(4096, _slots.Length * 3 / 2)));
+        if (_slotTop > _slots.Length) Array.Resize(ref _slots, Math.Max(_slotTop, Math.Max(4096, _slots.Length * 2)));
         group.SlotStart = start;
         for (int i = 0; i < count; i++) { group.Items[i].Slot = start + i; _slots[start + i] = InstanceRecord(group.Items[i]); }
         _dirtySlots.Add((start, count));
@@ -543,8 +569,14 @@ public sealed partial class D3DRenderer
         { _slotTop = _freeSlots[^1].Start; _freeSlots.RemoveAt(_freeSlots.Count - 1); }
     }
 
+    // Instances given slots by publishes, and repacks of the whole buffer, since the start (profile).
+    public long FreshInstances { get; private set; }
+    public int Repacks { get; private set; }
+    public long MeshesGone { get; private set; }
+
     private void Repack()
     {
+        Repacks++;
         _freeSlots.Clear(); _dirtySlots.Clear(); _slotTop = 0;
         foreach (var group in _worldGroups) group.SlotStart = -1;
         foreach (var group in _worldGroups) AssignSlots(group);
@@ -582,10 +614,14 @@ public sealed partial class D3DRenderer
 
     private unsafe void FlushInstanceSlots()
     {
+        InstanceUploadBytes = 0;
         if (_slotTop > _staticCapacity)
         {
-            _instanceStaticView?.Dispose(); _instanceStatic?.Dispose();
-            _staticCapacity = Math.Max(_slots.Length, 16384);
+            var old = _instanceStatic; int kept = Math.Min(_staticCapacity, _slotTop);
+            _instanceStaticView?.Dispose();
+            // Room for what is coming too: each growth made the frame it fell in wait for the whole
+            // buffer to be sent again (130 MB for a million instances).
+            _staticCapacity = _growOnCard ? Math.Max(Math.Max(_slots.Length, 16384), _staticCapacity + _staticCapacity / 2) : Math.Max(_slots.Length, 16384);
             _instanceStatic = Device.CreateBuffer(new BufferDescription((uint)(_staticCapacity * InstanceStride), BindFlags.ShaderResource,
                 ResourceUsage.Default, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, InstanceStride));
             _instanceStaticView = Device.CreateShaderResourceView(_instanceStatic, new ShaderResourceViewDescription
@@ -593,7 +629,11 @@ public sealed partial class D3DRenderer
                 Format = Format.Unknown, ViewDimension = Vortice.Direct3D.ShaderResourceViewDimension.Buffer,
                 Buffer = new BufferShaderResourceView { FirstElement = 0, NumElements = (uint)_staticCapacity }
             });
-            _allSlotsDirty = true;
+            // What the old buffer held is copied on the card; only what changed since is sent.
+            if (_growOnCard && old is not null && kept > 0 && !_allSlotsDirty)
+                Context.CopySubresourceRegion(_instanceStatic, 0, 0, 0, 0, old, 0, new Box(0, 0, 0, kept * InstanceStride, 1, 1));
+            else _allSlotsDirty = true;
+            old?.Dispose();
         }
         if (_allSlotsDirty)
         {
@@ -603,12 +643,15 @@ public sealed partial class D3DRenderer
         foreach (var (start, count) in _dirtySlots) if (start + count <= _slotTop) UpdateSlots(start, count);
         _dirtySlots.Clear();
     }
+    private readonly bool _growOnCard = PerfSwitches.On("instance-growth");
+    // What the instance buffer was sent of this frame (bytes).
+    public long InstanceUploadBytes { get; private set; }
 
     private void UpdateSlots(int start, int count)
     {
         var box = new Box(start * InstanceStride, 0, 0, (start + count) * InstanceStride, 1, 1);
         Context.UpdateSubresource(_slots.AsSpan(start, count), _instanceStatic!, 0, 0, 0, box);
-        InstanceUploads++;
+        InstanceUploads++; InstanceUploadBytes += (long)count * InstanceStride;
     }
 
     // Legacy entry point: groups by mesh so culling and LOD lookups stay per group.
@@ -622,6 +665,7 @@ public sealed partial class D3DRenderer
         foreach (var upload in _worldUploads.Values) upload.Cancelled = true;
         while (_uploadsDone.TryDequeue(out var done)) foreach (var part in done.Parts) part.Dispose();
         _worldUploads.Clear(); _worldIdentities.Clear();
+        DisposeColorBuffers();
         _worldBounds.Clear(); _worldLods.Clear(); _lodParts.Clear(); _batches.Clear(); _activeBatches.Clear();
         foreach (var group in _worldGroups) { group.Released = true; if (ReferenceEquals(group.Source.Prepared, group)) group.Source.Prepared = null; }
         foreach (var set in _worldSets) ReleaseSet(set);
@@ -652,7 +696,7 @@ public sealed partial class D3DRenderer
         Matrix4x4.Invert(frame.View, out var inverseView);
         var eyeRelative = inverseView.Translation;
         bool materials = GameMaterials;
-        var options = (SceneHeight, FrustumCulling, AutomaticWorldLod, ShowDistantProxies, materials, MaterialRange, Shading, DrawDistance);
+        var options = (SceneHeight, FrustumCulling, AutomaticWorldLod, ShowDistantProxies, materials, MaterialRange, Shading, DrawDistance, EditDistantProxies);
         if (_cullValid && frame == _cullFrame && _cullGeneration == _groupGeneration && _cullWorldVersion == _worldVersion && options == _cullOptions)
         {
             // Nothing moved: last frame's batches are drawn again. Surfaces still missing are
@@ -680,7 +724,7 @@ public sealed partial class D3DRenderer
         bool material = Shading == SceneShading.Material;
         var context = new CullContext(new ViewFrustum(frame.ViewProjection), frame, eyeRelative + frame.Origin, SceneHeight,
             FrustumCulling, AutomaticWorldLod, ShowDistantProxies, materials ? MaterialRange * MaterialRange : 0, material ? 1 : 0,
-            DrawDistance > 0 ? DrawDistance * DrawDistance : float.PositiveInfinity);
+            DrawDistance > 0 ? DrawDistance * DrawDistance : float.PositiveInfinity, EditDistantProxies);
         // Parallel pass: per instance, choose the LOD to draw (0 = culled).
         var chunks = _cullChunks; var groups = _worldGroups;
         var culled = new int[chunks.Length];
@@ -716,7 +760,11 @@ public sealed partial class D3DRenderer
                     }
                     instance.Batch = batch; instance.BatchLod = lod; instance.BatchMode = context.Mode | (entry.Detailed ? 2 : 0);
                 }
-                if (batch.Count == 0) { batch.Parts = _lodParts[(batch.Mesh, lod)]; _activeBatches.Add(batch); batch.Distance = float.MaxValue; }
+                if (batch.Count == 0)
+                {
+                    if (batch.PartsVersion != _worldVersion || !_drawFast) { batch.Parts = _lodParts[(batch.Mesh, lod)]; batch.PartsVersion = _worldVersion; }
+                    _activeBatches.Add(batch); batch.Distance = float.MaxValue;
+                }
                 batch.Add(entry.Slot);
                 if (entry.Detailed)
                 {
@@ -738,7 +786,7 @@ public sealed partial class D3DRenderer
     // Mode: 1 when batches split by material appearance (Material shading).
     // Far2: the square of the draw distance (infinite without one).
     private readonly record struct CullContext(ViewFrustum Frustum, CameraFrame Frame, Vector3 Eye, int Height,
-        bool Culling, bool AutomaticLod, bool DistantProxies, float DetailRange2, int Mode, float Far2);
+        bool Culling, bool AutomaticLod, bool DistantProxies, float DetailRange2, int Mode, float Far2, bool EditProxies);
 
     // Square of the distance from a point to a box (0 inside it).
     private static float DistanceSquared(Vector3 point, in InstanceBounds box) => Vector3.Max(Vector3.Abs(point - box.Center) - box.Extents, Vector3.Zero).LengthSquared();
@@ -772,7 +820,8 @@ public sealed partial class D3DRenderer
                     if (!_worldMeshes.ContainsKey(source.MeshHash) || !_worldLods.TryGetValue(source.MeshHash, out masks)) { masks = null; continue; }
                     resolved = source.MeshHash;
                 }
-                if (source.HideNear > 0)
+                if (c.EditProxies && !source.Proxy) continue;
+                if (source.HideNear > 0 && !c.EditProxies)
                 {
                     if (!c.DistantProxies) continue;
                     // Distance from the eye to the proxy's box: a proxy surrounding the camera hides.
@@ -793,7 +842,8 @@ public sealed partial class D3DRenderer
                 {
                     float d2 = Vector3.Max(Vector3.Abs(c.Eye - instance.Bounds.Center) - instance.Bounds.Extents, Vector3.Zero).LengthSquared();
                     // Light gradients are read at any distance: they are seen from afar and are never solid planes.
-                    instance.Detailed = d2 < c.DetailRange2 || LightGradient.IsMesh(source.MeshHash); instance.Distance = MathF.Sqrt(d2);
+                    // So is the sky of the orbital station (the Earth, the stars): it is all there is to see of it.
+                    instance.Detailed = d2 < c.DetailRange2 || LightGradient.IsMesh(source.MeshHash) || SkyBackdrop.IsMesh(source.MeshHash); instance.Distance = MathF.Sqrt(d2);
                 }
                 else instance.Detailed = false;
                 // The batch from the instance's cache when it still fits; otherwise the sequential
@@ -887,6 +937,11 @@ public sealed partial class D3DRenderer
         Context.IASetVertexBuffer(1, _slotStream!, 4);
         _partColor ??= Device.CreateBuffer(16, BindFlags.ConstantBuffer);
         Context.VSSetConstantBuffer(2, _partColor); var lastColor = new Vector4(-1);
+        // Fast path (NCWE_PERF_OFF=draw-state for the former one): a constant buffer per part color
+        // instead of one rewritten at each change, a material bound once for the parts that follow
+        // each other with it, its textures marked as used once per frame.
+        bool fast = _drawFast; _bindOnce = fast; _boundMaterial = null; MaterialBindsSkipped = 0;
+        ID3D11Buffer? colorBound = _partColor;
         Context.PSSetConstantBuffer(0, _instanceFrame);
         // Baked surfaces (road pieces, custom meshes) and, near the camera, game materials
         // replace the flat material colors; Material shading lights everything alike.
@@ -897,6 +952,8 @@ public sealed partial class D3DRenderer
         _transparentDraws.Clear(); MaterialDraws = 0;
         var raster = Wireframe ? _wireframe : _rasterizer; bool sides = GameFaces && !Wireframe;
         uint stencil = 0;
+        // A dense view is recorded on several threads (ParallelDraw.cs); otherwise drawn here.
+        if (!DrawOpaqueParallel(flatPs, surfaces, materials, sides))
         foreach (var batch in _activeBatches)
         {
             uint wantedStencil = ObjectStencil(batch.Parts.Length > 0 ? batch.Parts[0].ObjectType : MeshAsset.StaticObject, batch.Ground);
@@ -925,7 +982,8 @@ public sealed partial class D3DRenderer
                 {
                     if (mat.Source.Kind == SurfaceKind.Hidden) continue;
                     if (mat.Source.Transparent) { _transparentDraws.Add((batch, part, uv, mat, color)); continue; }
-                    if (color != lastColor) { Context.UpdateSubresource(color, _partColor); lastColor = color; }
+                    if (fast) SetPartColor(batch, part.Index, color, ref colorBound);
+                    else if (color != lastColor) { Context.UpdateSubresource(color, _partColor); lastColor = color; }
                     Use(ref pipe, ref currentPs, Pipe.Material, PixelShaderFor(mat.Source.Kind));
                     BindMaterial(mat);
                     Context.IASetVertexBuffer(2, uv, 8);
@@ -933,7 +991,8 @@ public sealed partial class D3DRenderer
                 }
                 else
                 {
-                    if (color != lastColor) { Context.UpdateSubresource(color, _partColor); lastColor = color; }
+                    if (fast) SetPartColor(batch, part.Index, color, ref colorBound);
+                    else if (color != lastColor) { Context.UpdateSubresource(color, _partColor); lastColor = color; }
                     if (surfaces && part is { Surface: not null, Uv: not null })
                     {
                         Use(ref pipe, ref currentPs, Pipe.Baked, _surfaceLitPs);
@@ -948,10 +1007,14 @@ public sealed partial class D3DRenderer
         }
         if (sides && raster != _rasterizer) Context.RSSetState(_rasterizer);
         if (stencil != 0) Context.OMSetDepthStencilState(_depthState);
+        // What follows writes the shared color buffer as before, and binds what it needs itself.
+        if (fast) { Context.VSSetConstantBuffer(2, _partColor); lastColor = new Vector4(-1); }
+        _boundMaterial = null;
         // Projected decals lie on the opaque world, under glass and water. Their pass has its own
         // pipeline: whatever draws next sets its own again.
-        if (materials && DrawDecals(frame, eye)) { pipe = (Pipe)(-1); currentPs = null!; }
+        if (materials && DrawDecals(frame, eye)) { pipe = (Pipe)(-1); currentPs = null!; _boundMaterial = null; }
         DrawTransparent(ref pipe, ref currentPs, ref lastColor);
+        _bindOnce = false; _boundMaterial = null;
         if (DrawLightGradients(frame)) { pipe = (Pipe)(-1); currentPs = null!; }
         // Particles over everything solid and the glass (their own pipeline, like the decals').
         if (DrawParticles(frame, eye)) { pipe = (Pipe)(-1); currentPs = null!; Context.VSSetConstantBuffer(0, _instanceFrame); Context.PSSetConstantBuffer(0, _instanceFrame); }
@@ -959,6 +1022,50 @@ public sealed partial class D3DRenderer
         Context.IASetInputLayout(_instanceLayout); Context.VSSetShader(_instanceVs); Context.PSSetShader(_ps);
         Context.PSSetShaderResource(1, null);
         Context.VSSetShaderResource(0, null);
+    }
+
+    // Part colors as constant buffers made once: binding one is cheaper than rewriting a shared
+    // buffer at every change of color (one draw in two changes it). Beyond a count that no scene
+    // reaches, the shared buffer is written as before.
+    private bool _drawFast = PerfSwitches.On("draw-state");
+    private readonly Dictionary<Vector4, ID3D11Buffer> _colorBuffers = [];
+    private const int MaximumColorBuffers = 262144;
+
+    private void SetPartColor(Batch batch, int part, Vector4 color, ref ID3D11Buffer? bound)
+    {
+        ID3D11Buffer? buffer = null;
+        if (batch.Colors is { } colors && part < colors.Length)
+        {
+            var known = batch.ColorBuffers;
+            if (known is null || known.Length != colors.Length) batch.ColorBuffers = known = new ID3D11Buffer?[colors.Length];
+            buffer = known[part] ??= PartColorBuffer(color);
+        }
+        else buffer = _defaultColor ??= PartColorBuffer(default);
+        if (buffer is null)
+        {
+            // No room for one more: the shared buffer, rewritten.
+            Context.UpdateSubresource(color, _partColor!);
+            if (!ReferenceEquals(bound, _partColor)) { Context.VSSetConstantBuffer(2, _partColor); bound = _partColor; }
+            return;
+        }
+        if (ReferenceEquals(bound, buffer)) return;
+        Context.VSSetConstantBuffer(2, buffer); bound = buffer;
+    }
+    private ID3D11Buffer? _defaultColor;
+
+    private ID3D11Buffer? PartColorBuffer(Vector4 color)
+    {
+        if (_colorBuffers.TryGetValue(color, out var buffer)) return buffer;
+        if (_colorBuffers.Count >= MaximumColorBuffers) return null;
+        buffer = Device.CreateBuffer(new[] { color }, BindFlags.ConstantBuffer);
+        return _colorBuffers[color] = buffer;
+    }
+
+    private void DisposeColorBuffers()
+    {
+        foreach (var buffer in _colorBuffers.Values) buffer.Dispose();
+        _colorBuffers.Clear(); _defaultColor = null;
+        foreach (var batch in _batches.Values) batch.ColorBuffers = null;
     }
 
     private enum Pipe { Flat, Baked, Material }

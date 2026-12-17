@@ -27,6 +27,8 @@ public sealed partial class D3DRenderer
     public float MaterialRange { get; set; } = 120;
     public int TextureLimit { get; set; } = 1024;
     public long TextureBudget { get; set; } = 1536L << 20;
+    // The budget in force now (TextureBudget, or less while the card is short of memory).
+    public long TextureBudgetNow { get; private set; } = 1536L << 20;
     public bool GameMaterials => MaterialSource is not null && MaterialRange > 0 && Shading == SceneShading.Material;
     // Diagnostics.
     public int SurfaceCount => _surfaceEntries.Count(e => e.Value.Ready);
@@ -34,6 +36,8 @@ public sealed partial class D3DRenderer
     public long TextureBytes => _textureBytes;
     public int MaterialLoads => _surfaceLoads + _textureLoads;
     public int MaterialDraws { get; private set; }
+    // Of the material draws of the last frame: those whose material was already the one bound.
+    public int MaterialBindsSkipped { get; private set; }
 
     private const int MaxLayers = 20, MaxSurfaceLoads = 6, MaxTextureLoads = 10;
 
@@ -62,6 +66,9 @@ public sealed partial class D3DRenderer
     private readonly Dictionary<(ulong Hash, bool Mask), TextureEntry> _textures = [];
     private readonly ConcurrentQueue<((ulong, bool) Key, ID3D11ShaderResourceView? View, long Bytes)> _textureArrivals = new();
     private readonly Queue<(ulong, bool)> _textureQueue = new();
+    // Textures read at their full size (the sky's: see SurfaceMaterial.Backdrop), a handful.
+    private readonly HashSet<ulong> _wholeTextures = [];
+    private const int WholeTextureLimit = 4096;
     private int _textureLoads;
     private long _textureBytes, _arrivalGeneration, _evictionGeneration;
 
@@ -74,6 +81,9 @@ public sealed partial class D3DRenderer
         public uint Start = 4;
         public long Arrival = -1, Eviction = -1;
         public int Missing = int.MaxValue;
+        // The textures it shows (those that are there), and the frame they were last marked as used.
+        public TextureEntry[] Entries = [];
+        public long Touched = -1;
     }
     private readonly Dictionary<string, GpuMaterial> _gpuMaterials = new(StringComparer.Ordinal);
     private readonly float[] _materialScratch = new float[(8 + MaxLayers * 5) * 4];
@@ -114,8 +124,10 @@ public sealed partial class D3DRenderer
         _decalCullBack = Device.CreateRasterizerState(new RasterizerDescription { FillMode = FillMode.Solid, CullMode = CullMode.Back, FrontCounterClockwise = FrontCounterClockwise, DepthClipEnable = true, MultisampleEnable = SampleCount > 1, DepthBias = 48, SlopeScaledDepthBias = 1.5f });
         _decalCullMirrored = Device.CreateRasterizerState(new RasterizerDescription { FillMode = FillMode.Solid, CullMode = CullMode.Front, FrontCounterClockwise = FrontCounterClockwise, DepthClipEnable = true, MultisampleEnable = SampleCount > 1, DepthBias = 48, SlopeScaledDepthBias = 1.5f });
         _materialFrame = Device.CreateBuffer((uint)Marshal.SizeOf<MaterialFrame>(), BindFlags.ConstantBuffer);
-        // A quarter of the video memory (the world's meshes take up to half of it).
-        TextureBudget = Math.Clamp((long)DedicatedVideoMemory / 4, 256L << 20, 1536L << 20);
+        // A quarter of the video memory (the world's meshes take up to half of it): 4 GiB on a
+        // 16 GiB card. It was capped at 1.5 GiB, less than what 600 m of a dense district wears:
+        // turning the head then threw textures out and read them again, without end.
+        TextureBudget = Math.Clamp((long)DedicatedVideoMemory / 4, 256L << 20, PerfSwitches.On("texture-budget") ? 4096L << 20 : 1536L << 20);
     }
 
     // Night: a little more exposure, so lit windows and neons read as they do after dusk.
@@ -204,7 +216,7 @@ public sealed partial class D3DRenderer
             {
                 if (!_textures.TryGetValue(key, out var entry) || !entry.Loading || entry.View is not null) continue;
                 _textureLoads++;
-                int limit = TextureLimit; var token = _materialCancel.Token;
+                int limit = _wholeTextures.Contains(key.Item1) ? WholeTextureLimit : TextureLimit; var token = _materialCancel.Token;
                 _ = Task.Run(async () =>
                 {
                     ID3D11ShaderResourceView? view = null; long bytes = 0;
@@ -220,7 +232,70 @@ public sealed partial class D3DRenderer
         EvictMaterials();
     }
 
+    // The frame that was drawn a given time ago (what was used since is "warm"): a count of frames
+    // says nothing of time when the frame rate goes from 20 to 165.
+    private readonly Queue<(long Frame, long Ticks)> _frameClock = new();
+    private long _nextEviction;
+    private long FrameSecondsAgo(double seconds)
+    {
+        long before = System.Diagnostics.Stopwatch.GetTimestamp() - (long)(seconds * System.Diagnostics.Stopwatch.Frequency);
+        // Nothing is that old while the oldest frame remembered is more recent.
+        long frame = long.MinValue;
+        foreach (var (f, ticks) in _frameClock) { if (ticks > before) break; frame = f; }
+        return frame;
+    }
+
     private void EvictMaterials()
+    {
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        _frameClock.Enqueue((_frameNumber, now));
+        while (_frameClock.Count > 2 && now - _frameClock.Peek().Ticks > 90 * System.Diagnostics.Stopwatch.Frequency) _frameClock.Dequeue();
+        if (!PerfSwitches.On("texture-eviction")) { EvictMaterialsByFrames(); return; }
+        // Twice a second is enough, and over the budget only.
+        if (now < _nextEviction) return;
+        _nextEviction = now + System.Diagnostics.Stopwatch.Frequency / 2;
+        // The budget is the card's share (TextureBudget), less when the system grants this process
+        // less video memory than it uses: the game running beside the editor fills the card, and
+        // textures kept beyond what is granted would be moved to the main memory, a stall each time.
+        long budget = TextureBudget;
+        if (PerfSwitches.On("texture-budget") && VideoMemory() is { } video)
+        {
+            // What is granted, less the meshes, the instances and the render targets (the usage the
+            // system reports is no guide: it leaves out what it already moved off the card).
+            long room = video.Budget - WorldGpuBytes - (768L << 20);
+            budget = Math.Clamp(room, Math.Min(TextureBudget, 768L << 20), TextureBudget);
+        }
+        TextureBudgetNow = budget;
+        if (_textureBytes > budget)
+        {
+            // What was not drawn for ten seconds goes first, least recently used first. A view that
+            // wears more than the budget keeps what it shows (it would be read again at once);
+            // past a quarter above the budget, what was not drawn this last second goes too.
+            long cold = FrameSecondsAgo(10), recent = FrameSecondsAgo(1);
+            long target = budget / 10 * 9, hard = budget / 4 * 5;
+            bool evicted = false;
+            foreach (var (key, entry) in _textures.Where(t => t.Value.View is not null && t.Value.LastUsed < recent).OrderBy(t => t.Value.LastUsed).ToArray())
+            {
+                if (_textureBytes <= target) break;
+                if (entry.LastUsed >= cold && _textureBytes <= hard) break;
+                entry.View!.Dispose(); _textureBytes -= entry.Bytes;
+                _textures.Remove(key); evicted = true;
+            }
+            // Materials look their textures up again only when one of them left.
+            if (evicted) _evictionGeneration++;
+        }
+        // Surfaces (a mesh's texture coordinates and materials): a minute unused, beyond a count that follows the card's memory.
+        int most = (int)Math.Clamp((long)DedicatedVideoMemory / (1L << 30) * 600, 2500, 12000);
+        if (_surfaceEntries.Count > most)
+        {
+            long unused = FrameSecondsAgo(60);
+            foreach (var (hash, entry) in _surfaceEntries.Where(e => e.Value.Ready && e.Value.LastUsed < unused).OrderBy(e => e.Value.LastUsed).Take(_surfaceEntries.Count - most * 4 / 5).ToArray())
+            { entry.Dispose(); _surfaceEntries.Remove(hash); }
+        }
+    }
+
+    // As it was (NCWE_PERF_OFF=texture-eviction): by counts of frames.
+    private void EvictMaterialsByFrames()
     {
         if (_textureBytes > TextureBudget)
         {
@@ -238,8 +313,9 @@ public sealed partial class D3DRenderer
             { entry.Dispose(); _surfaceEntries.Remove(hash); }
     }
 
-    // A texture's view, or null while it loads (asked for the first time: queued).
-    private ID3D11ShaderResourceView? TextureView(ulong hash, bool mask, out bool pending)
+    // A texture's view, or null while it loads (asked for the first time: queued). whole: at its
+    // full size, whatever TextureLimit says (the sky's pictures, seen across the whole view).
+    private ID3D11ShaderResourceView? TextureView(ulong hash, bool mask, out bool pending, bool whole = false)
     {
         pending = false;
         if (hash == 0) return null;
@@ -251,6 +327,7 @@ public sealed partial class D3DRenderer
         }
         if (MaterialSource is null) return null;
         _textures[(hash, mask)] = new TextureEntry { Loading = true, LastUsed = _frameNumber };
+        if (whole) _wholeTextures.Add(hash);
         _textureQueue.Enqueue((hash, mask));
         pending = true;
         return null;
@@ -335,10 +412,28 @@ public sealed partial class D3DRenderer
         return entry.Materials[name] = result;
     }
 
+    // The material whose constants and textures are bound (while the world's batches are drawn: see DrawBatches).
+    private GpuMaterial? _boundMaterial;
+    private bool _bindOnce;
+    private readonly List<TextureEntry> _entryScratch = [];
+
+    // A material made ready to be bound from any thread: put together again when a texture of
+    // its own arrived or left, its textures marked as used (once per frame).
+    private void PrepareMaterial(GpuMaterial m)
+    {
+        if (m.Eviction != _evictionGeneration || (m.Missing > 0 && m.Arrival != _arrivalGeneration)) { RefreshMaterial(m); m.Touched = _frameNumber; }
+        else if (m.Touched != _frameNumber) { m.Touched = _frameNumber; foreach (var entry in m.Entries) entry.LastUsed = _frameNumber; }
+    }
+
     private void BindMaterial(GpuMaterial m)
     {
-        if (m.Eviction != _evictionGeneration || (m.Missing > 0 && m.Arrival != _arrivalGeneration)) RefreshMaterial(m);
-        else TouchTextures(m);
+        if (m.Eviction != _evictionGeneration || (m.Missing > 0 && m.Arrival != _arrivalGeneration)) { RefreshMaterial(m); m.Touched = _frameNumber; _boundMaterial = null; }
+        else if (!_bindOnce) TouchTextures(m);
+        // Its textures are kept from eviction once per frame, through the entries found when it was last put together.
+        else if (m.Touched != _frameNumber) { m.Touched = _frameNumber; foreach (var entry in m.Entries) entry.LastUsed = _frameNumber; }
+        // Parts drawn one after the other with the same material bind it once.
+        if (_bindOnce && ReferenceEquals(_boundMaterial, m)) { MaterialBindsSkipped++; return; }
+        _boundMaterial = m;
         Context.PSSetConstantBuffer(3, m.Constants);
         Context.PSSetShaderResources(m.Start, (uint)m.Views.Length, m.Views!);
     }
@@ -354,7 +449,7 @@ public sealed partial class D3DRenderer
         }
         else
         {
-            Touch(s.BaseColor, false); Touch(s.Normal, false); Touch(s.Roughness, false); Touch(s.Metalness, false); Touch(s.Emissive, false);
+            Touch(s.BaseColor, false); Touch(s.Normal, false); Touch(s.Roughness, false); Touch(s.Metalness, false); Touch(s.Emissive, false); Touch(s.Clouds, false);
             if (s.DetailSize > 0 && s.Layers.Length > 0) { Touch(s.Layers[0].Color, false); Touch(s.Layers[0].Normal, false); Touch(s.Layers[0].Roughness, false); }
         }
         void Touch(ulong hash, bool mask) { if (hash != 0 && _textures.TryGetValue((hash, mask), out var e)) e.LastUsed = _frameNumber; }
@@ -365,11 +460,12 @@ public sealed partial class D3DRenderer
         var s = m.Source;
         m.Arrival = _arrivalGeneration; m.Eviction = _evictionGeneration;
         int missing = 0;
+        _entryScratch.Clear();
         ID3D11ShaderResourceView? View(ulong hash, bool mask, uint bit, ref uint flags, uint pendingBit = 0)
         {
-            var view = TextureView(hash, mask, out bool pending);
+            var view = TextureView(hash, mask, out bool pending, s.Backdrop);
             if (pending) { missing++; flags |= pendingBit; }
-            if (view is not null) flags |= bit;
+            if (view is not null) { flags |= bit; if (_textures.TryGetValue((hash, mask), out var shown)) _entryScratch.Add(shown); }
             return view;
         }
         var f = _materialScratch; Array.Clear(f);
@@ -416,7 +512,10 @@ public sealed partial class D3DRenderer
             m.Views[1] = View(s.Normal, false, 2, ref flags);
             m.Views[2] = View(s.Roughness, false, 4, ref flags);
             m.Views[3] = View(s.Metalness, false, 8, ref flags);
-            m.Views[4] = View(s.Emissive, false, 16, ref flags);
+            // The Earth's cloud cover takes the emissive map's place (32768): it has none.
+            m.Views[4] = s.Clouds != 0 ? View(s.Clouds, false, 32768, ref flags) : View(s.Emissive, false, 16, ref flags);
+            // Sky objects: no haze, no draw distance (16384).
+            if (s.Backdrop) flags |= 16384;
             if (detail)
             {
                 // The layer as the multilayered shader takes it, then where it stands in the bake.
@@ -444,6 +543,7 @@ public sealed partial class D3DRenderer
         // Where a light gradient is drawn as a surface (the material's sphere, a mesh by itself), it is a light of its mean color.
         u[6 * 4] = flags; u[6 * 4 + 2] = (uint)(s.Kind == SurfaceKind.LightGradient ? SurfaceKind.Emissive : s.Kind);
         m.Missing = missing;
+        m.Entries = _entryScratch.Count == m.Entries.Length && _entryScratch.SequenceEqual(m.Entries) ? m.Entries : [.. _entryScratch];
         m.Constants ??= Device.CreateBuffer((uint)(f.Length * 4), BindFlags.ConstantBuffer);
         Context.UpdateSubresource(f.AsSpan(), m.Constants);
     }
@@ -674,6 +774,8 @@ public sealed partial class D3DRenderer
       s.n = n;
       s.rough = saturate(((f & 4) ? RoughTex.Sample(S, uv).r : .55)*RoughMetal.x + RoughMetal.y);
       s.metal = saturate(((f & 8) ? MetalTex.Sample(S, uv).r : 0)*RoughMetal.z + RoughMetal.w);
+      // The Earth: its cloud cover (in the emissive map's place), white and matte over the ground.
+      if (f & 32768) { float cloud = saturate(EmissiveTex.Sample(S, uv).r*Misc.w); s.albedo = lerp(s.albedo, .92, cloud); s.rough = lerp(s.rough, .95, cloud); }
       // Over a low-resolution bake (bent road pieces, road proxies): the street asphalt
       // (Layers[0], tiled in world space at Layers[1].color.w metres per UV unit) is drawn where
       // the bake shows its asphalt (Layers[1].color.rgb); the bake's departures from it (markings,
@@ -712,6 +814,15 @@ public sealed partial class D3DRenderer
     float4 StandardPS(MOut v, bool front:SV_IsFrontFace):SV_TARGET {
       Surface s = Standard(v, front);
       if (Misc.y > 0) clip(s.alpha - Misc.y);
+      // The sky of the orbital station (16384) stands outside the air: no haze, no draw distance.
+      // The stars are their picture alone, black until it arrives and beyond its edges where it
+      // does not span the sphere (the galaxy's band); the Earth is lit like the rest.
+      if (Flags.x & 16384) {
+        float along = v.uv.y*UvXform.y + UvXform.w;
+        float band = UvXform.y > 1.001 ? saturate(min(along, 1 - along)*12) : 1;
+        float3 sky = Flags.z == 4 ? ((Flags.x & 1) ? s.emissive*band : 0) : Light(s.albedo, s.n, s.rough, s.metal, v.world) + s.emissive;
+        return float4(Display(Selected(sky, v.color)), 1);
+      }
       float3 c = Light(s.albedo, s.n, s.rough, s.metal, v.world) + s.emissive;
       return float4(Display(Selected(Fog(c, v.world), v.color)), 1);
     }

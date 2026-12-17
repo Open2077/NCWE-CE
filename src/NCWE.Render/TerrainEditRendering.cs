@@ -48,6 +48,9 @@ public sealed partial class D3DRenderer
         foreach (var group in parts.GroupBy(p => p.LodMask)) _lodParts[(hash, group.Key)] = group.ToArray();
         _worldIdentities[hash] = (asset.SourceHash, _worldIdentities.TryGetValue(hash, out var identity) ? identity.Bytes : asset.CpuBytes);
         _worldBounds[hash] = asset.Bounds;
+        // Cached batches also hold GpuPart arrays. Re-running culling alone leaves their
+        // PartsVersion unchanged, so the fast path draws the disposed buffers forever.
+        _worldVersion++;
         // A still camera reuses the last cull, whose batches hold the parts just disposed: the cell
         // would not be drawn until the stroke ends (the ground under the brush went flat grey).
         _cullValid = false;

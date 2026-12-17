@@ -59,7 +59,8 @@ public static class ParticleReader
             Delay = Math.Max(delay?.EmitterDelay ?? 0, 0), DelayLow = delay is not null && delay.UseEmitterDelayRange ? delay.EmitterDelayLow : -1, DelayOnce = delay is not null && delay.UseEmitterDelayOnce,
             BirthRate = Float(lod.BirthRate?.Chunk),
             Bursts = lod.BurstList.Select(b => new FxBurst(b.BurstTime, (int)Math.Min((uint)b.SpawnCount, 4096u), b.SpawnTimeRange, b.RepeatTime)).ToArray(),
-            InitialParticles = (int)Math.Min((uint)e.InitialParticleCount, 4096u), Local = e.KeepSimulationLocal, Sorted = lod.SortingMode.ToString() != "PSM_None"
+            InitialParticles = (int)Math.Min((uint)e.InitialParticleCount, 4096u), Local = e.KeepSimulationLocal, SubFrameEmission = e.UseSubFrameEmission,
+            Sorted = lod.SortingMode.ToString() != "PSM_None"
         };
     }
 

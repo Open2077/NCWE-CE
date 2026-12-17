@@ -11,7 +11,10 @@ public sealed partial class GameArchiveIndex
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, object?> _fx = new(StringComparer.OrdinalIgnoreCase);
 
     // A particle system of the game (cached), or null when it is not there or cannot be read.
-    public FxSystem? ReadParticleSystem(string depotPath) => _fx.GetOrAdd("p|" + depotPath, _ =>
+    // The user's VFX library: its effects play and export like the game's (see VfxLibrarySource).
+    public ICustomVfxSource? Vfx { get; set; }
+
+    public FxSystem? ReadParticleSystem(string depotPath) => VfxPaths.IsCustom(depotPath) ? Vfx?.ReadParticleSystem(depotPath) : _fx.GetOrAdd("p|" + depotPath, _ =>
     {
         try
         {
@@ -21,7 +24,7 @@ public sealed partial class GameArchiveIndex
         catch (Exception ex) when (ex is InvalidDataException or IOException or InvalidCastException or ArgumentException or NullReferenceException) { return null; }
     }) as FxSystem;
 
-    public FxEffect? ReadEffect(string depotPath) => _fx.GetOrAdd("e|" + depotPath, _ =>
+    public FxEffect? ReadEffect(string depotPath) => VfxPaths.IsCustom(depotPath) ? Vfx?.ReadEffect(depotPath) : _fx.GetOrAdd("e|" + depotPath, _ =>
     {
         try
         {

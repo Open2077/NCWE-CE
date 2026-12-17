@@ -15,6 +15,9 @@ public sealed partial class EditorDocument
     private sealed record EditCommand(string Name, ChangeSet Before, ChangeSet After,
         ImmutableDictionary<ulong, ResourceIdentity> SourcesBefore, ImmutableDictionary<ulong, ResourceIdentity> SourcesAfter)
     {
+        public ImmutableArray<string> SelectionBefore { get; init; } = [];
+        public ImmutableArray<string> SelectionAfter { get; init; } = [];
+        public bool SelectionOnly { get; init; }
         // A remote edit merged in: everywhere but the objects this step changed itself.
         public EditCommand Rebased(ProjectDelta remote)
         {
@@ -28,6 +31,27 @@ public sealed partial class EditorDocument
     }
 
     public ProjectData Project { get; private set; }
+
+    // Local editor state, deliberately absent from ProjectData and collaboration deltas.
+    public ImmutableArray<string> Selection { get; private set; } = [];
+
+    public void Select(IEnumerable<string> ids, bool recordHistory = true)
+    {
+        var next = ids.Where(id => !string.IsNullOrEmpty(id)).Distinct(StringComparer.Ordinal).ToImmutableArray();
+        if (Selection.SequenceEqual(next)) return;
+        if (recordHistory)
+        {
+            _undo.Push(new("Selection", Project.Changes, Project.Changes, Project.Sources, Project.Sources)
+            { SelectionBefore = Selection, SelectionAfter = next, SelectionOnly = true });
+            _redo.Clear();
+        }
+        else if (_undo.TryPeek(out var last) && !last.SelectionOnly && _redo.Count == 0)
+        {
+            // Selecting a newly created copy, or clearing deleted objects, belongs to that edit.
+            _undo.Pop(); _undo.Push(last with { SelectionAfter = next });
+        }
+        Selection = next;
+    }
 
     // A local edit (an edit command, an undo or redo, a rename): the project before and after.
     // A collaboration session sends the difference to the others.
@@ -47,6 +71,38 @@ public sealed partial class EditorDocument
     public string UndoName => _undo.TryPeek(out var command) ? command.Name : "";
     public string RedoName => _redo.TryPeek(out var command) ? command.Name : "";
     public long Revision { get; private set; }
+
+    // Moves when the project's own content does (its changes, its name) or when a sector it
+    // touches comes or goes; not when any other sector of the world is loaded or dropped, as
+    // Revision does. What only shows the project (its outliner) follows this one.
+    public long ContentRevision
+    {
+        get
+        {
+            if (!ReferenceEquals(_contentChanges, Project.Changes) || !ReferenceEquals(_contentName, Project.Name)) { _contentChanges = Project.Changes; _contentName = Project.Name; _content++; }
+            return _content + _residency;
+        }
+    }
+    private ChangeSet? _contentChanges;
+    private string? _contentName;
+    private long _content, _residency;
+    private ProjectOutliner? _outlinerSectorsOf;
+    private HashSet<ulong> _outlinerSectors = [];
+
+    // A sector the project changes, or one of whose objects the outliner keeps a note of (hidden, locked, named).
+    private bool IsProjectSector(ulong hash)
+    {
+        if (Project.Sources.ContainsKey(hash)) return true;
+        var outliner = Project.Changes.Outliner;
+        if (!ReferenceEquals(outliner, _outlinerSectorsOf))
+        {
+            _outlinerSectorsOf = outliner; _outlinerSectors = [];
+            if (outliner is not null)
+                foreach (string id in outliner.Entries.Keys)
+                    if (id.Length > 19 && id[0] == 's' && id[1] == ':' && ulong.TryParse(id.AsSpan(2, 16), System.Globalization.NumberStyles.HexNumber, null, out ulong sector)) _outlinerSectors.Add(sector);
+        }
+        return _outlinerSectors.Contains(hash);
+    }
 
     public EditorDocument(ProjectData project)
     {
@@ -68,8 +124,13 @@ public sealed partial class EditorDocument
         _resident[sector.Resource.Hash] = sector;
         AddCells(sector);
         Revision++; _links = null;
+        if (IsProjectSector(sector.Resource.Hash)) _residency++;
     }
-    public void Evict(ulong sectorHash) { RemoveCells(sectorHash); _resident.Remove(sectorHash); _placementIndex.Remove(sectorHash); _actorIndex.Remove(sectorHash); Revision++; _links = null; }
+    public void Evict(ulong sectorHash)
+    {
+        RemoveCells(sectorHash); _resident.Remove(sectorHash); _placementIndex.Remove(sectorHash); _actorIndex.Remove(sectorHash); Revision++; _links = null;
+        if (IsProjectSector(sectorHash)) _residency++;
+    }
 
     // --- Linked placements ------------------------------------------------------------------
     // An entity and its distant proxy meshes (worldEntityProxyMeshNode, possibly in another
@@ -307,6 +368,8 @@ public sealed partial class EditorDocument
         return all;
     }
     public void MarkSaved() { _savedChanges = Project.Changes; _savedSources = Project.Sources; _savedName = Project.Name; }
+    // The project as its file holds it, when the document shows it changed (moved to a game update).
+    public void MarkSaved(ProjectData saved) { _savedChanges = saved.Changes; _savedSources = saved.Sources; _savedName = saved.Name; }
 
     public IEnumerable<ScenePlacement> Objects(bool includeDeleted = false)
     {
@@ -387,6 +450,18 @@ public sealed partial class EditorDocument
 
     private static ChangeSet WithTransform(ChangeSet changes, ScenePlacement item, PlacementTransform transform)
     {
+        if (item.ElementProperties is { } properties && (properties.Kind == ElementKind.NativeInteraction || PopulationRules.Unscaled(properties.Kind)))
+        {
+            // Gizmo and group rotations decompose matrices: an unchanged unit scale can come
+            // back as 0.99999994. Accept that roundoff, then store an exact unit scale so it
+            // cannot accumulate or make the project fail validation when saved/exported.
+            var fixedScale = item.Element?.NativePopulationId > 0 || item.Original?.PopulationId > 0 ? item.Transform.Scale : Vector3.One;
+            if (Vector3.DistanceSquared(transform.Scale, fixedScale) > 1e-8f)
+                throw new InvalidOperationException(properties.Kind == ElementKind.NativeInteraction
+                    ? "Move or rotate NIF helpers as a group; animation workspots cannot be scaled."
+                    : "NPCs, workspots and communities can be moved and rotated, but cannot be scaled.");
+            transform = transform with { Scale = fixedScale };
+        }
         if (item.Element is not null) return changes with { Elements = changes.Elements.SetItem(item.Id, changes.Elements[item.Id] with { Transform = transform }) };
         if (item.AuthoredCollision is not null) return changes with { Collisions = changes.Collisions.SetItem(item.Id, changes.Collisions[item.Id] with { Transform = transform }) };
         if (item.Original is null) return changes with { Added = changes.Added.SetItem(item.Id, changes.Added[item.Id] with { Transform = transform }) };
@@ -437,7 +512,7 @@ public sealed partial class EditorDocument
 
     // New meshes, elements and collisions added together as one undo step (scripted building,
     // prefabs). Every item is checked before anything changes; ids come from the items.
-    public IReadOnlyList<string> AddBatch(IEnumerable<AuthoredPlacement> objects, IEnumerable<AuthoredElement> elements, IEnumerable<AuthoredCollision> collisions, string name)
+    public IReadOnlyList<string> AddBatch(IEnumerable<AuthoredPlacement> objects, IEnumerable<AuthoredElement> elements, IEnumerable<AuthoredCollision> collisions, string name, string? groupName = null)
     {
         var changes = Project.Changes; var created = new List<string>();
         foreach (var item in objects)
@@ -460,7 +535,16 @@ public sealed partial class EditorDocument
             if (validated.AttachedTo is { } owner && TryGetObject(owner) is null && !changes.Added.ContainsKey(owner)) throw new InvalidOperationException("The object to attach the collision to is not loaded.");
             changes = changes with { Collisions = changes.Collisions.Add(validated.Id, validated) }; created.Add(validated.Id);
         }
-        if (created.Count != 0) Execute(name, changes);
+        if (created.Count != 0)
+        {
+            if (groupName is not null)
+            {
+                string folder = "f:" + Guid.NewGuid().ToString("N");
+                var outliner = changes.Outliner ?? ProjectOutliner.Empty;
+                changes = changes with { Outliner = outliner.AddFolder(folder, groupName, DefaultFolder).MoveObjects(created, folder) };
+            }
+            Execute(name, changes);
+        }
         return created;
     }
 
@@ -550,6 +634,7 @@ public sealed partial class EditorDocument
         var items = ids.Distinct().Select(RequireEditable).ToArray();
         var added = Project.Changes.Added; var elements = Project.Changes.Elements; var collisions = Project.Changes.Collisions; var created = new List<string>();
         var outliner = Project.Changes.Outliner ?? ProjectOutliner.Empty;
+        var copies = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var item in items)
         {
             string name = (outliner.Entries.GetValueOrDefault(item.Id)?.Label ?? item.Name) + " copy";
@@ -562,7 +647,10 @@ public sealed partial class EditorDocument
             else if (item.ElementProperties is { } properties)
             {
                 // A copy of an element (or of a game light/effect/sound/decal) is a new element.
-                var copy = new AuthoredElement(AuthoredElement.NewId(), name, properties, item.Transform) { Template = item.Element?.Template ?? item.Original?.Source }.Validated();
+                string copyId = AuthoredElement.NewId();
+                var copy = new AuthoredElement(copyId, name, properties, item.Transform) { Template = item.Element?.Template ?? item.Original?.Source,
+                    NativePopulationId = item.Element?.NativePopulationId ?? item.Original?.PopulationId ?? 0,
+                    NodeReference = item.Element?.NodeReference.Length > 0 ? NodeReferences.Generated(Project.Id, copyId, name) : "" }.Validated();
                 elements = elements.Add(copy.Id, copy); created.Add(copy.Id);
             }
             else if (item.Mesh is not null)
@@ -571,13 +659,31 @@ public sealed partial class EditorDocument
                 // It wears the same project materials.
                 // It keeps the streaming distance and occlusion settings of its original.
                 added = added.Add(id, new(id, name, item.Mesh, item.Transform.Validated())
-                    { Materials = item.Materials, StreamingDistance = item.Added?.StreamingDistance, Occluder = item.Occluder, MeshEdit = item.Added?.MeshEdit });
+                    { Materials = item.Materials, StreamingDistance = item.Added?.StreamingDistance, Occluder = item.Occluder, MeshEdit = item.Added?.MeshEdit,
+                      NodeReference = item.Added?.NodeReference.Length > 0 ? NodeReferences.Generated(Project.Id, id, name) : "" });
                 created.Add(id);
             }
             else continue;
+            copies[item.Id] = created[^1];
             // The copy sits next to its original: same folder and colour tag.
             if (outliner.Entries.GetValueOrDefault(item.Id) is { } entry) outliner = outliner.Update([created[^1]], _ => entry with { Label = null, Hidden = false, Locked = false });
         }
+        var copiedProject = Project with { Changes = Project.Changes with { Elements = elements, Added = added } };
+        var copiedReferences = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var item in items)
+            if (copies.TryGetValue(item.Id, out var copyId))
+            {
+                string reference = item.Original?.PopulationId is > 0 ? $"NodeRef.x{item.Original.PopulationId:X}" : NodeReferences.Of(Project, item.Id);
+                if (reference.Length > 0) copiedReferences[reference] = NodeReferences.Of(copiedProject, copyId);
+            }
+        foreach (string id in created)
+            if (elements.TryGetValue(id, out var element))
+            {
+                var properties = PopulationRules.Remap(element.Properties, copies, copiedReferences);
+                if (properties.Interaction is { } nif) properties = properties with { Interaction = nif with {
+                    ObjectLinks = nif.ObjectLinks.ToImmutableDictionary(p => p.Key, p => copies.GetValueOrDefault(p.Value, p.Value)) } };
+                elements = elements.SetItem(id, element with { Properties = properties });
+            }
         if (created.Count != 0) Execute(created.Count == 1 ? "Duplicate" : $"Duplicate {created.Count} objects", Project.Changes with { Added = added, Elements = elements, Collisions = collisions, Outliner = outliner });
         return created;
     }
@@ -596,7 +702,7 @@ public sealed partial class EditorDocument
     {
         var validated = element.Validated();
         if (!Project.Changes.Elements.TryGetValue(validated.Id, out var existing)) throw new InvalidOperationException("The element no longer exists.");
-        if (!existing.Replaces.SequenceEqual(validated.Replaces) || existing.Template != validated.Template) throw new InvalidOperationException("An element keeps its template and the nodes it replaces.");
+        if (!existing.Replaces.SequenceEqual(validated.Replaces) || existing.Template != validated.Template || existing.NativePopulationId != validated.NativePopulationId) throw new InvalidOperationException("An element keeps its template and the nodes it replaces.");
         if (existing == validated) return;
         Execute(name, Project.Changes with { Elements = Project.Changes.Elements.SetItem(validated.Id, validated) });
     }
@@ -607,7 +713,7 @@ public sealed partial class EditorDocument
     {
         var item = RequireEditable(gameId);
         if (item.Original is not { Element: not null } original || item.Deleted) throw new InvalidOperationException("Only a game light, effect, sound or decal can be edited this way.");
-        var element = new AuthoredElement(AuthoredElement.NewId(), item.Name, properties, item.Transform) { Template = original.Source, Replaces = [gameId] }.Validated();
+        var element = new AuthoredElement(AuthoredElement.NewId(), item.Name, properties, item.Transform) { Template = original.Source, Replaces = [gameId], NativePopulationId = original.PopulationId }.Validated();
         var changes = Project.Changes;
         changes = changes with { Modified = changes.Modified.SetItem(gameId, new(original.Source, changes.Modified.GetValueOrDefault(gameId)?.Transform, true)),
             Elements = changes.Elements.Add(element.Id, element) };
@@ -684,6 +790,8 @@ public sealed partial class EditorDocument
         return copy.Id;
     }
 
+    public const string NoCollisionPreset = "No Collision";
+
     // Switches shapes of a game collision actor off (or back on).
     public void SetDisabledShapes(string actorId, IEnumerable<int> shapes)
     {
@@ -691,6 +799,12 @@ public sealed partial class EditorDocument
         if (item.Original is not { IsCollisionActor: true, Collision: { } record } original) throw new InvalidOperationException("Only game collision has shapes to switch off.");
         var set = shapes.Distinct().Order().ToImmutableArray();
         if (set.Any(i => i < 0 || i >= record.Shapes.Length)) throw new InvalidDataException("No such collision shape.");
+        // 2.5 cooks collision: a shape is switched off with a "No Collision" preset its collision
+        // already lists (the presets of a cooked collision cannot grow).
+        if (!set.IsEmpty && original.Source.NodeType == NodeFamilies.CookedCollisionNode
+            && !(_resident.TryGetValue(original.Source.Sector.Hash, out var sector) && sector.CollisionActors
+                .Where(a => a.PlacementIndex == original.Source.PlacementIndex).Any(a => a.Shapes.Any(s => s.Preset == NoCollisionPreset))))
+            throw new InvalidOperationException("This collision is cooked by Cyberpunk 2.5 without a \"No Collision\" shape: its shapes cannot be switched off. Delete the actor, or make it editable, instead.");
         Project.Changes.Modified.TryGetValue(actorId, out var existing);
         if ((existing?.DisabledShapes ?? []).SequenceEqual(set)) return;
         var changes = Project.Changes;
@@ -715,7 +829,7 @@ public sealed partial class EditorDocument
             return id;
         }
         if (item.Original is not { Mesh: { } mesh, OccluderNode: false, IsCollisionActor: false } original || item.Deleted || original.Occluder is null || original.Source.InstanceIndex >= 0
-            || (original.Source.NodeType != "worldStaticMeshNode" && !NodeFamilies.WholeNode.Contains(original.Source.NodeType)))
+            || (!NodeFamilies.IsStaticMesh(original.Source.NodeType) && !NodeFamilies.WholeNode.Contains(original.Source.NodeType)))
             throw new InvalidOperationException("Only a mesh node can have its occlusion settings changed.");
         string copyId = "a:" + Guid.NewGuid().ToString("N");
         var copy = new AuthoredPlacement(copyId, item.Name, mesh, item.Transform.Validated()) { Template = original.Source, Replaces = [id], Occluder = validated };
@@ -895,7 +1009,10 @@ public sealed partial class EditorDocument
 
     public void Undo()
     {
-        if (ReadOnly || !_undo.TryPop(out var command)) return;
+        if (!_undo.TryPeek(out var command) || (ReadOnly && !command.SelectionOnly)) return;
+        _undo.Pop();
+        Selection = command.SelectionBefore;
+        if (command.SelectionOnly) { _redo.Push(command); return; }
         var before = Project;
         Project = Project with { Changes = command.Before, Sources = command.SourcesBefore.SetItems(_explicitSources) };
         _redo.Push(command); Revision++;
@@ -903,7 +1020,10 @@ public sealed partial class EditorDocument
     }
     public void Redo()
     {
-        if (ReadOnly || !_redo.TryPop(out var command)) return;
+        if (!_redo.TryPeek(out var command) || (ReadOnly && !command.SelectionOnly)) return;
+        _redo.Pop();
+        Selection = command.SelectionAfter;
+        if (command.SelectionOnly) { _undo.Push(command); return; }
         var before = Project;
         Project = Project with { Changes = command.After, Sources = command.SourcesAfter.SetItems(_explicitSources) };
         _undo.Push(command); Revision++;
@@ -998,7 +1118,8 @@ public sealed partial class EditorDocument
         foreach (var added in after.Added.Values)
             if (added.Template is { } template && !sources.ContainsKey(template.Sector.Hash)) sources = sources.Add(template.Sector.Hash, template.Sector);
         var previous = Project;
-        _undo.Push(new(name, Project.Changes, after, Project.Sources, sources));
+        _undo.Push(new(name, Project.Changes, after, Project.Sources, sources)
+        { SelectionBefore = Selection, SelectionAfter = Selection });
         _redo.Clear(); Project = Project with { Changes = after, Sources = sources }; Revision++;
         Edited?.Invoke(previous, Project, name);
     }
@@ -1016,7 +1137,7 @@ public sealed partial class EditorDocument
             if (edit.Source.InstanceIndex < -1 || (edit.Source.InstanceIndex >= 0 && edit.Source.InstanceIndex >= edit.Source.ExpectedInstances))
                 throw new InvalidDataException("Edit references an invalid source instance.");
             _ = edit.Transform?.Validated();
-            if (!edit.DisabledShapes.IsDefaultOrEmpty && (edit.Source.NodeType != "worldCollisionNode" || edit.DisabledShapes.Any(i => i < 0)))
+            if (!edit.DisabledShapes.IsDefaultOrEmpty && (!NodeFamilies.IsCollision(edit.Source.NodeType) || edit.DisabledShapes.Any(i => i < 0)))
                 throw new InvalidDataException("Only collision actors have shapes to switch off.");
         }
         foreach (var (id, added) in project.Changes.Added)
@@ -1068,6 +1189,14 @@ public sealed partial class EditorDocument
         {
             if (key != lane.Key) throw new InvalidDataException("Traffic lane has an invalid key.");
             _ = lane.Validated();
+            foreach (var fragment in lane.State.Crowd?.Fragments ?? [])
+                if (fragment.ProfileId is { } profile && !project.Changes.CrowdProfiles.ContainsKey(profile))
+                    throw new InvalidDataException("A route refers to a missing crowd profile: " + profile);
+        }
+        foreach (var (id, profile) in project.Changes.CrowdProfiles)
+        {
+            if (id != profile.Id) throw new InvalidDataException("A crowd profile has an invalid identity.");
+            profile.Validated();
         }
         foreach (var (key, cell) in project.Changes.Terrain ?? ImmutableDictionary<string, NCWE.Core.Terrain.TerrainCellData>.Empty)
         {
@@ -1078,5 +1207,7 @@ public sealed partial class EditorDocument
             if (edit.Cell.ToString() != key) throw new InvalidDataException("A terrain cell's data belongs to another cell.");
         }
         ValidateMaterials(project);
+        ValidateNavigation(project);
+        NodeReferences.ValidateProject(project);
     }
 }

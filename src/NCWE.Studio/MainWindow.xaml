@@ -5,6 +5,9 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:NCWE.Studio"
+    xmlns:vfx="using:NCWE.Studio.Vfx"
+    xmlns:anim="using:NCWE.Studio.Animation"
+    xmlns:uved="using:NCWE.Studio.UvEditor"
     Title="NCWE Studio — Night City World Editor">
 
     <Grid x:Name="Root" Background="{StaticResource ShellBackgroundBrush}" AllowDrop="True" DragOver="OnRootDragOver" Drop="OnRootDrop">
@@ -48,6 +51,12 @@
                     </MenuFlyoutItem>
                     <MenuFlyoutItem Text="Open from the cloud…" Click="OnOpenFromCloud"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE896;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                     <MenuFlyoutSeparator />
+                    <MenuFlyoutSubItem Text="Import">
+                        <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE8B5;" /></MenuFlyoutSubItem.Icon>
+                        <MenuFlyoutItem Text="World Builder or AMM file…" Click="OnImportWorldBuilder" ToolTipService.ToolTip="A World Builder group, project or export (.json), or an AMM preset: what it places becomes project objects."><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                        <MenuFlyoutItem Text="ArchiveXL mod…" Click="OnImportMod" ToolTipService.ToolTip="A mod's .archive, its .xl file or its .zip: the sectors it adds become project objects, the game nodes it deletes or moves are deleted or moved in the project."><MenuFlyoutItem.Icon><FontIcon Glyph="&#xEDE1;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                        <MenuFlyoutItem Text="Mod folder or WolvenKit project…" Click="OnImportFolder" ToolTipService.ToolTip="Every archive, ArchiveXL file and sector of a folder."><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B7;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                    </MenuFlyoutSubItem>
                     <MenuFlyoutItem Text="Export ArchiveXL mod…" Click="OnExport"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xEDE1;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                     <MenuFlyoutItem Text="Export for Open77 (required mod)…" Click="OnExportOpen77"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE774;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                     <MenuFlyoutItem Text="Export for World Builder…" Click="OnExportWorldBuilder"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
@@ -75,6 +84,7 @@
                     </MenuFlyoutItem>
                     <MenuFlyoutItem Text="Delete" Click="OnDelete"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                     <MenuFlyoutItem Text="Reset transform" Click="OnResetTransform"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72C;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                    <MenuFlyoutItem x:Name="RestoreOriginalMenu" Text="Restore original game objects" Click="OnRestoreOriginal" />
                     <MenuFlyoutSeparator />
                     <MenuFlyoutItem Text="New folder from selection" Click="OnNewFolder">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F4;" /></MenuFlyoutItem.Icon>
@@ -159,6 +169,7 @@
                         <ToggleMenuFlyoutItem x:Name="SelectionBoundsMenu" Text="Selection and hover boxes" IsChecked="True" Click="OnSelectionBoundsMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B3;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                         <ToggleMenuFlyoutItem x:Name="CollisionMenu" Text="Collision shapes" Click="OnCollisionMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE81E;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                         <ToggleMenuFlyoutItem x:Name="TrafficMenu" Text="Traffic paths around the camera" Click="OnTrafficMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE7EC;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
+                        <ToggleMenuFlyoutItem x:Name="NavigationMenu" Text="Navigation mesh around the camera" Click="OnNavigationMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F0;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                         <ToggleMenuFlyoutItem x:Name="SectorBoundsMenu" Text="Sector bounds" Click="OnSectorBoundsMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xECA5;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                         <ToggleMenuFlyoutItem x:Name="PlaceholderMenu" Text="Show unsupported placeholders" Click="OnPlaceholderMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE9CE;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                     </MenuFlyoutSubItem>
@@ -188,6 +199,7 @@
                 <!-- What of the game's world is shown and played around the camera, and how it loads. -->
                 <MenuBarItem Title="World">
                     <ToggleMenuFlyoutItem x:Name="DistantMenu" Text="Distant city (proxies)" IsChecked="True" Click="OnDistantMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE825;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
+                    <ToggleMenuFlyoutItem x:Name="EditLodsMenu" Text="Edit distant LODs" Click="OnEditLods" />
                     <!-- Nothing drawn beyond a distance, for slower machines (MainWindow.DrawDistance). -->
                     <MenuFlyoutSubItem Text="Draw distance"
                                        ToolTipService.ToolTip="Nothing further than this from the camera is drawn, to lighten the view on slower machines; with the sky on, what nears the limit fades into it. It does not change what is loaded: the view presets of the toolbar and Loading, below, decide that.">
@@ -230,6 +242,18 @@
                     <MenuFlyoutItem Text="Prepare cache for the whole city" Click="OnPrepareCity"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE826;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                 </MenuBarItem>
                 <MenuBarItem Title="Window">
+                    <ToggleMenuFlyoutItem x:Name="VfxMenu" Text="VFX editor" Click="OnVfxMenu" ToolTipService.ToolTip="Make and edit visual effects in a scene of their own (particles, curves, time line)">
+                        <ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE945;" /></ToggleMenuFlyoutItem.Icon>
+                        <ToggleMenuFlyoutItem.KeyboardAccelerators><KeyboardAccelerator Modifiers="Control,Shift" Key="V" /></ToggleMenuFlyoutItem.KeyboardAccelerators>
+                    </ToggleMenuFlyoutItem>
+                    <ToggleMenuFlyoutItem x:Name="AnimationMenu" Text="Animation studio" Click="OnAnimationMenu" ToolTipService.ToolTip="Import and edit animations on the game's characters, build Open77 locomotion styles, export Open77 packages">
+                        <ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE805;" /></ToggleMenuFlyoutItem.Icon>
+                        <ToggleMenuFlyoutItem.KeyboardAccelerators><KeyboardAccelerator Modifiers="Control,Shift" Key="A" /></ToggleMenuFlyoutItem.KeyboardAccelerators>
+                    </ToggleMenuFlyoutItem>
+                    <ToggleMenuFlyoutItem x:Name="UvEditorMenu" Text="UV editor" Click="OnUvEditorMenu" ToolTipService.ToolTip="The UVs of the mesh being edited, beside the 3D view: select, move, unwrap, project, pack, stitch">
+                        <ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B3;" /></ToggleMenuFlyoutItem.Icon>
+                        <ToggleMenuFlyoutItem.KeyboardAccelerators><KeyboardAccelerator Modifiers="Control,Shift" Key="U" /></ToggleMenuFlyoutItem.KeyboardAccelerators>
+                    </ToggleMenuFlyoutItem>
                     <MenuFlyoutItem Text="Library…" Click="OnOpenLibrary">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F1;" /></MenuFlyoutItem.Icon>
                         <MenuFlyoutItem.KeyboardAccelerators><KeyboardAccelerator Modifiers="Control" Key="L" /></MenuFlyoutItem.KeyboardAccelerators>
@@ -269,6 +293,29 @@
             </MenuBar>
             <Grid x:Name="DragRegion" Grid.Column="2" Background="Transparent" />
             <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8" Margin="0,0,12,0">
+                <!-- Mode: the world, or one of NCWE's studios taking the workspace (Window ▸ VFX editor Ctrl+Shift+V, Animation studio Ctrl+Shift+A) -->
+                <DropDownButton x:Name="ModeButton" Padding="9,3" MinHeight="26" VerticalAlignment="Center"
+                                ToolTipService.ToolTip="Switch between the world and NCWE's studios (VFX, animation)">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon x:Name="ModeGlyph" Glyph="&#xE909;" FontSize="12" />
+                        <TextBlock x:Name="ModeText" Text="World" FontSize="12.5" />
+                    </StackPanel>
+                    <DropDownButton.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                            <RadioMenuFlyoutItem x:Name="ModeWorldItem" Text="World" GroupName="StudioMode" IsChecked="True" Click="OnModeWorld" ToolTipService.ToolTip="The world being built: the city, your objects, the export">
+                                <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE909;" /></RadioMenuFlyoutItem.Icon>
+                            </RadioMenuFlyoutItem>
+                            <MenuFlyoutSeparator />
+                            <RadioMenuFlyoutItem x:Name="ModeVfxItem" Text="VFX studio  (Ctrl+Shift+V)" GroupName="StudioMode" Click="OnModeVfx" ToolTipService.ToolTip="Make and edit visual effects in a scene of their own (particles, curves, time line)">
+                                <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE945;" /></RadioMenuFlyoutItem.Icon>
+                            </RadioMenuFlyoutItem>
+                            <RadioMenuFlyoutItem x:Name="ModeAnimationItem" Text="Animation studio  (Ctrl+Shift+A)" GroupName="StudioMode" Click="OnModeAnimation" ToolTipService.ToolTip="Import and edit animations (FBX, glTF, BVH...) on the game's characters, build Open77 locomotion styles, export Open77 packages">
+                                <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE805;" /></RadioMenuFlyoutItem.Icon>
+                            </RadioMenuFlyoutItem>
+                        </MenuFlyout>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+                <Rectangle Width="1" Height="16" Fill="{StaticResource HairlineBrush}" VerticalAlignment="Center" Margin="2,0,2,0" />
                 <Ellipse x:Name="DirtyDot" Width="7" Height="7" Fill="{StaticResource AccentBrush}" Visibility="Collapsed" VerticalAlignment="Center" />
                 <Grid VerticalAlignment="Center">
                     <Button x:Name="ProjectTitleButton" Style="{StaticResource TitleBarLinkStyle}" Padding="8,0" Click="OnProjectTitleClick"
@@ -319,6 +366,8 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="UvEditorColumn" Width="0" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition x:Name="SidebarColumn" Width="380" />
             </Grid.ColumnDefinitions>
 
@@ -351,15 +400,36 @@
                                 <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE805;" FontSize="14" /><TextBlock Text="Walk" /></StackPanel>
                             </ToggleButton>
                             <Rectangle Width="1" Height="20" Fill="{StaticResource HairlineBrush}" Margin="4,0" VerticalAlignment="Center" />
-                            <ToggleButton x:Name="SceneLayerButton" Style="{StaticResource BarToggleStyle}" Click="OnLayerClick" Tag="Scene" IsChecked="True" ToolTipService.ToolTip="Edit the scene: meshes, entities, elements">
-                                <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xF158;" FontSize="13" /><TextBlock Text="Scene" /></StackPanel>
-                            </ToggleButton>
-                            <ToggleButton x:Name="CollisionLayerButton" Style="{StaticResource BarToggleStyle}" Click="OnLayerClick" Tag="Collision" ToolTipService.ToolTip="Edit collision: clicks, rectangles and the gizmo work on collision">
-                                <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE81E;" FontSize="13" /><TextBlock Text="Collision" /></StackPanel>
-                            </ToggleButton>
-                            <ToggleButton x:Name="OcclusionLayerButton" Style="{StaticResource BarToggleStyle}" Click="OnLayerClick" Tag="Occlusion" ToolTipService.ToolTip="Edit occlusion: occluders, and the occlusion settings of meshes">
-                                <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE7B3;" FontSize="13" /><TextBlock Text="Occlusion" /></StackPanel>
-                            </ToggleButton>
+                            <!-- The edit layer: one button that opens the list (a fifth layer would not fit as buttons). -->
+                            <Button x:Name="LayerButton" Style="{StaticResource BarButtonStyle}" ToolTipService.ToolTip="Edit layer: what clicks, rectangles and the gizmo work on">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon x:Name="LayerButtonIcon" Glyph="&#xF158;" FontSize="13" />
+                                    <TextBlock x:Name="LayerButtonText" Text="Scene" />
+                                    <FontIcon Glyph="&#xE70D;" FontSize="9" Foreground="{StaticResource TextTertiaryBrush}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <Button.Flyout>
+                                    <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                                        <RadioMenuFlyoutItem x:Name="SceneLayerButton" GroupName="EditLayer" Text="Scene" Tag="Scene" IsChecked="True" Click="OnLayerClick" ToolTipService.ToolTip="Edit the scene: meshes, entities, elements">
+                                            <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xF158;" /></RadioMenuFlyoutItem.Icon>
+                                        </RadioMenuFlyoutItem>
+                                        <RadioMenuFlyoutItem x:Name="CollisionLayerButton" GroupName="EditLayer" Text="Collision" Tag="Collision" Click="OnLayerClick" ToolTipService.ToolTip="Edit collision: clicks, rectangles and the gizmo work on collision">
+                                            <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE81E;" /></RadioMenuFlyoutItem.Icon>
+                                        </RadioMenuFlyoutItem>
+                                        <RadioMenuFlyoutItem x:Name="OcclusionLayerButton" GroupName="EditLayer" Text="Occlusion" Tag="Occlusion" Click="OnLayerClick" ToolTipService.ToolTip="Edit occlusion: occluders, and the occlusion settings of meshes">
+                                            <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE7B3;" /></RadioMenuFlyoutItem.Icon>
+                                        </RadioMenuFlyoutItem>
+                                        <RadioMenuFlyoutItem x:Name="NavigationLayerButton" GroupName="EditLayer" Text="Navigation" Tag="Navigation" Click="OnLayerClick" ToolTipService.ToolTip="Edit navigation: where characters and vehicles find their way, and the zones that change it">
+                                            <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F0;" /></RadioMenuFlyoutItem.Icon>
+                                        </RadioMenuFlyoutItem>
+                                        <RadioMenuFlyoutItem x:Name="InteriorLayerButton" GroupName="EditLayer" Text="Interiors" Tag="Interior" Click="OnLayerClick" ToolTipService.ToolTip="Edit interior zones: where the game sounds like a room and keeps the weather out">
+                                            <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE80F;" /></RadioMenuFlyoutItem.Icon>
+                                        </RadioMenuFlyoutItem>
+                                        <RadioMenuFlyoutItem x:Name="ZoneLayerButton" GroupName="EditLayer" Text="Zones" Tag="Zone" Click="OnLayerClick" ToolTipService.ToolTip="Edit gameplay zones: where the player may not draw a weapon, run or drive, and the game's security areas">
+                                            <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE83D;" /></RadioMenuFlyoutItem.Icon>
+                                        </RadioMenuFlyoutItem>
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
                             <Rectangle Width="1" Height="20" Fill="{StaticResource HairlineBrush}" Margin="4,0" VerticalAlignment="Center" />
                             <StackPanel Orientation="Horizontal">
                                 <FontIcon Glyph="&#xEC4A;" FontSize="14" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
@@ -551,11 +621,15 @@
                 </Border>
             </Grid>
 
+            <!-- The UV editor beside the 3D view (Window ▸ UV editor), and its resize handle -->
+            <local:SizerGrid x:Name="UvEditorSizer" Grid.Column="1" Width="4" Background="{StaticResource ShellBackgroundBrush}" Visibility="Collapsed" />
+            <uved:UvEditorPane x:Name="UvEditor" Grid.Column="2" Visibility="Collapsed" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1,1,0,1" />
+
             <!-- Sidebar resize handle -->
-            <local:SizerGrid x:Name="SidebarSizer" Grid.Column="1" Width="4" Background="{StaticResource ShellBackgroundBrush}" />
+            <local:SizerGrid x:Name="SidebarSizer" Grid.Column="3" Width="4" Background="{StaticResource ShellBackgroundBrush}" />
 
             <!-- ===== Right sidebar: the outliner over the property panels ===== -->
-            <Grid x:Name="Sidebar" Grid.Column="2" Background="{StaticResource SidebarBackgroundBrush}" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1,1,0,1">
+            <Grid x:Name="Sidebar" Grid.Column="4" Background="{StaticResource SidebarBackgroundBrush}" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1,1,0,1">
                 <Grid.RowDefinitions>
                     <RowDefinition x:Name="OutlinerRowDef" Height="340" MinHeight="150" />
                     <RowDefinition Height="5" />
@@ -734,13 +808,31 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
                     <Border Background="{StaticResource PaneHeaderBrush}" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,0,0,1">
-                        <SelectorBar x:Name="SidebarTabs" Margin="4,0,4,0" SelectionChanged="OnSidebarTab">
-                            <SelectorBarItem x:Name="InspectorTab" Text="Inspector" Tag="Inspector" IsSelected="True"><SelectorBarItem.Icon><FontIcon Glyph="&#xE90F;" /></SelectorBarItem.Icon></SelectorBarItem>
-                            <SelectorBarItem x:Name="AddTab" Text="Add" Tag="Add"><SelectorBarItem.Icon><FontIcon Glyph="&#xE710;" /></SelectorBarItem.Icon></SelectorBarItem>
-                            <SelectorBarItem x:Name="WorldTab" Text="World" Tag="World"><SelectorBarItem.Icon><FontIcon Glyph="&#xE909;" /></SelectorBarItem.Icon></SelectorBarItem>
-                            <SelectorBarItem x:Name="ProjectTab" Text="Project" Tag="Project"><SelectorBarItem.Icon><FontIcon Glyph="&#xE8B7;" /></SelectorBarItem.Icon></SelectorBarItem>
-                            <SelectorBarItem x:Name="LiveTab" Tag="Live" ToolTipService.ToolTip="Live: collaboration session, who is in it, the chat"><SelectorBarItem.Icon><FontIcon Glyph="&#xE716;" /></SelectorBarItem.Icon></SelectorBarItem>
-                        </SelectorBar>
+                        <ComboBox x:Name="SidebarTabs" Margin="10,8" MinHeight="36" HorizontalAlignment="Stretch"
+                                  HorizontalContentAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnSidebarTab"
+                                  AutomationProperties.Name="Choose a panel" ToolTipService.ToolTip="Choose a panel">
+                            <ComboBoxItem x:Name="InspectorTab" Tag="Inspector" AutomationProperties.Name="Inspector">
+                                <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE90F;" FontSize="16" /><TextBlock Text="Inspector" VerticalAlignment="Center" /></StackPanel>
+                            </ComboBoxItem>
+                            <ComboBoxItem x:Name="AddTab" Tag="Add" AutomationProperties.Name="Add">
+                                <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE710;" FontSize="16" /><TextBlock Text="Add" VerticalAlignment="Center" /></StackPanel>
+                            </ComboBoxItem>
+                            <ComboBoxItem x:Name="NifTab" Tag="NIF" AutomationProperties.Name="NIF" ToolTipService.ToolTip="Interactions (NIF)">
+                                <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE768;" FontSize="16" /><TextBlock Text="NIF" VerticalAlignment="Center" /></StackPanel>
+                            </ComboBoxItem>
+                            <ComboBoxItem x:Name="PopulationTab" Tag="Population" AutomationProperties.Name="Population">
+                                <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE716;" FontSize="16" /><TextBlock Text="Population" VerticalAlignment="Center" /></StackPanel>
+                            </ComboBoxItem>
+                            <ComboBoxItem x:Name="WorldTab" Tag="World" AutomationProperties.Name="World">
+                                <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE909;" FontSize="16" /><TextBlock Text="World" VerticalAlignment="Center" /></StackPanel>
+                            </ComboBoxItem>
+                            <ComboBoxItem x:Name="ProjectTab" Tag="Project" AutomationProperties.Name="Project">
+                                <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE8B7;" FontSize="16" /><TextBlock Text="Project" VerticalAlignment="Center" /></StackPanel>
+                            </ComboBoxItem>
+                            <ComboBoxItem x:Name="LiveTab" Tag="Live" AutomationProperties.Name="Collaborate" ToolTipService.ToolTip="Live: collaboration session, who is in it, the chat">
+                                <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE716;" FontSize="16" /><TextBlock Text="Collaborate" VerticalAlignment="Center" /></StackPanel>
+                            </ComboBoxItem>
+                        </ComboBox>
                     </Border>
 
                     <!-- ===== Inspector ===== -->
@@ -820,12 +912,11 @@
                                             <ComboBox x:Name="MeshPartBox" HorizontalAlignment="Stretch" ToolTipService.ToolTip="The mesh's parts and the material slot each wears" />
                                             <Button Grid.Column="1" Click="OnMeshMoveToPart" ToolTipService.ToolTip="Give the selected faces this part's material"><TextBlock Text="Use this material" FontSize="12" /></Button>
                                         </Grid>
+                                        <Button Content="Create face (F)" Click="OnMeshCreateFace" HorizontalAlignment="Stretch" ToolTipService.ToolTip="Select boundary vertices, then create a face between them" />
                                         <TextBlock Text="UVs" FontSize="12" FontWeight="SemiBold" Margin="2,4,0,0" />
-                                        <Border Background="#FF101114" CornerRadius="4" HorizontalAlignment="Left">
-                                            <Canvas x:Name="MeshUvCanvas" Width="236" Height="236" Background="Transparent"
-                                                    PointerPressed="OnMeshUvPressed" PointerMoved="OnMeshUvMoved" PointerReleased="OnMeshUvReleased"
-                                                    ToolTipService.ToolTip="The selected faces' UVs (the square is one texture). Drag to move them." />
-                                        </Border>
+                                        <Button Style="{StaticResource ActionRowStyle}" Click="OnOpenUvEditor" ToolTipService.ToolTip="The UVs of this mesh beside the 3D view, as in Blender: select, move, unwrap, project, pack, stitch (Ctrl+Shift+U)">
+                                            <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE8B3;" FontSize="14" /><TextBlock Text="Open the UV editor" /></StackPanel>
+                                        </Button>
                                         <Grid ColumnSpacing="8" RowSpacing="6">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="86" /><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
                                             <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
@@ -1151,6 +1242,7 @@
                                         <Button Click="OnMeshEditToggle" HorizontalAlignment="Stretch" ToolTipService.ToolTip="Edit this mesh in place: openings for windows and doors, vertices, faces, UVs (M)">
                                             <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE70F;" FontSize="12" /><TextBlock Text="Edit mesh" FontSize="12" /></StackPanel>
                                         </Button>
+                                        <Button x:Name="RestoreOriginalButton" Content="Restore original game objects" Click="OnRestoreOriginal" HorizontalAlignment="Stretch" />
                                     </StackPanel>
                                 </local:PanelSection>
 
@@ -1197,6 +1289,19 @@
                                 </local:PanelSection>
 
                                 <!-- Light -->
+                                <local:PanelSection x:Name="NodeReferenceSection" Header="NodeRef" Visibility="Collapsed">
+                                    <StackPanel Spacing="8">
+                                        <TextBox x:Name="NodeReferenceBox" PlaceholderText="$/mod/#my_prop" MaxLength="250" LostFocus="OnNodeReferenceCommit" KeyDown="OnNodeReferenceKey" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button x:Name="GenerateNodeReferenceButton" Content="Generate" Click="OnGenerateNodeReference" />
+                                            <Button Content="Copy" Click="OnCopyNodeReference" />
+                                        </StackPanel>
+                                        <TextBlock x:Name="NodeReferenceNote" Style="{StaticResource HintStyle}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </local:PanelSection>
+                                <local:PanelSection x:Name="ProbeSection" Header="ENV probe" Visibility="Collapsed">
+                                    <StackPanel x:Name="ProbeEditor" Spacing="6" />
+                                </local:PanelSection>
                                 <local:PanelSection x:Name="LightSection" Header="Light">
                                     <StackPanel x:Name="LightEditor" Spacing="8">
                                         <Grid ColumnSpacing="8">
@@ -1546,6 +1651,76 @@
                                     </StackPanel>
                                 </local:PanelSection>
                             </StackPanel>
+
+                            <!-- Interiors layer: adding zones, the project's zones (built in code, MainWindow.Interiors) -->
+                            <StackPanel x:Name="InteriorPanel" Visibility="Collapsed">
+                                <local:PanelSection Header="Interiors layer" Key="InteriorView">
+                                    <StackPanel x:Name="InteriorPanelContent" Spacing="8" />
+                                </local:PanelSection>
+                            </StackPanel>
+
+                            <!-- Zones layer: adding zones, the game's zones shown, the zones around (built in code, MainWindow.Zones) -->
+                            <StackPanel x:Name="ZonePanel" Visibility="Collapsed">
+                                <local:PanelSection Header="Zones layer" Key="ZoneView">
+                                    <StackPanel x:Name="ZonePanelContent" Spacing="8" />
+                                </local:PanelSection>
+                            </StackPanel>
+
+                            <!-- Navigation layer: the mesh shown, the zones that change it, the selected zone -->
+                            <StackPanel x:Name="NavigationPanel" Visibility="Collapsed">
+                                <local:PanelSection Header="Navigation layer" Key="NavigationView">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Style="{StaticResource HintStyle}" TextWrapping="Wrap"
+                                                   Text="Where the game's characters and vehicles find their way. A zone changes it inside its box: click one to select it, 2 / 3 / 4 move, turn or resize it, Del deletes it." />
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="86" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Mesh of" Style="{StaticResource PropLabelStyle}" />
+                                            <Border Grid.Column="1" BorderBrush="{StaticResource StrongHairlineBrush}" BorderThickness="1" CornerRadius="3" HorizontalAlignment="Left">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <ToggleButton x:Name="NavPeopleButton" Style="{StaticResource SegmentToggleStyle}" Content="People" Tag="Human" Click="OnNavAgent" ToolTipService.ToolTip="The mesh characters on foot use (1.8 m high, 0.3 m wide)" />
+                                                    <ToggleButton x:Name="NavVehiclesButton" Style="{StaticResource SegmentToggleStyle}" Content="Vehicles" Tag="Vehicle" Click="OnNavAgent" ToolTipService.ToolTip="The mesh of what is as wide as a car (2.2 m high, 1.5 m wide)" />
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="86" /><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Shown within" Style="{StaticResource PropLabelStyle}" />
+                                            <Slider x:Name="NavRangeSlider" Grid.Column="1" Minimum="20" Maximum="250" StepFrequency="10" ValueChanged="OnNavRange"
+                                                    ToolTipService.ToolTip="The navigation is drawn this far around the camera" />
+                                            <TextBlock x:Name="NavRangeText" Grid.Column="2" Style="{StaticResource ValueStyle}" VerticalAlignment="Center" Width="44" />
+                                        </Grid>
+                                        <CheckBox x:Name="NavTrianglesBox" Content="Triangle edges" IsChecked="True" Click="OnNavDisplay" ToolTipService.ToolTip="Every triangle of the mesh, or only the outline of the walkable ground" />
+                                        <CheckBox x:Name="NavXrayBox" Content="Outlines through walls" Click="OnNavDisplay" />
+                                        <CheckBox x:Name="NavDimBox" Content="Darken the world" IsChecked="True" Click="OnNavDisplay" />
+                                        <TextBlock x:Name="NavStats" Style="{StaticResource HintStyle}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </local:PanelSection>
+                                <local:PanelSection Header="Zones" Key="NavigationZones">
+                                    <StackPanel Spacing="6">
+                                        <Grid ColumnSpacing="6" RowSpacing="6">
+                                            <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                                            <Button HorizontalAlignment="Stretch" Click="OnAddNavZone" Tag="Rebuild" ToolTipService.ToolTip="The navigation in the box is made again from the collision found there: what you built, moved or removed"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE72C;" FontSize="13" /><TextBlock Text="Rebuild" /></StackPanel></Button>
+                                            <Button Grid.Column="1" HorizontalAlignment="Stretch" Click="OnAddNavZone" Tag="Block" ToolTipService.ToolTip="Nobody walks or drives through the box"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE733;" FontSize="13" /><TextBlock Text="Block" /></StackPanel></Button>
+                                            <Button Grid.Row="1" HorizontalAlignment="Stretch" Click="OnAddNavZone" Tag="Walkable" ToolTipService.ToolTip="The floor of the box is walkable, whatever the collision says"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE805;" FontSize="13" /><TextBlock Text="Walkable" /></StackPanel></Button>
+                                            <Button Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" Click="OnAddNavZone" Tag="Area" ToolTipService.ToolTip="The ground in the box becomes road, pavement, stairs..."><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE790;" FontSize="13" /><TextBlock Text="Kind of ground" /></StackPanel></Button>
+                                        </Grid>
+                                        <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Click="OnNavZonesFromChanges" ToolTipService.ToolTip="A rebuild zone around each place where the project changed what characters stand on or bump into: its collisions, roads and sculpted ground, the game collision it moved or deleted">
+                                            <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE945;" FontSize="13" /><TextBlock Text="Zones around what the project changed" /></StackPanel>
+                                        </Button>
+                                        <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Click="OnNavRebuildAll" ToolTipService.ToolTip="Works every zone out again from the world as it is now (after you built or moved things in a rebuild zone)">
+                                            <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE72C;" FontSize="13" /><TextBlock Text="Rebuild the navigation of every zone" /></StackPanel>
+                                        </Button>
+                                        <StackPanel x:Name="NavZoneRows" Spacing="2" />
+                                    </StackPanel>
+                                </local:PanelSection>
+                                <local:PanelSection x:Name="NavZoneSection" Header="Selected zone" Key="NavigationZone" Visibility="Collapsed">
+                                    <StackPanel x:Name="NavZoneInspector" Spacing="8" />
+                                </local:PanelSection>
+                                <local:PanelSection Header="Colours" Key="NavigationColours">
+                                    <StackPanel x:Name="NavLegend" Spacing="0" />
+                                </local:PanelSection>
+                            </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
 
@@ -1560,7 +1735,9 @@
                         <!-- Categories -->
                         <Grid x:Name="AddCategoryBar" Padding="8,8,8,6" ColumnSpacing="4" RowSpacing="4">
                             <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                            <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                            <ToggleButton x:Name="AddProbesButton" Grid.Row="2" Grid.ColumnSpan="3" Style="{StaticResource TileToggleStyle}" Tag="Probes" Click="OnAddCategory" Content="ENV probes" />
+                            <Button Grid.Row="2" Grid.Column="3" Grid.ColumnSpan="3" Content="3D text…" Click="OnCreateText" HorizontalAlignment="Stretch" />
                             <ToggleButton x:Name="AddPropsButton" Style="{StaticResource TileToggleStyle}" Tag="Props" Click="OnAddCategory" ToolTipService.ToolTip="Props and entities of the game">
                                 <StackPanel Spacing="3"><FontIcon Glyph="&#xF158;" FontSize="15" /><Viewbox StretchDirection="DownOnly" Height="15" HorizontalAlignment="Center"><TextBlock Text="Props" FontSize="11" /></Viewbox></StackPanel>
                             </ToggleButton>
@@ -1838,6 +2015,133 @@
                         </StackPanel>
                     </Grid>
 
+                    <!-- ===== Native interactions ===== -->
+                    <Grid x:Name="NifPanel" Grid.Row="1" Visibility="Collapsed">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition /></Grid.RowDefinitions>
+                        <ScrollViewer HorizontalScrollBarVisibility="Hidden" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled">
+                            <SelectorBar x:Name="NifWorkspaceTabs" Margin="4,0" SelectionChanged="OnNifWorkspace">
+                                <SelectorBarItem FontSize="12" Padding="6,8" x:Name="NifStartTab" Text="Start" Tag="Start" IsSelected="True"><SelectorBarItem.Icon><FontIcon Glyph="&#xE80F;" /></SelectorBarItem.Icon></SelectorBarItem>
+                                <SelectorBarItem FontSize="12" Padding="6,8" x:Name="NifCreateTab" Text="Create" Tag="Create"><SelectorBarItem.Icon><FontIcon Glyph="&#xE710;" /></SelectorBarItem.Icon></SelectorBarItem>
+                                <SelectorBarItem FontSize="12" Padding="6,8" x:Name="NifEditTab" Text="Edit" Tag="Edit"><SelectorBarItem.Icon><FontIcon Glyph="&#xE70F;" /></SelectorBarItem.Icon></SelectorBarItem>
+                                <SelectorBarItem FontSize="12" Padding="6,8" x:Name="NifProjectTab" Text="Project" Tag="Project"><SelectorBarItem.Icon><FontIcon Glyph="&#xE8B7;" /></SelectorBarItem.Icon></SelectorBarItem>
+                            </SelectorBar>
+                        </ScrollViewer>
+                        <Border x:Name="NifTaskBar" Grid.Row="1" Margin="12,4" Padding="10" Background="{StaticResource AccentSoftBrush}" Visibility="Collapsed">
+                            <StackPanel Spacing="6"><TextBlock x:Name="NifTaskText" TextWrapping="Wrap" /><Button Content="Cancel" Click="OnActivityCancel" /></StackPanel>
+                        </Border>
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Margin="12,8" Spacing="10">
+                                <StackPanel x:Name="NifStartContent" Spacing="10" />
+                                <StackPanel x:Name="NifCreateContent" Spacing="12" Visibility="Collapsed">
+                                    <StackPanel x:Name="NifCreateIntro" />
+                                    <ComboBox x:Name="NifTypeChoice" Header="Player action" HorizontalAlignment="Stretch" SelectionChanged="OnNifTypeChoice" />
+                                    <TextBlock x:Name="NifRequirements" Style="{StaticResource CaptionStyle}" />
+                                    <StackPanel x:Name="NifCreateActions" Spacing="8" />
+                                </StackPanel>
+                                <StackPanel x:Name="NifEditContent" Spacing="10" Visibility="Collapsed">
+                                    <StackPanel x:Name="NifEmptyContent" />
+                                    <local:PanelSection x:Name="NifSection" Header="Interaction settings" Key="NifEditSettings" Visibility="Collapsed">
+                                        <StackPanel x:Name="NifSettingsPanel" Spacing="10" />
+                                    </local:PanelSection>
+                                    <local:PanelSection x:Name="PuppetSection" Header="Check the animation" Key="NifEditPreview" Visibility="Collapsed">
+                                        <StackPanel x:Name="PuppetSettingsPanel" Spacing="8" />
+                                    </local:PanelSection>
+                                </StackPanel>
+                                <StackPanel x:Name="NifProjectContent" Spacing="12" Visibility="Collapsed">
+                                    <TextBlock Text="Your interactions" Style="{StaticResource SectionHeaderStyle}" />
+                                    <TextBlock x:Name="NifProjectEmpty" Text="No interactions yet. Start with Create, then place a marker in the scene." Style="{StaticResource CaptionStyle}" />
+                                    <ListView x:Name="NifProjectList" MaxHeight="220" SelectionChanged="OnNifProjectSelection" />
+                                    <StackPanel x:Name="NifProjectActions" Spacing="10" />
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+
+                    <!-- ===== Population workspace ===== -->
+                    <Grid x:Name="PopulationPanel" Grid.Row="1" Visibility="Collapsed">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition /></Grid.RowDefinitions>
+                        <ScrollViewer HorizontalScrollBarVisibility="Hidden" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled">
+                        <SelectorBar x:Name="PopulationWorkspaceTabs" Margin="4,0" SelectionChanged="OnPopulationWorkspace">
+                            <SelectorBarItem FontSize="12" Padding="6,8" x:Name="PopulationStartTab" Text="Start" Tag="Start" IsSelected="True"><SelectorBarItem.Icon><FontIcon Glyph="&#xE80F;" /></SelectorBarItem.Icon></SelectorBarItem>
+                            <SelectorBarItem FontSize="12" Padding="6,8" x:Name="PopulationLibraryTab" Text="Create" Tag="Library"><SelectorBarItem.Icon><FontIcon Glyph="&#xE710;" /></SelectorBarItem.Icon></SelectorBarItem>
+                            <SelectorBarItem FontSize="12" Padding="6,8" x:Name="PopulationEditTab" Text="Edit" Tag="Edit"><SelectorBarItem.Icon><FontIcon Glyph="&#xE70F;" /></SelectorBarItem.Icon></SelectorBarItem>
+                            <SelectorBarItem FontSize="12" Padding="6,8" x:Name="PopulationProjectTab" Text="Scene" Tag="Project"><SelectorBarItem.Icon><FontIcon Glyph="&#xE8B7;" /></SelectorBarItem.Icon></SelectorBarItem>
+                            <SelectorBarItem FontSize="12" Padding="6,8" x:Name="PopulationProfilesTab" Text="Crowds" Tag="Profiles"><SelectorBarItem.Icon><FontIcon Glyph="&#xE902;" /></SelectorBarItem.Icon></SelectorBarItem>
+                        </SelectorBar>
+                        </ScrollViewer>
+                        <Border x:Name="PopulationTaskBar" Grid.Row="1" Margin="12,4" Padding="10" Background="{StaticResource AccentSoftBrush}" Visibility="Collapsed">
+                            <StackPanel Spacing="6"><TextBlock x:Name="PopulationTaskText" TextWrapping="Wrap" /><Button Content="Cancel" Click="OnActivityCancel" /></StackPanel>
+                        </Border>
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                        <StackPanel x:Name="PopulationStartContent" Margin="12,8" Spacing="10" />
+                        <Expander x:Name="PopulationViewOptions" Header="Selection and visibility" Margin="12,8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="Collapsed">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="Click a colored icon to edit it. Shift-drag selects several. Filter activities when icons overlap; the radius limits nearby markers." Style="{StaticResource CaptionStyle}" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="110" /></Grid.ColumnDefinitions>
+                                <ComboBox x:Name="PopulationViewportFilter" Header="Select in viewport" SelectedIndex="0" HorizontalAlignment="Stretch" SelectionChanged="OnPopulationViewportFilter">
+                                    <ComboBoxItem Content="All population" Tag="All" />
+                                    <ComboBoxItem Content="Activity points (workspots)" Tag="Workspot" />
+                                    <ComboBoxItem Content="Characters (NPCs)" Tag="NpcSpawner" />
+                                    <ComboBoxItem Content="Routines (communities)" Tag="Community" />
+                                    <ComboBoxItem Content="Crowd exclusion" Tag="CrowdExclusion" />
+                                </ComboBox>
+                                <NumberBox x:Name="PopulationViewportRange" Grid.Column="1" Header="Radius (m)" Value="60" Minimum="10" Maximum="150" SmallChange="10" SpinButtonPlacementMode="Compact" ValueChanged="OnPopulationViewportRange" />
+                            </Grid>
+                            <CheckBox x:Name="PopulationLinksToggle" Content="Selected activity links" IsChecked="True" Click="OnPopulationLinks" />
+                        </StackPanel>
+                        </Expander>
+                            <local:PanelSection x:Name="PopulationLibrarySection" Header="1 · Choose what to add" Key="PopulationLibrary" Visibility="Collapsed">
+                                <StackPanel Spacing="8">
+                                    <ComboBox x:Name="PopulationCategory" SelectedIndex="0" HorizontalAlignment="Stretch" SelectionChanged="OnPopulationCategory">
+                                        <ComboBoxItem Content="Characters (NPCs)" Tag="Npc" /><ComboBoxItem Content="Activity points (workspots)" Tag="Workspot" />
+                                        <ComboBoxItem Content="Routines (communities)" Tag="Community" /><ComboBoxItem Content="Crowd exclusion" Tag="Crowd" />
+                                    </ComboBox>
+                                    <TextBlock x:Name="PopulationCategoryHelp" Style="{StaticResource CaptionStyle}" />
+                                    <TextBox x:Name="PopulationSearch" PlaceholderText="Search characters or activities…" TextChanged="OnPopulationSearch" />
+                                    <TextBlock x:Name="PopulationCatalogStatus" Text="Open the game to load characters and workspots." Style="{StaticResource HintStyle}" TextWrapping="Wrap" />
+                                    <Button x:Name="PopulationOpenGameButton" Content="Choose a game installation…" Click="OnBrowseGame" HorizontalAlignment="Stretch" />
+                                    <ListView x:Name="PopulationLibrary" MaxHeight="200" SelectionMode="Single" SelectionChanged="OnPopulationAsset">
+                                        <ListView.ItemTemplate><DataTemplate><Grid ColumnSpacing="8" Padding="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /></Grid.ColumnDefinitions><FontIcon Glyph="{Binding Glyph}" FontSize="14" Foreground="{StaticResource AccentBrush}" /><TextBlock Grid.Column="1" Text="{Binding Label}" TextWrapping="Wrap" /></Grid></DataTemplate></ListView.ItemTemplate>
+                                    </ListView>
+                                    <TextBlock x:Name="PopulationLibraryEmpty" Text="No matches. Try a shorter name or a different activity." Style="{StaticResource CaptionStyle}" Visibility="Collapsed" />
+                                    <TextBlock Text="2 · Place it in the scene" Style="{StaticResource SectionHeaderStyle}" Margin="0,8,0,0" />
+                                    <Button x:Name="PopulationPlaceButton" Content="Place NPC" Click="OnPopulationPlace" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" />
+                                    <TextBlock Text="Click the ground to place the marker. Edit opens after placement. Escape cancels." Style="{StaticResource CaptionStyle}" />
+                                    <Expander x:Name="PopulationAssetInfo" Header="Resource details" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"><TextBlock x:Name="PopulationAssetDetail" Style="{StaticResource CaptionStyle}" IsTextSelectionEnabled="True" /></Expander>
+                                    <StackPanel x:Name="PopulationCrowdTools" Visibility="Collapsed" Spacing="6">
+                                        <Button Content="Edit pedestrian routes" Click="OnPopulationRoutes" HorizontalAlignment="Stretch" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="PopulationPlacementHint" Style="{StaticResource HintStyle}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </local:PanelSection>
+                            <local:PanelSection x:Name="PopulationSceneSection" Header="In this project" Key="PopulationScene" Visibility="Collapsed">
+                                <StackPanel Spacing="6">
+                                    <CheckBox x:Name="PopulationCityToggle" Content="Include loaded city population" Click="OnPopulationSceneFilter" />
+                                    <TextBlock Text="Your project objects are listed here. Include city population to inspect or adapt existing characters and activities." Style="{StaticResource CaptionStyle}" />
+                                    <TextBox x:Name="PopulationSceneSearch" PlaceholderText="Search population in the scene…" TextChanged="OnPopulationSceneSearch" />
+                                    <TextBlock Text="The closest 400 matches are listed. Select an item to edit or duplicate it." Style="{StaticResource HintStyle}" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="PopulationSceneCount" Style="{StaticResource HintStyle}" />
+                                    <ListView x:Name="PopulationScene" MaxHeight="400" SelectionMode="Single" SelectionChanged="OnPopulationSceneSelection" />
+                                </StackPanel>
+                            </local:PanelSection>
+                            <local:PanelSection x:Name="PopulationSelectionSection" Header="Selection" Key="PopulationSelection" Visibility="Collapsed">
+                                <StackPanel x:Name="PopulationEditor" Spacing="8" />
+                            </local:PanelSection>
+                            <local:PanelSection x:Name="PopulationProfilesSection" Header="Crowd profiles" Key="PopulationProfiles" Visibility="Collapsed">
+                                <StackPanel Spacing="8">
+                                    <StackPanel x:Name="CrowdQuickActions" Spacing="8" />
+                                    <TextBlock Text="A profile chooses which pedestrians appear and how dense the crowd is. Duplicate a city profile to customize it for your own routes." Style="{StaticResource CaptionStyle}" />
+                                    <TextBox x:Name="CrowdProfileSearch" PlaceholderText="Search crowd profiles…" TextChanged="OnCrowdProfileSearch" />
+                                    <ListView x:Name="CrowdProfileList" MaxHeight="210" SelectionChanged="OnCrowdProfileSelection" />
+                                    <StackPanel x:Name="CrowdProfileEditor" Spacing="8" />
+                                </StackPanel>
+                            </local:PanelSection>
+                        </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+
                     <!-- ===== World ===== -->
                     <ScrollViewer x:Name="WorldPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                         <StackPanel>
@@ -1895,13 +2199,14 @@
                                     <Grid ColumnSpacing="8">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="86" /><ColumnDefinition /></Grid.ColumnDefinitions>
                                         <TextBlock Text="Edit layer" Style="{StaticResource PropLabelStyle}" />
-                                        <Border Grid.Column="1" BorderBrush="{StaticResource StrongHairlineBrush}" BorderThickness="1" CornerRadius="3" HorizontalAlignment="Left">
-                                            <StackPanel Orientation="Horizontal">
-                                                <ToggleButton x:Name="ScenePanelLayer" Style="{StaticResource SegmentToggleStyle}" Content="Scene" Tag="Scene" Click="OnLayerClick" />
-                                                <ToggleButton x:Name="CollisionPanelLayer" Style="{StaticResource SegmentToggleStyle}" Content="Collision" Tag="Collision" Click="OnLayerClick" />
-                                                <ToggleButton x:Name="OcclusionPanelLayer" Style="{StaticResource SegmentToggleStyle}" Content="Occlusion" Tag="Occlusion" Click="OnLayerClick" />
-                                            </StackPanel>
-                                        </Border>
+                                        <ComboBox x:Name="LayerPanelBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="OnLayerPanelChanged">
+                                            <ComboBoxItem Content="Scene" Tag="Scene" />
+                                            <ComboBoxItem Content="Collision" Tag="Collision" />
+                                            <ComboBoxItem Content="Occlusion" Tag="Occlusion" />
+                                            <ComboBoxItem Content="Navigation" Tag="Navigation" />
+                                            <ComboBoxItem Content="Interiors" Tag="Interior" />
+                                            <ComboBoxItem Content="Zones" Tag="Zone" />
+                                        </ComboBox>
                                     </Grid>
                                     <TextBlock Style="{StaticResource HintStyle}" TextWrapping="Wrap"
                                                Text="The layer decides what clicks, Shift+drag rectangles and the gizmo work on. In the Collision and Occlusion layers the Inspector shows what is drawn (range, filters, colours) and how to add shapes." />
@@ -2123,6 +2428,11 @@
             </Border>
         </Canvas>
 
+        <!-- ===== VFX workspace: over the world's workspace while open (MainWindow.Vfx) ===== -->
+        <vfx:VfxWorkspace x:Name="VfxWorkspace" Grid.Row="1" Visibility="Collapsed" />
+        <!-- ===== Animation studio: over the world's workspace while open (MainWindow.Animation) ===== -->
+        <anim:AnimWorkspace x:Name="AnimWorkspace" Grid.Row="1" Visibility="Collapsed" />
+
         <!-- ===== Home screen: after the splash until closed (Photoshop-style start) ===== -->
         <Grid x:Name="HomeScreen" Grid.Row="1" Grid.RowSpan="2" Background="#E6101113" Visibility="Collapsed" SizeChanged="OnHomeSizeChanged">
             <Border x:Name="HomeCard" Width="940" MinHeight="560" HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -2284,7 +2594,7 @@
                                     </StackPanel>
                                 </HyperlinkButton>
                                 <TextBlock Text="and" FontSize="11" Foreground="{StaticResource TextTertiaryBrush}" VerticalAlignment="Center" Margin="2,0,2,0" />
-                                <HyperlinkButton x:Name="HomeArchiveXl" Click="OnArchiveXlSite" Padding="2,2" ToolTipService.ToolTip="github.com/psiberx/cp2077-archive-xl">
+                                <HyperlinkButton x:Name="HomeArchiveXl" Click="OnArchiveXlSite" Padding="2,2" ToolTipService.ToolTip="github.com/Open2077/archive-xl">
                                     <StackPanel Orientation="Horizontal" Spacing="4">
                                         <TextBlock Text="ArchiveXL" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" />
                                         <FontIcon Glyph="&#xE8A7;" FontSize="10" Foreground="{StaticResource TextTertiaryBrush}" VerticalAlignment="Center" />

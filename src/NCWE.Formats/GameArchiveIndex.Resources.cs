@@ -9,7 +9,7 @@ namespace NCWE.Formats;
 // custom assets that reference or imitate them.
 public sealed partial class GameArchiveIndex
 {
-    public bool Contains(string depotPath) => _entries.ContainsKey(FNV1A64HashAlgorithm.HashString(depotPath));
+    public bool Contains(string depotPath) => _entries.ContainsKey(FNV1A64HashAlgorithm.HashString(depotPath)) || Vfx?.Has(depotPath) == true;
 
     public byte[]? ReadBytes(string depotPath)
     {

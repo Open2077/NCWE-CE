@@ -21,8 +21,8 @@ internal sealed partial class StudioSession
     public bool OccluderXray { get; set; } = true;
     public bool LayerXray
     {
-        get => Layer == EditLayer.Occlusion ? OccluderXray : CollisionXray;
-        set { if (Layer == EditLayer.Occlusion) OccluderXray = value; else CollisionXray = value; }
+        get => Layer == EditLayer.Occlusion ? OccluderXray : Layer == EditLayer.Navigation ? NavigationXray : CollisionXray;
+        set { if (Layer == EditLayer.Occlusion) OccluderXray = value; else if (Layer == EditLayer.Navigation) NavigationXray = value; else CollisionXray = value; }
     }
     public bool FadeUnselected { get; set; } = true;
     // The world darkened in the Collision and Occlusion layers.

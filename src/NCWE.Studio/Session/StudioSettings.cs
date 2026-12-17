@@ -44,6 +44,7 @@ internal sealed class StudioSettings
     // World ▸ Loading: the distance last asked for when loading an area before freezing (m).
     public float HoldRadius { get; set; } = 300;
     public double SidebarWidth { get; set; } = 400;
+    public double UvEditorWidth { get; set; } = 520;
     // Sidebar layout: the outliner's height, the property tab and the Add category last used,
     // and the property sections the user folded.
     public double OutlinerHeight { get; set; } = 340;

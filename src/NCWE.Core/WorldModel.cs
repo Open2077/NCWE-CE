@@ -102,10 +102,24 @@ public static class NodeFamilies
     public static readonly System.Collections.Frozen.FrozenSet<string> WholeNode = System.Collections.Frozen.FrozenSet.ToFrozenSet(
     [
         "worldPhysicalDestructionNode", "worldInstancedDestructibleMeshNode", "worldMeshNode", "worldRotatingMeshNode", "worldDynamicMeshNode",
-        "worldWaterPatchNode", "worldAdvertisementNode", "worldStaticLightNode", "worldStaticSoundEmitterNode", "worldStaticParticleNode",
-        "worldEffectNode", "worldStaticDecalNode", "worldEntityNode", "worldDeviceNode", "worldEntityProxyMeshNode",
-        "worldStaticOccluderMeshNode", "worldInstancedOccluderNode"
+        "worldWaterPatchNode", "worldAdvertisementNode", "worldStaticLightNode", "worldReflectionProbeNode", "worldStaticSoundEmitterNode", "worldStaticParticleNode",
+        "worldEffectNode", "worldStaticDecalNode", "worldCookedStaticDecalNode", "worldEntityNode", "worldDeviceNode", "worldEntityProxyMeshNode",
+        "worldStaticOccluderMeshNode", "worldInstancedOccluderNode",
+        "worldPrefabProxyMeshNode", "worldGenericProxyMeshNode", "worldCookedGenericProxyMeshNode", "worldTerrainProxyMeshNode", "worldRoadProxyMeshNode",
+        // Gameplay zones (ZoneSettings.NodeTypes): only the area nodes read as zones are editable.
+        "worldInteriorAreaNode", "worldTriggerAreaNode", "worldVehicleForbiddenAreaNode", "worldLocationAreaNode", "worldSaveSanitizationForbiddenAreaNode", "worldPreventionFreeAreaNode",
+        "worldPopulationSpawnerNode", "worldAISpotNode", "worldCompiledCommunityAreaNode", "worldCompiledCommunityAreaNode_Streamable", "worldCrowdNullAreaNode"
     ], StringComparer.Ordinal);
+
+    // Cyberpunk 2.5 cooks static meshes and collision: the placements of a cooked node are
+    // edited one by one, like the standalone nodes 2.31 shipped.
+    public const string CollisionNode = "worldCollisionNode", CookedCollisionNode = "worldCookedCollisionNode";
+    public static bool IsCollision(string type) => type is CollisionNode or CookedCollisionNode;
+    public static bool IsStaticMesh(string type) => type is "worldStaticMeshNode" or "worldCookedStaticMeshNode";
+    public static bool IsProxy(string? type) => type is "worldEntityProxyMeshNode" or "worldPrefabProxyMeshNode" or "worldGenericProxyMeshNode"
+        or "worldCookedGenericProxyMeshNode" or "worldTerrainProxyMeshNode" or "worldRoadProxyMeshNode";
+    // One node holding several placements' entries (worldCooked*, and the instanced meshes).
+    public static bool IsCookedNode(string type) => type.StartsWith("worldCooked", StringComparison.Ordinal) || type == "worldInstancedMeshNode";
 }
 // A non-mesh node shown as a debug marker (light color/radius, sound radius, effect).
 public sealed record DebugMarker(string Kind, Vector4 Color, float Radius)
@@ -119,9 +133,10 @@ public sealed record SourcePlacement(SourceAnchor Source, string Name, MeshRefer
     PlacementTransform Transform, PlacementSupport Support, string? Diagnostic = null)
 {
     public int RangeIndex { get; init; }
-    // The node's global reference (worldNodeData.QuestPrefabRefHash): set on nodes that quests,
+    // The node's global reference (the setup's globalNodeId): set on nodes that quests,
     // scripts and proxies address (most entities and devices); 0 otherwise.
     public ulong QuestPrefabRef { get; init; }
+    public ulong PopulationId { get; init; }
     // A worldCollisionNode actor (CollisionActor placements): its shapes.
     public CollisionActorRecord? Collision { get; init; }
     // Mesh nodes: their occlusion settings. Occluder nodes (OccluderNode) are drawn only in the
@@ -178,9 +193,10 @@ public sealed record DecalInfo(ulong Material, bool FlipHorizontal, bool FlipVer
 public enum DecalObjects : byte { Static, OfType, Dynamic, All }
 
 // One actor of a worldCollisionNode, kept compact (a sector holds up to ~1,200): it becomes a
-// placement (PlacementSupport.CollisionActor) only when an edit or a lookup needs one.
+// placement (PlacementSupport.CollisionActor) only when an edit or a lookup needs one. NodeType:
+// the node holding it (2.5: a placement of the sector's worldCookedCollisionNode).
 public sealed record CollisionActorRecord(int NodeIndex, int PlacementIndex, ulong PlacementId, int ActorIndex, int ActorCount, string Node,
-    PlacementTransform Transform, ImmutableArray<CollisionShape> Shapes, ulong CookedSector);
+    PlacementTransform Transform, ImmutableArray<CollisionShape> Shapes, ulong CookedSector, string NodeType = NodeFamilies.CollisionNode);
 
 public sealed record SectorSnapshot(ResourceIdentity Resource, int NodeCount, byte Level, string Category,
     ImmutableArray<SourcePlacement> Placements, ImmutableArray<string> Diagnostics)
@@ -188,14 +204,14 @@ public sealed record SectorSnapshot(ResourceIdentity Resource, int NodeCount, by
     public ImmutableArray<CollisionActorRecord> CollisionActors { get; init; } = [];
     public static readonly System.Numerics.Vector4 CollisionColor = new(1f, .42f, .25f, 1);
     public SourcePlacement CollisionPlacement(CollisionActorRecord a) =>
-        new(new SourceAnchor(Resource, a.NodeIndex, a.PlacementIndex, a.ActorIndex, a.PlacementId, "worldCollisionNode", NodeCount, a.ActorCount),
+        new(new SourceAnchor(Resource, a.NodeIndex, a.PlacementIndex, a.ActorIndex, a.PlacementId, a.NodeType, NodeCount, a.ActorCount),
             $"{a.Node} / actor {a.ActorIndex}", null, a.Transform, PlacementSupport.CollisionActor) { Marker = new DebugMarker("Collision", CollisionColor, 0), Collision = a };
     // A placement or a collision actor of this sector, by object id.
     public SourcePlacement? Find(string id)
     {
         foreach (var p in Placements) if (p.Id == id) return p;
         foreach (var a in CollisionActors)
-            if (id == new SourceAnchor(Resource, a.NodeIndex, a.PlacementIndex, a.ActorIndex, a.PlacementId, "worldCollisionNode", NodeCount, a.ActorCount).ObjectId) return CollisionPlacement(a);
+            if (id == new SourceAnchor(Resource, a.NodeIndex, a.PlacementIndex, a.ActorIndex, a.PlacementId, a.NodeType, NodeCount, a.ActorCount).ObjectId) return CollisionPlacement(a);
         return null;
     }
     public ImmutableArray<int> RangeStarts { get; init; } = [];
@@ -211,6 +227,7 @@ public sealed record PlacementEdit(SourceAnchor Source, PlacementTransform? Tran
 }
 public sealed record AuthoredPlacement(string Id, string Name, MeshReference Mesh, PlacementTransform Transform)
 {
+    public string NodeReference { get; init; } = "";
     // A game mesh node copied at export (every property kept) that this object replaces.
     public SourceAnchor? Template { get; init; }
     public ImmutableArray<string> Replaces { get; init; } = [];
@@ -239,6 +256,7 @@ public sealed record ChangeSet(ImmutableDictionary<string, PlacementEdit> Modifi
     public ProjectOutliner Outliner { get; init; } = ProjectOutliner.Empty;
     // Traffic lanes edited, deleted or drawn (absent in older projects: empty).
     public ImmutableDictionary<string, TrafficLaneEdit> Traffic { get; init; } = ImmutableDictionary<string, TrafficLaneEdit>.Empty;
+    public ImmutableDictionary<string, CrowdProfile> CrowdProfiles { get; init; } = ImmutableDictionary<string, CrowdProfile>.Empty;
     // Elevators built in the editor (absent in older projects: empty).
     public ImmutableDictionary<string, ElevatorDefinition> Elevators { get; init; } = ImmutableDictionary<string, ElevatorDefinition>.Empty;
     // Terrain cells sculpted, cut or painted, by cell ("x_y"; absent in older projects: empty).
@@ -247,6 +265,10 @@ public sealed record ChangeSet(ImmutableDictionary<string, PlacementEdit> Modifi
     public ImmutableDictionary<string, ProjectMaterial> Materials { get; init; } = ImmutableDictionary<string, ProjectMaterial>.Empty;
     // Notes left in the 3D view for the agent, by id (ProjectNote; absent in older projects: empty).
     public ImmutableDictionary<string, ProjectNote> Notes { get; init; } = ImmutableDictionary<string, ProjectNote>.Empty;
+    // Navigation zones, by id, and the tiles of the game's navigation mesh as they leave them, by
+    // tile key (NavZone, NavTileData; absent in older projects: empty).
+    public ImmutableDictionary<string, NCWE.Core.Navigation.NavZone> NavZones { get; init; } = ImmutableDictionary<string, NCWE.Core.Navigation.NavZone>.Empty;
+    public ImmutableDictionary<string, NCWE.Core.Navigation.NavTileData> NavTiles { get; init; } = ImmutableDictionary<string, NCWE.Core.Navigation.NavTileData>.Empty;
 }
 public sealed record ProjectData(int SchemaVersion, Guid Id, string Name, string ArchiveProfile,
     ImmutableDictionary<ulong, ResourceIdentity> Sources, ChangeSet Changes)

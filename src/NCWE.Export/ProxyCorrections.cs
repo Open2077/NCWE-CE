@@ -46,8 +46,10 @@ public static class ProxyCorrections
     public static async Task<ImmutableArray<ProxyCorrection>> ComputeAsync(ProjectData project, GameArchiveIndex index, CancellationToken cancellation)
     {
         var deleted = new List<DeletedNode>();
+        // A deleted placement of a 2.5 cooked node stays loaded (ArchiveXL hides it), so the proxies
+        // still count it.
         var sectorsWithDeletions = project.Changes.Modified.Values
-            .Where(e => e.Deleted && e.Source.NodeType != "worldCollisionNode")
+            .Where(e => e.Deleted && !NodeFamilies.IsCollision(e.Source.NodeType) && !NodeFamilies.IsCookedNode(e.Source.NodeType))
             .GroupBy(e => e.Source.Sector.Hash)
             .ToList();
         foreach (var group in sectorsWithDeletions)
@@ -57,7 +59,7 @@ public static class ProxyCorrections
             {
                 var setups = (worldNodeDataBuffer)sector.NodeData.Buffer.Data!;
                 var linkByNode = new Dictionary<int, ulong>();
-                for (int i = 0; i < setups.Count; i++) linkByNode.TryAdd(setups[i].NodeIndex, (ulong)setups[i].UkHash1);
+                for (int i = 0; i < setups.Count; i++) linkByNode.TryAdd(setups[i].NodeIndex(), (ulong)setups[i].ProxyRef());
                 return group.GroupBy(e => e.Source.NodeIndex)
                     .Select(g => new DeletedNode(linkByNode.GetValueOrDefault(g.Key), g.Count()))
                     .ToList();
@@ -107,15 +109,18 @@ public static class ProxyCorrections
         var found = new List<ProxyNode>();
         for (int i = 0; i < setups.Count; i++)
         {
-            ulong reference = (ulong)setups[i].QuestPrefabRefHash;
+            ulong reference = (ulong)setups[i].GlobalRef();
             if (reference == 0 || !wanted.Contains(reference)) continue;
-            var chunk = sector.Nodes[setups[i].NodeIndex].Chunk;
+            var chunk = sector.Nodes[setups[i].NodeIndex()].Chunk;
             if (chunk is null || !chunk.GetType().Name.EndsWith("ProxyMeshNode", StringComparison.Ordinal)) continue;
             var count = chunk.GetType().GetProperty("NbNodesUnderProxy")?.GetValue(chunk);
             if (count is null) continue;
             // NbNodesUnderProxy is a RED CUInt32, which Convert.ToInt32 cannot read.
             int nodes = count is CUInt32 u ? (int)(uint)u : Convert.ToInt32(count);
-            found.Add(new ProxyNode(string.Empty, 0, 0, setups[i].NodeIndex, chunk.GetType().Name, reference, nodes));
+            // ArchiveXL addresses a node by its place in the node data, as deletions do, not by its
+            // place in the node list: where the two differ, a mutation written with the node's own
+            // index names another node, and ArchiveXL then refuses every patch of the sector.
+            found.Add(new ProxyNode(string.Empty, 0, 0, i, chunk.GetType().Name, reference, nodes));
         }
         return found;
     }

@@ -50,7 +50,10 @@ public sealed partial class EditorDocument
     {
         if (ops.Count == 0) return;
         if (!Project.Changes.Added.TryGetValue(id, out var added) || added.MeshEdit is not { } edit) throw new InvalidOperationException("This object's mesh is not being edited.");
-        var next = edit with { Ops = edit.Ops.AddRange(ops) };
+        // A UV edit right after another (same channel) joins it: one edit however many moves.
+        var next = ops.Count == 1 && ops[0] is UvCornersOp uv && !edit.Ops.IsDefaultOrEmpty && edit.Ops[^1] is UvCornersOp last && last.Channel == uv.Channel
+            ? edit with { Ops = edit.Ops.SetItem(edit.Ops.Length - 1, UvCornersOp.Merge(last, uv)) }
+            : edit with { Ops = edit.Ops.AddRange(ops) };
         MeshEdits.Validate(next, added.Mesh);
         Execute(name ?? ops[0].Describe(), Project.Changes with { Added = Project.Changes.Added.SetItem(id, added with { MeshEdit = next }) }, placeNew: false);
     }

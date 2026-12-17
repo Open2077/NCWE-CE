@@ -64,7 +64,8 @@ public sealed partial class MainWindow
         if (selection != _outlinerSelectionShown && !_outlinerClicked && (s.SelectedId ?? s.SelectedRoadId ?? s.SelectedElevatorId ?? SelectedLaneRow(s)) is { } picked && s.Outliner.FolderOf(picked) is { } holder)
             for (string? f = holder; f is not null; f = s.Outliner.Folders.GetValueOrDefault(f)?.Parent)
                 if (_collapsedFolders.Remove(f)) _outlinerShown = null;
-        var key = (s.Document.Revision, s.OutlinerVersion, _outlinerFilterVersion, OutlinerSearch.Text, _outlinerProject, s.SelectedNoteId);
+        // The project's own content: the rows do not change when another sector of the world streams in or out.
+        var key = (s.Document.ContentRevision, s.OutlinerVersion, _outlinerFilterVersion, OutlinerSearch.Text, _outlinerProject, s.SelectedNoteId);
         if (!Equals(key, _outlinerShown)) { _outlinerShown = key; RebuildOutliner(s); _outlinerSelectionShown = -1; }
         if (_outlinerSelectionShown != SelectionKey(s) || _outlinerActiveShown != s.ActiveFolder) SyncOutlinerSelection(s);
     }
@@ -237,19 +238,24 @@ public sealed partial class MainWindow
 
     internal static string GlyphOf(Kind kind) => kind switch
     {
+        Kind.NativeInteraction => "\uE768",
+        Kind.Npc => "\uE77B", Kind.Workspot => "\uE768", Kind.Community => "\uE716", Kind.CrowdExclusion => "\uE733",
         Kind.Mesh => "", Kind.Light => "", Kind.Effect => "", Kind.Sound => "", Kind.Decal => "",
         Kind.Door => "", Kind.Entity => "", Kind.Occluder => "", Kind.Collision => "", Kind.Road => "",
-        Kind.Elevator => "\uE8CB", Kind.Lane or Kind.GameLane => "\uE804", Kind.GameDeleted => "", _ => ""
+        Kind.Elevator => "\uE8CB", Kind.Interior => "\uE80F", Kind.Zone => "\uE83D", Kind.Lane or Kind.GameLane => "\uE804", Kind.GameDeleted => "", _ => ""
     };
 
     private static readonly Dictionary<Kind, SolidColorBrush> s_kindBrushes = new()
     {
+        [Kind.NativeInteraction] = new(ColorHelper.FromArgb(255, 0x4D, 0xE0, 0xC7)),
+        [Kind.Npc] = new(ColorHelper.FromArgb(255, 0x66, 0xBF, 0xFF)), [Kind.Workspot] = new(ColorHelper.FromArgb(255, 0x4D, 0xE0, 0xC7)),
+        [Kind.Community] = new(ColorHelper.FromArgb(255, 0xD9, 0xA6, 0xFF)), [Kind.CrowdExclusion] = new(ColorHelper.FromArgb(255, 0xFF, 0x73, 0x59)),
         [Kind.Mesh] = new(ColorHelper.FromArgb(255, 0x8F, 0xA6, 0xBF)), [Kind.Light] = new(ColorHelper.FromArgb(255, 0xE8, 0xC3, 0x5A)),
         [Kind.Effect] = new(ColorHelper.FromArgb(255, 0xC0, 0x8B, 0xE0)), [Kind.Sound] = new(ColorHelper.FromArgb(255, 0x6D, 0xC2, 0xC2)),
         [Kind.Decal] = new(ColorHelper.FromArgb(255, 0xD9, 0xA0, 0x66)), [Kind.Door] = new(ColorHelper.FromArgb(255, 0x9F, 0xB3, 0xD9)),
         [Kind.Entity] = new(ColorHelper.FromArgb(255, 0xA3, 0x9A, 0xBF)), [Kind.Occluder] = new(ColorHelper.FromArgb(255, 0x7C, 0x8A, 0x99)),
         [Kind.Collision] = new(ColorHelper.FromArgb(255, 0x4F, 0xC3, 0xE0)), [Kind.Road] = new(ColorHelper.FromArgb(255, 0xB0, 0xB0, 0xB0)),
-        [Kind.Elevator] = new(ColorHelper.FromArgb(255, 0x6F, 0xB7, 0xA8)),
+        [Kind.Elevator] = new(ColorHelper.FromArgb(255, 0x6F, 0xB7, 0xA8)), [Kind.Interior] = new(ColorHelper.FromArgb(255, 0x4D, 0xE0, 0xC7)), [Kind.Zone] = new(ColorHelper.FromArgb(255, 0xBD, 0x8F, 0xFF)),
         [Kind.GameEdit] = new(ColorHelper.FromArgb(255, 0x5A, 0x97, 0xDE)), [Kind.GameDeleted] = new(ColorHelper.FromArgb(255, 0xE0, 0x6C, 0x6C)),
         [Kind.Game] = new(ColorHelper.FromArgb(255, 0x8A, 0x93, 0xA3)),
         [Kind.Lane] = new(ColorHelper.FromArgb(255, 0xF0, 0xA0, 0x40)), [Kind.GameLane] = new(ColorHelper.FromArgb(255, 0xC9, 0x8E, 0x55))
@@ -258,14 +264,16 @@ public sealed partial class MainWindow
 
     private static string KindLabel(Kind kind) => kind switch
     {
-        Kind.GameEdit => Loc.T("edited"), Kind.GameDeleted => Loc.T("deleted"), Kind.Game => Loc.T("game"), Kind.Collision => Loc.T("collision"), Kind.Lane => Loc.T("lane"), Kind.GameLane => Loc.T("game lane"),
+        Kind.NativeInteraction => "NIF",
+        Kind.Npc => Loc.T("NPCs"), Kind.Workspot => Loc.T("Workspot"), Kind.Community => Loc.T("Community"), Kind.CrowdExclusion => Loc.T("Crowd exclusion"),
+        Kind.GameEdit => Loc.T("edited"), Kind.GameDeleted => Loc.T("deleted"), Kind.Game => Loc.T("game"), Kind.Collision => Loc.T("collision"), Kind.Lane => Loc.T("lane"), Kind.GameLane => Loc.T("game lane"), Kind.Interior => Loc.T("interior"), Kind.Zone => Loc.T("zone"),
         _ => kind.ToString().ToLowerInvariant()
     };
 
     private bool KindShown(Kind kind) => kind switch
     {
         Kind.Mesh => FilterMeshes.IsChecked, Kind.Light => FilterLights.IsChecked,
-        Kind.Effect or Kind.Sound or Kind.Decal => FilterEffects.IsChecked, Kind.Door or Kind.Entity or Kind.Elevator => FilterEntities.IsChecked,
+        Kind.Effect or Kind.Sound or Kind.Decal or Kind.Interior or Kind.Zone => FilterEffects.IsChecked, Kind.Door or Kind.Entity or Kind.Elevator => FilterEntities.IsChecked,
         Kind.Collision or Kind.Occluder => FilterCollision.IsChecked, Kind.Road => FilterRoads.IsChecked, Kind.Lane or Kind.GameLane => FilterTraffic.IsChecked,
         _ => FilterGame.IsChecked
     };
@@ -647,6 +655,7 @@ public sealed partial class MainWindow
         }
         else if (row.Kind == Kind.GameDeleted) menu.Items.Add(Item(Loc.T("Restore (undelete)"), "", () => Restore(s, ids)));
         else if (editable) menu.Items.Add(Item(Loc.T("Delete"), "", () => s.DeleteSelected(), Loc.T("Del")));
+        if (ids.Any(s.Document.CanRestoreOriginal)) menu.Items.Add(Item(Loc.T("Restore original game objects"), "", () => s.RestoreOriginal(ids)));
         return menu;
     }
 

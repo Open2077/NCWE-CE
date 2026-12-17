@@ -70,6 +70,6 @@ public sealed partial class MainWindow
         if (_viewport is not { } v) return;
         var r = v.Renderer;
         MaterialStats.Text = r.MaterialSource is null ? Loc.T("Open the game's archives to read its materials.")
-            : Loc.F("{0:N0} meshes with their materials · {1:N0} textures ({2:N0} MB of {3:N0}){4} · {5:N0} parts drawn with materials.", r.SurfaceCount, r.TextureCount, r.TextureBytes >> 20, r.TextureBudget >> 20, (r.MaterialLoads > 0 ? Loc.F(" · {0} loading", r.MaterialLoads) : ""), r.MaterialDraws);
+            : Loc.F("{0:N0} meshes with their materials · {1:N0} textures ({2:N0} MB of {3:N0}){4} · {5:N0} parts drawn with materials.", r.SurfaceCount, r.TextureCount, r.TextureBytes >> 20, r.TextureBudgetNow >> 20, (r.MaterialLoads > 0 ? Loc.F(" · {0} loading", r.MaterialLoads) : ""), r.MaterialDraws);
     }
 }

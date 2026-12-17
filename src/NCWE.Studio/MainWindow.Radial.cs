@@ -28,7 +28,10 @@ public sealed partial class MainWindow
         Canvas.SetZIndex(_radial.Layer, 100);
         ViewportArea.Children.Add(_radial.Layer);
         // Where the pointer is over the view (the menu opens there), the view's own handlers notwithstanding.
-        ViewportArea.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) => { if (_radial?.IsOpen != true) _lastViewportPoint = e.GetCurrentPoint(ViewportArea).Position; }), true);
+        var track = new PointerEventHandler((_, e) => { if (_radial?.IsOpen != true) _lastViewportPoint = e.GetCurrentPoint(ViewportArea).Position; });
+        ViewportArea.AddHandler(UIElement.PointerMovedEvent, track, true);
+        // Not while the view is turned with the right button (ViewportController.LookFromCursor).
+        if (_viewport is { } view) view.LookChanged += looking => { ViewportArea.RemoveHandler(UIElement.PointerMovedEvent, track); if (!looking) ViewportArea.AddHandler(UIElement.PointerMovedEvent, track, true); };
         _radialKeyWatch = DispatcherQueue.CreateTimer();
         _radialKeyWatch.Interval = TimeSpan.FromMilliseconds(15);
         _radialKeyWatch.Tick += (_, _) =>
@@ -204,6 +207,9 @@ public sealed partial class MainWindow
                     new(Loc.T("Scene layer"), "") { Run = () => SetLayer(StudioSession.EditLayer.Scene), Checked = () => s.Layer == StudioSession.EditLayer.Scene },
                     new(Loc.T("Collision layer"), "") { Run = () => SetLayer(StudioSession.EditLayer.Collision), Checked = () => s.Layer == StudioSession.EditLayer.Collision },
                     new(Loc.T("Occlusion layer"), "") { Run = () => SetLayer(StudioSession.EditLayer.Occlusion), Checked = () => s.Layer == StudioSession.EditLayer.Occlusion },
+                    new(Loc.T("Navigation layer"), "") { Run = () => SetLayer(StudioSession.EditLayer.Navigation), Checked = () => s.Layer == StudioSession.EditLayer.Navigation },
+                    new(Loc.T("Interiors layer"), "\uE80F") { Run = () => SetLayer(StudioSession.EditLayer.Interior), Checked = () => s.Layer == StudioSession.EditLayer.Interior },
+                    new(Loc.T("Zones layer"), "\uE83D") { Run = () => SetLayer(StudioSession.EditLayer.Zone), Checked = () => s.Layer == StudioSession.EditLayer.Zone },
                     Act(Loc.T("Library"), "", () => OpenLibrary(), "Ctrl+L")
                 ]
             }

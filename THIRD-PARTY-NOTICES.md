@@ -16,6 +16,7 @@ NCWE's authored source is licensed under **GPL-3.0-only** by project choice. Thi
 | AssimpNet (custom mesh import) | NuGet 5.0.0-beta1; bundles the native Open Asset Import Library 5.0 (`runtimes/win-x64/native/assimp.dll`) | [Package license file](docs/licenses/AssimpNet-5.0.0-beta1.txt), MIT; Assimp itself is BSD-3-Clause (https://github.com/assimp/assimp/blob/master/LICENSE) |
 | SixLabors.ImageSharp (custom mesh textures) | NuGet 3.1.12 | [Package license file](docs/licenses/SixLabors.ImageSharp-3.1.12.txt): Six Labors Split License 1.0, Apache 2.0 terms for open source software such as this GPL project |
 | BCnEncoder.Net (custom mesh textures) | NuGet 2.2.1 | MIT OR Unlicense in package metadata |
+| DotRecast.Recast, DotRecast.Core (navigation: rebuilding the navigation mesh from collision; a C# port of Recast); DotRecast.Detour (the probe tool only: walking an export's navigation, not shipped) | NuGet 2026.3.1; source `16976369bebab455b59bcb93c799c775a91d816d` | Nuspec has no license declaration; [pinned source LICENSE](https://github.com/ikpil/DotRecast/blob/16976369bebab455b59bcb93c799c775a91d816d/LICENSE.txt), [local notice](docs/licenses/DotRecast.txt) is the zlib license |
 | NAudio.Core, NAudio.Wasapi (custom sounds: reading, re-encoding through Windows Media Foundation, Studio playback) | NuGet 2.2.1 | MIT in package metadata |
 | NAudio.Vorbis, NVorbis (custom sounds: Ogg Vorbis decoding) | NuGet 1.5.0 / 0.10.4 | MIT in package metadata; NVorbis [package license file](docs/licenses/NVorbis-0.10.4.txt), MIT |
 

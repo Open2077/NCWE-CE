@@ -51,7 +51,7 @@ public static partial class WorldBuilderExporter
                 ["rotation"] = new JsonObject { ["i"] = t.Rotation.X, ["j"] = t.Rotation.Y, ["k"] = t.Rotation.Z, ["r"] = t.Rotation.W },
                 ["scale"] = Vector(t.Scale),
                 ["primaryRange"] = PrimaryRange, ["secondaryRange"] = SecondaryRange, ["uk10"] = Uk10, ["uk11"] = Uk11,
-                ["nodeRef"] = "",
+                ["nodeRef"] = item.NodeReference,
                 ["data"] = new JsonObject
                 {
                     ["mesh"] = new JsonObject { ["DepotPath"] = new JsonObject { ["$storage"] = "string", ["$value"] = item.Mesh.Path } },

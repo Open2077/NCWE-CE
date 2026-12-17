@@ -19,7 +19,8 @@ internal sealed class ThumbnailService : IDisposable
     public const int SurfaceSize = 256;
     private const int InFlight = 4, RendersPerFrame = 2, Keep = 420;
     private readonly GameArchiveIndex _index;
-    private readonly string _folder = Path.Combine(StudioSettings.StateDirectory, "Cache", "Thumbnails-v2");
+    // v3: drawn from Cyberpunk 2.5 (the folder of an older version is removed).
+    private readonly string _folder = CacheFolder.Current("Thumbnails-v3");
     private readonly HashSet<string> _requested = new(StringComparer.OrdinalIgnoreCase);
     private readonly Queue<LibraryItem> _queue = new();
     private readonly List<(LibraryItem Item, Task<MeshAsset?> Mesh)> _loading = [];

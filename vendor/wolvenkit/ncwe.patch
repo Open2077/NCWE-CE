@@ -1,0 +1,22 @@
+diff --git a/WolvenKit.RED4/Types/Classes/gameCrowdPhaseTimePeriod.cs b/WolvenKit.RED4/Types/Classes/gameCrowdPhaseTimePeriod.cs
+index 6af25558..7e6ff8d0 100644
+--- a/WolvenKit.RED4/Types/Classes/gameCrowdPhaseTimePeriod.cs
++++ b/WolvenKit.RED4/Types/Classes/gameCrowdPhaseTimePeriod.cs
+@@ -14,7 +14,7 @@ namespace WolvenKit.RED4.Types
+ 
+ 		[Ordinal(2)] 
+ 		[RED("density")] 
+-		public CFloat Density
++		public CFloat Density_52
+ 		{
+ 			get => GetPropertyValue<CFloat>();
+ 			set => SetPropertyValue<CFloat>(value);
+@@ -70,7 +70,7 @@ namespace WolvenKit.RED4.Types
+ 
+ 		public gameCrowdPhaseTimePeriod()
+ 		{
+-			Density = 0.500000F;
++			Density_52 = 0.500000F;
+ 			Density_56 = "Zero";
+ 			WorkspotsUsage = 0.500000F;
+ 			CharactersData = new();

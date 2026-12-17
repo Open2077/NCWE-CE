@@ -20,7 +20,9 @@ public sealed class SurfaceDiskCache
     // v4: textures whose levels declare a garbage row pitch are read (most multilayer colour textures).
     // v5: light gradients (light_gradients.mt) carry their parameters instead of standing as blank screens.
     // v6: the alpha test is the masked instances' only, on the texture's alpha alone (building proxies kept their walls).
-    public const string Conversion = "ncwe-surface-v6";
+    // v7: vehicle bodies (vehicle_destr_blendshape.mt) are layered surfaces, no longer hidden.
+    // v8: the Earth, its moon and the stars of the orbital station wear their templates' pictures (they were grey spheres).
+    public const string Conversion = "ncwe-surface-v8";
     private const string VersionPrefix = "ncwe-surface-";
     private const uint Magic = 0x3153434E; // "NCS1"
     private static readonly JsonSerializerOptions Options = new() { IncludeFields = true, NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };

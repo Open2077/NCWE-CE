@@ -118,7 +118,7 @@ internal sealed partial class StudioSession
         {
             if (original.Source.NodeType == "worldInstancedMeshNode") return "instanced_mesh";
             if (ExportPreparation.IsBended(original.Source.NodeType)) return "road_piece";
-            if (original.ProxyOwner != 0 || original.NearHideDistance > 0) return "proxy";
+            if (NodeFamilies.IsProxy(original.Source.NodeType) || original.ProxyOwner != 0 || original.NearHideDistance > 0) return "proxy";
             if (original.Source.NodeType is "worldEntityNode" or "worldDeviceNode") return "entity";
         }
         if (o.Id.StartsWith("r:", StringComparison.Ordinal)) return "road";
@@ -166,7 +166,7 @@ internal sealed partial class StudioSession
         foreach (var element in elements)
             if (element.Properties.Kind is ElementKind.Door or ElementKind.Entity) DoorVisual(element.Properties.Resource, element.Properties.Appearance);
         if (elements.Count != 0) ElementVersion++;
-        if (select && created.Count != 0) SelectMany(created);
+        if (select && created.Count != 0) SelectMany(created, recordHistory: false);
         _nextPlan = 0;
         Status = created.Count == 1 ? Loc.T("1 object added.") : Loc.F("{0} objects added.", created.Count);
         return created;
@@ -182,7 +182,7 @@ internal sealed partial class StudioSession
     {
         var targets = ids.Distinct().ToArray();
         if (targets.Length == 0 || RefuseRemoteLocked(targets) || !Apply(() => Document.DeleteMany(targets))) return false;
-        if (targets.Any(_selectionSet.Contains)) Select(null);
+        if (targets.Any(_selectionSet.Contains)) Select(null, recordHistory: false);
         return true;
     }
 

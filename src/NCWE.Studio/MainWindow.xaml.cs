@@ -30,6 +30,8 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        // XAML's own requests for a full collection no longer stop the view (see XamlCollections).
+        XamlCollections.Install(Root);
         Brand.SetIcon(this);
         Loc.Translate(this);
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -62,7 +64,10 @@ public sealed partial class MainWindow : Window
         InitializeLanguage();
         InitializeAccount();
         HomeCrashNotice.Visibility = CrashReport.PreviousExitUnclean ? Visibility.Visible : Visibility.Collapsed;
-        Root.PreviewKeyDown += OnPreviewKeyDown;
+        Root.PreviewKeyDown += (sender, e) => { _viewport?.HoldKeeper(); try { OnPreviewKeyDown(sender, e); } finally { _viewport?.ReleaseKeeper(); } };
+        // Whether a text field has the keyboard is kept from the focus events (see OnFrame).
+        FocusManager.GotFocus += (_, e) => { if (InThisWindow(e.NewFocusedElement)) _textInputFocused = IsTextInput(e.NewFocusedElement); };
+        FocusManager.LostFocus += (_, e) => { if (InThisWindow(e.OldFocusedElement)) _textInputFocused = false; };
         Activated += (_, e) => { if (e.WindowActivationState == WindowActivationState.Deactivated) { _viewport?.EndInteractions(); HideEffectHover(); } };
         // The saved place is applied again whenever the viewport or the toolbox gets its size (the
         // first layout passes are narrower: clamping the current place would keep the squeezed one).
@@ -97,6 +102,7 @@ public sealed partial class MainWindow : Window
         ApplySettingsToChrome();
         InitializeCustom(_viewport.Session);
         InitializeDecals(_viewport.Session);
+        InitializeVfx(_viewport.Session);
         // The automation pipe (NCWE MCP server, scripts): current user only; --no-pipe turns it off.
         // The MCP window (Help ▸ AI agents) turns it off and on; an explicit --pipe always opens it.
         string? pipe = App.Value("--pipe") ?? (App.Arguments.Contains("--no-pipe") || !_settings.AiBridge ? null : Automation.DefaultPipe);
@@ -136,7 +142,9 @@ public sealed partial class MainWindow : Window
         }
         WelcomeCard.Visibility = Visibility.Collapsed;
         BuildMap();
+        string populationTab = _tab;
         InitializeAdd(session.Index);
+        if (populationTab is "NIF" or "Population") ShowTab(populationTab);
         if (_settings.SidebarTab == "Add") ShowAddCategory(_settings.AddCategory);
         UpdateProjectPanel();
         await OpenPendingProject();
@@ -169,7 +177,7 @@ public sealed partial class MainWindow : Window
         InitializeOutliner();
         PanelSection.Collapsed = _settings.CollapsedSections;
         PanelSection.CollapsedChanged = _settings.Save;
-        if (_settings.SidebarTab is "World" or "Project") ShowTab(_settings.SidebarTab);
+        if (_settings.SidebarTab is "NIF" or "Population" or "World" or "Project" or "Live") ShowTab(_settings.SidebarTab);
     }
 
     private static double SpeedToSlider(float speed) => Math.Log(Math.Clamp(speed, .5f, 800) / .5) / Math.Log(1600) * 100;
@@ -191,11 +199,28 @@ public sealed partial class MainWindow : Window
     {
         if (_viewport is not { } v) return;
         HasRendered = true;
-        v.KeyboardEnabled = !IsTextInputFocused() && !HomeOpen;
-        if (_tab == "Add") _thumbnails?.Pump();
+        long entered = System.Diagnostics.Stopwatch.GetTimestamp();
+        // Nothing of XAML is asked on every frame: a call into it waits for as long as a background
+        // collection of the oldest generation runs (XAML guards its objects' references for the
+        // collector), and the view would freeze with it. The focus comes from its events; the rest
+        // of the interface is refreshed ten times a second, and not while such a collection runs.
+        bool calm = NCWE.Core.PerfSwitches.On("calm-ui");
+        v.KeyboardEnabled = !(calm ? _textInputFocused : IsTextInputFocused()) && !HomeOpen;
+        FrameProfile.Record("ui.focus", System.Diagnostics.Stopwatch.GetElapsedTime(entered).TotalMilliseconds); entered = System.Diagnostics.Stopwatch.GetTimestamp();
         double now = Environment.TickCount64 / 1000.0;
+        // Asked of the collector itself, on every frame: its events reach GcWatch too late for this.
+        if (calm && GcWatch.BackgroundRunningNow())
+        {
+            // Not for ever: an end of collection that was missed must not leave the interface still.
+            if (_interfaceHeldSince == 0) _interfaceHeldSince = now;
+            if (now - _interfaceHeldSince < 3) return;
+        }
+        _interfaceHeldSince = 0;
+        if (_tab == "Add") { _thumbnails?.Pump(); FrameProfile.Record("ui.thumbnails", System.Diagnostics.Stopwatch.GetElapsedTime(entered).TotalMilliseconds); }
         if (now < _nextUiUpdate) return;
         _nextUiUpdate = now + .1;
+        // The focus events can be missed (a window coming back to the front): put right here.
+        if (calm) _textInputFocused = IsTextInputFocused();
         var s = v.Session;
         // The shell's own cost, by block (the profile pipe op shows them as ui.*).
         long mark = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -238,6 +263,7 @@ public sealed partial class MainWindow : Window
         UndoMenu.Text = s.Document.CanUndo ? Loc.F("Undo {0}", s.Document.UndoName.ToLowerInvariant()) : Loc.T("Undo");
         RedoMenu.Text = s.Document.CanRedo ? Loc.F("Redo {0}", s.Document.RedoName.ToLowerInvariant()) : Loc.T("Redo");
         UndoMenu.IsEnabled = s.Document.CanUndo; RedoMenu.IsEnabled = s.Document.CanRedo;
+        RestoreOriginalMenu.IsEnabled = RestoreOriginalButton.IsEnabled = !s.Document.ReadOnly && s.SelectedIds.Any(s.Document.CanRestoreOriginal);
         UpdateStreaming(s);
         UpdateLoadingHold(s);
         UpdateAgentFeed();
@@ -254,6 +280,8 @@ public sealed partial class MainWindow : Window
         {
             case "Inspector": UpdateInspector(); break;
             case "Add": UpdateAddPanel(s); break;
+            case "NIF": UpdateNifWorkspace(s); break;
+            case "Population": UpdatePopulationPanel(s); break;
             case "World": UpdateCollisionStats(); break;
             case "Project": UpdateProjectPanel(); break;
         }
@@ -266,7 +294,12 @@ public sealed partial class MainWindow : Window
         UpdateTerrainPanel(s);
         UpdateMeshEditPanel(s);
         UpdateLayerPanel(s);
+        UpdateNavigationPanel(s);
+        UpdateInteriorPanel(s);
+        UpdateZonePanel(s);
         Mark("panels");
+        UvEditor.Refresh();
+        Mark("uv");
     }
 
     private void UpdateStreaming(StudioSession s)
@@ -288,15 +321,22 @@ public sealed partial class MainWindow : Window
 
     // --- Keyboard ------------------------------------------------------------------------
 
-    private bool IsTextInputFocused()
-    {
-        var focused = FocusManager.GetFocusedElement(Root.XamlRoot);
-        return focused is TextBox or NumberBox or PasswordBox or AutoSuggestBox or RichEditBox
-            || (focused is FrameworkElement { Parent: NumberBox });
-    }
+    private bool IsTextInputFocused() => IsTextInput(FocusManager.GetFocusedElement(Root.XamlRoot));
+    private static bool IsTextInput(object? focused) => focused is TextBox or NumberBox or PasswordBox or AutoSuggestBox or RichEditBox
+        || (focused is FrameworkElement { Parent: NumberBox });
+    private bool InThisWindow(DependencyObject? element) => element is UIElement { XamlRoot: { } root } && Equals(root, Root.XamlRoot);
+    private bool _textInputFocused;
+    private double _interfaceHeldSince, _oldestSeenAt;
+    private int _oldestSeen = GC.CollectionCount(2);
 
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        // Let the panel chooser handle arrows, typing and Escape without running editor shortcuts.
+        if (SidebarTabs.IsDropDownOpen || SidebarTabs.FocusState != FocusState.Unfocused) return;
+        // The studios have their own keys (VfxWorkspace.OnKeys, AnimWorkspace.OnKeys); the world's wait.
+        if (VfxOpen || AnimationOpen) return;
+        // So does the UV editor while it has the focus (UvEditorPane.OnKey).
+        if (UvEditor.IsOpen && UvEditor.HasFocusWithin()) return;
         // The home screen: Esc closes it; the editor's shortcuts wait (menu accelerators still work).
         // A text field (the title being renamed) keeps its own keys.
         if (HomeOpen && !IsTextInputFocused())
@@ -370,6 +410,7 @@ public sealed partial class MainWindow : Window
             case "Delete":
                 // A note picked in the outliner or the view goes first (when no object is selected).
                 if (v.Session.DeleteSelectedNote()) break;
+                if (v.Session.Layer == StudioSession.EditLayer.Navigation) { if (v.Session.SelectedNavZoneId is { } zone) v.Session.DeleteNavZones([zone]); break; }
                 if (v.Tool == EditorTool.Traffic && v.Session.SelectedLane is { } lane)
                 { if (v.Session.SelectedLanePoint >= 0) v.Session.DeleteLanePoint(); else v.Session.DeleteLane(lane, bothWays: false); }
                 else if (v.Session.SelectedRoad is not null) { if (v.Session.SelectedRoadPoint >= 0 && v.Session.SelectedRoad.Points.Length > 2) v.Session.DeleteRoadPoint(); else v.Session.DeleteSelectedRoad(); }
@@ -381,6 +422,7 @@ public sealed partial class MainWindow : Window
             case "Deselect":
                 v.EndInteractions();
                 if (v.Tool == EditorTool.Place) SetTool(EditorTool.Select);
+                else if (v.Session.PopulationLinking is not null) v.Session.CancelPopulationLink();
                 else if (v.Session.ArmedElement is not null) v.Session.ArmElement(null);
                 else if (v.Session.ArmedElevator is not null) v.Session.ArmElevator(null);
                 else if (v.Tool == EditorTool.Traffic && v.Session.TrafficDragging) v.Session.CancelTrafficDrag();
@@ -390,6 +432,7 @@ public sealed partial class MainWindow : Window
                 else if (v.Session.RoadDrawing) v.Session.FinishRoadDrawing();
                 else if (v.Session.SelectedRoad is not null) v.Session.SelectRoad(null);
                 else if (v.Session.SelectedElevator is not null) { if (v.Session.SelectedElevatorFloor >= 0) v.Session.SelectElevatorFloor(-1); else v.Session.SelectElevator(null); }
+                else if (v.Session.SelectedNavZoneId is not null) v.Session.SelectNavZone(null);
                 else v.Session.Select(null);
                 break;
             case "Hide": if (alt) v.Session.RevealAll(); else if (shift) v.Session.ToggleIsolation(); else v.Session.HideSelected(); break;
@@ -543,6 +586,22 @@ public sealed partial class MainWindow : Window
     }
     private void OnPrepareCity(object sender, RoutedEventArgs e) => Session?.PrepareWholeCity();
     private void OnDistantMenu(object sender, RoutedEventArgs e) { if (Session is not null) { Session.DistantCity = DistantMenu.IsChecked; ApplyFog(); } }
+    private void OnEditLods(object sender, RoutedEventArgs e)
+        => SetLodEditing(EditLodsMenu.IsChecked);
+
+    internal void SetLodEditing(bool enabled)
+    {
+        if (_viewport is not { } v) return;
+        EditLodsMenu.IsChecked = enabled;
+        v.Renderer.EditDistantProxies = enabled;
+        SetLayer(StudioSession.EditLayer.Scene);
+        v.Session.Select(null);
+        if (EditLodsMenu.IsChecked) { v.Session.DistantCity = true; DistantMenu.IsChecked = true; }
+        ApplyFog();
+        v.Session.Status = EditLodsMenu.IsChecked
+            ? Loc.T("LOD view: distant meshes stay visible up close. Select one and press Delete. A LOD can cover several objects.")
+            : Loc.T("Scene layer.");
+    }
     // With distant proxies the fog only softens the horizon; without them it hides the streaming edge.
     private void ApplyFog()
     {

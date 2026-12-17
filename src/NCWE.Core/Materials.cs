@@ -38,6 +38,18 @@ public sealed record LightGradient(Vector3 Bottom, Vector3 Top, float AdditiveAl
     public static bool IsMesh(string? path) => path is not null && (path.Equals(MeshPath, StringComparison.OrdinalIgnoreCase) || path.Equals(CyberspaceMeshPath, StringComparison.OrdinalIgnoreCase));
 }
 
+// The sky around the orbital station: the Earth, its moon and the sphere of stars, hundreds of
+// metres across and seen whole from the station. Their materials are read at any distance, and
+// they are drawn as they stand in space: without the haze of the air or the draw distance.
+public static class SkyBackdrop
+{
+    private const string Folder = @"base\environment\decoration\unique\quest\q201_q203\";
+    public static readonly ImmutableArray<string> MeshPaths =
+        [Folder + "q201_q203_earth_globe.mesh", Folder + "q201_q203_earth_city_lights.mesh", Folder + "q201_q203_moon.mesh", Folder + "q201_q203_starfield.mesh"];
+    private static readonly HashSet<ulong> Hashes = [.. MeshPaths.Select(CustomMeshInfo.Fnv1a64)];
+    public static bool IsMesh(ulong hash) => Hashes.Contains(hash);
+}
+
 public sealed record SurfaceMaterial(string Key, SurfaceKind Kind)
 {
     public ulong BaseColor { get; init; }
@@ -82,6 +94,10 @@ public sealed record SurfaceMaterial(string Key, SurfaceKind Kind)
     public Vector3 DetailBase { get; init; }
     // Light gradients: their parameters (null for every other kind).
     public LightGradient? Gradient { get; init; }
+    // Sky objects (SkyBackdrop): no haze, no draw distance, their textures at full size.
+    public bool Backdrop { get; init; }
+    // The Earth seen from orbit: its cloud cover (red channel), white over the ground, as dense as Opacity. 0: none.
+    public ulong Clouds { get; init; }
 
     public bool Transparent => Kind is SurfaceKind.Glass or SurfaceKind.Decal or SurfaceKind.Water;
 }

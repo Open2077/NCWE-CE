@@ -36,7 +36,8 @@ public static class ModExporter
         int custom = added.Count(index.IsCustom), roads = project.Changes.Roads.Count, cells = project.Changes.Terrain?.Count ?? 0;
         int shaping = project.Changes.Roads.Values.Count(r => r.Ground is not null), elevators = project.Changes.Elevators?.Count ?? 0;
         int elements = project.Changes.Elements.Values.Count(e => e.Properties.Kind != ElementKind.CustomSound);
-        bool anything = project.Changes.Added.Count + roads + elements + project.Changes.Collisions.Count + elevators + cells + (project.Changes.Traffic?.Count ?? 0) > 0;
+        int navigation = project.Changes.NavTiles?.Count ?? 0;
+        bool anything = project.Changes.Added.Count + roads + elements + project.Changes.Collisions.Count + elevators + cells + (project.Changes.Traffic?.Count ?? 0) + project.Changes.CrowdProfiles.Count + navigation > 0;
         return new ExportTracker(stages, text)
             .Plan("sources", "Checking the edited game sectors", .3 * project.Sources.Count)
             .Plan("junctions", "Building the road junctions", project.Changes.Roads.Values.Any(r => r.Joins) ? 10 : 0)
@@ -44,12 +45,15 @@ public static class ModExporter
             .Plan("roads", "Bending the roads", .6 * roads)
             .Plan("elements", "Preparing lights, effects and other elements", .05 * elements)
             .Plan("elevators", "Building the elevators", .6 * elevators)
+            .Plan("zones", "Building the gameplay zones", .2 * project.Changes.Elements.Values.Count(e => e.Properties.Kind == ElementKind.Zone))
             .Plan("meshes", "Checking the added meshes", .15 * (added.Length - custom))
             .Plan("custom", "Cooking the custom meshes", 4 * custom)
             .Plan("decals", "Cooking your decals", .6 * DecalsUsed(project).Count)
+            .Plan("vfx", "Cooking your effects", 1.5 * VfxUsed(project).Count)
             .Plan("meshedit", "Cooking the edited meshes", 3 * project.Changes.Added.Values.Count(a => a.MeshEdit is not null))
             .Plan("materials", "Writing the materials and the meshes wearing them", project.Changes.Added.Values.Count(a => !a.Materials.IsDefaultOrEmpty) * .5 + (project.Changes.Materials?.Count ?? 0) * .5)
             .Plan("traffic", "Writing the traffic lanes", (project.Changes.Traffic?.Count ?? 0) > 0 ? 8 : 0)
+            .Plan("navigation", "Writing the navigation", navigation > 0 ? 2 + .3 * navigation : 0)
             .Plan("archive", "Writing and checking the archive", anything ? 3 + .01 * (project.Changes.Added.Count + elements + 5 * roads) : 0)
             .Plan("finish", "Writing the manifest", .5);
     }
@@ -59,10 +63,20 @@ public static class ModExporter
         .Where(e => e.Properties.Kind == ElementKind.Decal && CustomDecalPaths.IsCustom(e.Properties.Resource))
         .Select(e => e.Properties.Resource.ToLowerInvariant()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
 
+    // The effects of the user's VFX library (their effect or particle paths) the project's effect elements play.
+    internal static IReadOnlyList<string> VfxUsed(ProjectData project) => project.Changes.Elements.Values
+        .Where(e => e.Properties.Kind is ElementKind.Effect or ElementKind.Particle && NCWE.Core.Fx.VfxPaths.IsCustom(e.Properties.Resource))
+        .Select(e => NCWE.Core.Fx.VfxPaths.IdOf(e.Properties.Resource)!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+
+    // libraryEffects: ids of VFX library effects cooked into the archive although no element plays
+    // them (effects that a game mode plays and moves itself, e.g. Open77 projectiles).
     public static async Task<ExportResult> ExportAsync(ProjectData project, GameArchiveIndex index, string outputDirectory,
-        IProgress<string>? progress = null, CancellationToken cancellation = default, ExportTracker? tracker = null)
+        IProgress<string>? progress = null, CancellationToken cancellation = default, ExportTracker? tracker = null,
+        IReadOnlyCollection<string>? libraryEffects = null)
     {
         EditorDocument.ValidateProject(project);
+        bool hasNif = project.Changes.Elements.Values.Any(e => e.Properties.Kind == ElementKind.NativeInteraction);
+        if (hasNif) _ = NifProjectFormat.Export(project); // Refuse missing prop links before cooking the world.
         string root = Path.GetFullPath(outputDirectory);
         if (IsWithin(root, index.GameDirectory)) throw new InvalidOperationException("Choose an export folder outside the game installation.");
         tracker ??= Plan(project, index, null, progress);
@@ -75,7 +89,7 @@ public static class ModExporter
             current.Add(source.Hash, await index.LoadSectorAsync(source.Hash, cancellation));
         }
         // Custom sounds have no game node: only an Open77 export carries them (Open77ResourceExporter).
-        var gameElements = project.Changes.Elements.Values.Where(e => e.Properties.Kind != ElementKind.CustomSound).OrderBy(e => e.Id, StringComparer.Ordinal).ToArray();
+        var gameElements = project.Changes.Elements.Values.Where(e => e.Properties.Kind is not (ElementKind.CustomSound or ElementKind.NativeInteraction)).OrderBy(e => e.Id, StringComparer.Ordinal).ToArray();
         var elevators = (project.Changes.Elevators ?? System.Collections.Immutable.ImmutableDictionary<string, ElevatorDefinition>.Empty).Values.OrderBy(e => e.Id, StringComparer.Ordinal).ToArray();
         // Terrain: each edited cell's mesh replaces the game's (same path); its collision height
         // field is deleted from its sector and a copy with the edits goes into the project's sectors.
@@ -104,9 +118,10 @@ public static class ModExporter
         }
         int terrainNodes = terrain?.Nodes.Count ?? 0;
         string? block = project.Changes.Added.Count == 0 && project.Changes.Roads.Count == 0 && gameElements.Length == 0 && project.Changes.Collisions.Count == 0 && elevators.Length == 0 && terrainNodes == 0 ? null : WorldResourceWriter.BlockPath(project.Id);
-        // Elevators: the device graph and the call panels' states are merged into the world's.
+        // Elevators and security areas: the device graph and the devices' states are merged into the world's.
         string? texts = elevators.Length == 0 ? null : ElevatorNodes.TextsPath(project.Id);
-        var patches = elevators.Length == 0 ? null : new Dictionary<string, string>
+        bool securityAreas = gameElements.Any(e => e.Properties.Zone is { Kind: ZoneKind.Security });
+        var patches = elevators.Length == 0 && !securityAreas ? null : new Dictionary<string, string>
         {
             [ElevatorNodes.DevicesPath(project.Id)] = ElevatorNodes.WorldDevices,
             [ElevatorNodes.StatesPath(project.Id)] = ElevatorNodes.WorldStates
@@ -114,12 +129,16 @@ public static class ModExporter
         // Traffic-only projects have no streaming change: the archive alone carries them (so do
         // terrain cells without a collision node to replace).
         string? configuration = null;
+        var configurationWarnings = new List<string>();
+        // Library effects alone add files and change no sector: a plain archive, no ArchiveXL configuration.
+        bool effectsOnly = libraryEffects is { Count: > 0 } && block is null && project.Changes.Modified.Count == 0 && terrain is null
+            && (project.Changes.Traffic?.Count ?? 0) == 0 && (project.Changes.NavTiles?.Count ?? 0) == 0 && !hasNif;
         if (block is not null || project.Changes.Modified.Count > 0 || (terrain?.Deletions.Count ?? 0) > 0
-            || ((project.Changes.Traffic?.Count ?? 0) == 0 && terrain is null))
+            || (!hasNif && !effectsOnly && (project.Changes.Traffic?.Count ?? 0) == 0 && (project.Changes.NavTiles?.Count ?? 0) == 0 && terrain is null))
         {
             // Deleted nodes lower the count of the distant proxies that stood for them.
             var proxies = await ProxyCorrections.ComputeAsync(project, index, cancellation);
-            configuration = ArchiveXlConfiguration.Build(project, current, block, patches, texts, terrain?.Deletions, proxies);
+            configuration = ArchiveXlConfiguration.Build(project, current, block, patches, texts, terrain?.Deletions, proxies, configurationWarnings);
         }
         var meshes = new Dictionary<ulong, ExportMeshInfo>();
         var segments = new List<AuthoredRoadSegment>();
@@ -175,9 +194,12 @@ public static class ModExporter
         foreach (var element in gameElements)
         {
             tracker.Item(element.Name, "Preparing element: " + element.Name);
-            if (element.Properties.Resource.Length > 0 && index.Find(WolvenKit.Common.FNV1A.FNV1A64HashAlgorithm.HashString(element.Properties.Resource.ToLowerInvariant())) is null)
+            if (element.Properties.Resource.Length > 0 && index.Find(WolvenKit.Common.FNV1A.FNV1A64HashAlgorithm.HashString(element.Properties.Resource.ToLowerInvariant())) is null
+                && index.Vfx?.Has(element.Properties.Resource) != true)
                 throw new FileNotFoundException(CustomDecalPaths.IsCustom(element.Properties.Resource)
                     ? $"Decal \"{element.Name}\": its picture is no longer in your decal bank. Give it another decal, or delete it."
+                    : NCWE.Core.Fx.VfxPaths.IsCustom(element.Properties.Resource)
+                    ? $"Effect \"{element.Name}\": it is no longer in your VFX library. Give it another effect, or delete it."
                     : $"Element \"{element.Name}\": {element.Properties.Resource} is not in this archive profile.");
             elements.Add((element, element.Template is { } template ? index.ReadTemplateNode(template) : null,
                 element.Properties.Kind == ElementKind.Door ? index.ReadEntityTemplate(WolvenKit.Common.FNV1A.FNV1A64HashAlgorithm.HashString(element.Properties.Resource)) : null));
@@ -191,13 +213,46 @@ public static class ModExporter
             elevatorExports.Add(ElevatorNodes.Build(project.Id, elevator, path => index.ReadEntityTemplate(WolvenKit.Common.FNV1A.FNV1A64HashAlgorithm.HashString(path))));
         }
         collisions.AddRange(elevatorExports.Select(x => x.Shaft).OfType<AuthoredCollision>());
-        var prepared = elevatorExports.SelectMany(x => x.Nodes).Concat(terrain?.Nodes ?? []).Concat(junctions.Nodes).ToArray();
-        var deviceResources = elevatorExports.Count == 0 ? [] : new GeneratedResource[]
+        // Gameplay zones: an area node each; a security area is a device (its own security system
+        // with it, or the place of the game area it stands for in the world's device graph).
+        var zoneExports = new List<ZoneExport>();
+        var zoneElements = elements.Where(e => e.Item1.Properties.Kind == ElementKind.Zone).ToArray();
+        tracker.Begin("zones", zoneElements.Length);
+        if (zoneElements.Length > 0)
         {
-            new(ElevatorNodes.DevicesPath(project.Id), ElevatorNodes.DeviceResource(elevatorExports.SelectMany(x => x.Devices))),
-            new(ElevatorNodes.StatesPath(project.Id), ElevatorNodes.StateResource(elevatorExports.SelectMany(x => x.States))),
-            new(ElevatorNodes.TextsPath(project.Id), ElevatorNodes.TextResource(elevatorExports.SelectMany(x => x.Texts)))
-        };
+            Dictionary<ulong, DeviceEntry>? graph = null;
+            DeviceEntry? Device(ulong hash)
+            {
+                if (graph is null)
+                {
+                    using var devices = index.ReadFile(ElevatorNodes.WorldDevices) ?? throw new FileNotFoundException("The world's device graph is missing: " + ElevatorNodes.WorldDevices);
+                    graph = ZoneNodes.Graph((WolvenKit.RED4.Types.gameDeviceResource)devices.RootChunk);
+                }
+                return graph.GetValueOrDefault(hash);
+            }
+            foreach (var (element, template, _) in zoneElements)
+            {
+                tracker.Item(element.Name, "Building zone: " + element.Name);
+                // The game node a zone replaces: its global reference (the device's identity). A plain
+                // copy (a duplicate: the game's node stays) replaces nothing.
+                bool replaces = element.Template is { } copied && !element.Replaces.IsDefaultOrEmpty && element.Replaces.Contains(copied.ObjectId);
+                ulong replaced = replaces && current.TryGetValue(element.Template!.Sector.Hash, out var sector)
+                    ? sector.Placements.FirstOrDefault(p => p.Source.PlacementIndex == element.Template.PlacementIndex && p.Source.NodeIndex == element.Template.NodeIndex)?.QuestPrefabRef ?? 0 : 0;
+                zoneExports.Add(ZoneNodes.Build(project.Id, element, template, replaced, path => index.ReadEntityTemplate(WolvenKit.Common.FNV1A.FNV1A64HashAlgorithm.HashString(path)), Device,
+                    replaced != 0 ? index.ReadNodeReference(element.Template!) : null));
+            }
+            var replacements = zoneExports.Where(z => z.Replaces is not null).GroupBy(z => z.Replaces!.Value.Old).ToDictionary(g => g.Key, g => g.First().Replaces!.Value.New);
+            if (replacements.Count > 0) zoneExports.Add(new([], [.. ZoneNodes.Rewire(replacements, Device)], []));
+        }
+        var population = await Task.Run(() => PopulationRegistryExport.Build(index, project, current,
+            elements.Where(e => e.Item2 is not null).ToDictionary(e => e.Item1.Id, e => e.Item2!)), cancellation);
+        var prepared = elevatorExports.SelectMany(x => x.Nodes).Concat(zoneExports.SelectMany(z => z.Nodes)).Concat(population.Nodes).Concat(terrain?.Nodes ?? []).Concat(junctions.Nodes).ToArray();
+        var zoneDevices = zoneExports.SelectMany(z => z.Devices).ToArray();
+        var deviceResources = elevatorExports.Count == 0 && zoneDevices.Length == 0 ? [] : new List<GeneratedResource>
+        {
+            new(ElevatorNodes.DevicesPath(project.Id), ElevatorNodes.DeviceResource(elevatorExports.SelectMany(x => x.Devices).Concat(zoneDevices))),
+            new(ElevatorNodes.StatesPath(project.Id), ElevatorNodes.StateResource(elevatorExports.SelectMany(x => x.States).Concat(zoneExports.SelectMany(z => z.States))))
+        }.Concat(elevatorExports.Count == 0 ? [] : [new GeneratedResource(ElevatorNodes.TextsPath(project.Id), ElevatorNodes.TextResource(elevatorExports.SelectMany(x => x.Texts)))]).ToArray();
         // Meshes that copy a game node (occlusion settings changed) are written from it, read fresh.
         var objectTemplates = new Dictionary<string, WolvenKit.RED4.Types.worldNode>(StringComparer.Ordinal);
         foreach (var item in project.Changes.Added.Values.Where(a => a.Template is not null)) objectTemplates[item.Id] = index.ReadTemplateNode(item.Template!);
@@ -207,7 +262,8 @@ public static class ModExporter
             if (meshes.ContainsKey(item.Mesh.Hash)) continue;
             if (!index.IsCustom(item.Mesh.Hash)) tracker.Item(Path.GetFileNameWithoutExtension(item.Mesh.Path), "Validating added mesh: " + item.Mesh.Path);
             var resource = index.Find(item.Mesh.Hash) ?? throw new FileNotFoundException("Added mesh is not present in this archive profile: " + item.Mesh.Path);
-            var asset = await index.LoadMeshAsync(resource.Hash, cancellation);
+            // Skinned meshes too: the game's own sectors place them as static geometry, in their bind pose.
+            var asset = await index.LoadMeshAsync(resource.Hash, cancellation, allowSkinned: true);
             meshes.Add(item.Mesh.Hash, new(item.Mesh with { Path = resource.Path }, asset.Bounds, asset.SourceHash, asset.SourceArchive));
         }
         // Custom meshes: their game resources (mesh, textures) go into the archive beside the sectors.
@@ -229,6 +285,20 @@ public static class ModExporter
             tracker.Item(Path.GetFileNameWithoutExtension(path), "Cooking decal: " + path);
             var decals = index.Decals ?? throw new FileNotFoundException("The decal bank is not available: " + path);
             customFiles.AddRange(await Task.Run(() => decals.Cook(path, cancellation), cancellation));
+        }
+        // Effects of the VFX library: each one's .effect, .particle (with its cooked emitters) and pictures, once.
+        var vfxIds = VfxUsed(project).Concat(libraryEffects ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        tracker.Begin("vfx", vfxIds.Length);
+        var vfxTextures = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var id in vfxIds)
+        {
+            tracker.Item(id, "Cooking effect: " + id);
+            var vfx = index.Vfx ?? throw new FileNotFoundException("The VFX library is not available: " + id);
+            var notes = new List<string>();
+            var files = await Task.Run(() => vfx.Cook(NCWE.Core.Fx.VfxPaths.Effect(id), notes), cancellation);
+            // Pictures shared by several effects are packed once.
+            customFiles.AddRange(files.Where(f => !f.Path.EndsWith(".xbm", StringComparison.OrdinalIgnoreCase) || vfxTextures.Add(f.Path)));
+            foreach (var note in notes) progress?.Report($"Effect {id}: {note}");
         }
         var exported = project.Changes.Added.Values.ToArray();
         // Meshes edited in place: the game's file with the edited geometry (its materials and slots
@@ -297,12 +367,25 @@ public static class ModExporter
         customFiles.AddRange(junctions.Files);
         // Traffic lanes: the game's traffic files with the project's lanes, at their own depot paths.
         TrafficExportSummary? traffic = null;
+        customFiles.AddRange(population.Files);
         if (project.Changes.Traffic is { Count: > 0 } lanes)
         {
             tracker.Begin("traffic");
             progress?.Report($"Writing traffic lanes ({lanes.Count} changed)...");
-            var (trafficFiles, summary) = await Task.Run(() => TrafficExporter.Build(index, lanes), cancellation);
+            var resolvedLanes = CrowdProfiles.ResolveRoutes(lanes, population.CrowdIndices);
+            var (trafficFiles, summary) = await Task.Run(() => TrafficExporter.Build(index, resolvedLanes), cancellation);
             customFiles.AddRange(trafficFiles); traffic = summary;
+        }
+        // Navigation: the game's navigation sectors with the tiles the project's zones change, at
+        // their own depot paths.
+        NCWE.Formats.Navigation.NavigationExport? navigation = null;
+        if (project.Changes.NavTiles is { Count: > 0 } navTiles)
+        {
+            tracker.Begin("navigation");
+            progress?.Report($"Writing the navigation ({navTiles.Count} tiles)...");
+            navigation = await Task.Run(() => NCWE.Formats.Navigation.NavigationExporter.Build(index, navTiles, cancellation), cancellation);
+            customFiles.AddRange(navigation.Files);
+            foreach (string skipped in navigation.Skipped) progress?.Report("Navigation: " + skipped);
         }
         cancellation.ThrowIfCancellationRequested();
         // Each export is a new package. Failed generations stay marked partial and
@@ -341,7 +424,8 @@ public static class ModExporter
             ProjectStorage.WriteAtomic(Path.Combine(working, "project.ncwe.json"), project);
             var game = FileVersionInfo.GetVersionInfo(Path.Combine(index.GameDirectory, "bin", "x64", "Cyberpunk2077.exe"));
             string xl = Path.Combine(index.GameDirectory, "red4ext", "plugins", "ArchiveXL", "ArchiveXL.dll");
-            var files = Directory.EnumerateFiles(modDirectory).Order(StringComparer.Ordinal).Select(path =>
+            string? nifFile = NifExporter.WritePackage(project, working);
+            var files = Directory.EnumerateFiles(modDirectory).Concat(nifFile is null ? [] : new[] { nifFile }).Order(StringComparer.Ordinal).Select(path =>
                 new PackageFile(Path.GetRelativePath(working, path).Replace('\\', '/'), HashFile(path), new FileInfo(path).Length)).ToArray();
             var manifest = new ExportManifest(1, project.Id, project.Name, DateTimeOffset.UtcNow, game.FileVersion ?? "unknown", game.ProductVersion ?? "unknown",
                 project.ArchiveProfile, ArchiveXlConfiguration.TargetVersion, File.Exists(xl) ? FileVersionInfo.GetVersionInfo(xl).FileVersion : null,
@@ -349,9 +433,12 @@ public static class ModExporter
                 meshes.Values.Where(m => !MaterialPaths.IsMaterialPath(m.Reference.Path) && !NCWE.Core.MeshEditing.MeshEdits.IsEditedPath(m.Reference.Path)).OrderBy(m => m.Reference.Hash).ToArray(),
                 project.Changes.Modified.Values.Count(e => !e.Deleted && e.Transform is not null), project.Changes.Modified.Values.Count(e => e.Deleted),
                 project.Changes.Added.Count, files, packed, false,
-                ["Only static visual meshes and the supported instanced mesh subset are patched. Collision, navigation, entities, quests and distant proxy representations are separate.",
+                [hasNif ? "NIF interactions require Native Interactions Framework and its dependencies (CET, RED4ext, redscript, Codeware and ArchiveXL). Install the included bin/x64/plugins/cyber_engine_tweaks/mods/nativeInteractions/projects JSON as well as archive/pc/mod. Prop NodeRefs resolve after native export and game restart. Runtime interaction playback has not been verified by this export." : "No Native Interactions Framework project.",
+                 "Only static visual meshes and the supported instanced mesh subset are patched. Collision, navigation, entities, quests and distant proxy representations are separate.",
                  "Archive profile: vanilla content. Expansion and mod overrides are excluded.",
                  "Revalidate this project against the current installation after a game update. ArchiveXL does not check NCWE source fingerprints.",
+                 "Cyberpunk 2.5 sectors (version 68) cook their static meshes, decals, roads, cables and collision into one node per kind: an edit of a game object addresses its own placement in it. It needs the Open77 build of ArchiveXL " + ArchiveXlConfiguration.TargetVersion + " (" + ArchiveXlConfiguration.ReleasesUrl + "): the official one crashes on a deleted cooked placement and cannot edit cooked collision actors. A game collision shape is switched off only where its collision lists a No Collision preset.",
+                 .. configurationWarnings,
                  "CR2W and archive round trips passed; in-game appearance, streaming, travel and restart acceptance remain separate runtime checks.",
                  "Lights, particles, effects, sounds and decals are new nodes in the authored sectors; an edited game element is a copy of its node (all other properties kept) that replaces it.",
                  "Roads are bended road pieces (worldBendedMeshNode) with the game's own materials; the game road pieces they replace are removed. Where roads cross or one ends on another, they stop at a junction: a generated mesh (the game's asphalt, sidewalk and curb materials) with box collision. Traffic, navigation and road markings across junctions are not regenerated. Cables are the game's cable nodes (worldCableMeshNode), their tube hung along the curve in stretches of its length: no collision, no junctions, the game cables they replace removed.",
@@ -361,12 +448,13 @@ public static class ModExporter
                  editedFiles.Count == 0 ? "No mesh is edited in place." : $"Meshes edited in place ({editedFiles.Count}): each is a copy of the game's mesh file with the edited geometry (one level of detail, its materials and slots kept) at ncwe\\meshedit\\; the node drawing it is a copy of the game's node that replaces it. The game's cooked collision of that node stays (openings cut in a mesh are not opened in its collision: remove or replace it in the editor). In-game check pending.",
                  elevators.Length == 0 ? "No elevator." : $"Elevators ({elevators.Length}): a lift (LiftDevice) per elevator, a call panel and a landing door per floor, floor markers and invisible shaft walls; their device graph and the lift's and call panels' states are merged into the world's .devices and .psrep (ArchiveXL resource patches, 1.20 or later); floor names are localization entries (every language). In-game check pending.",
                  terrain is null ? "The terrain is the game's." : $"Terrain: {terrain.Summary.Cells} cells edited ({terrain.Summary.SculptedCells} sculpted, {terrain.Summary.PaintedCells} painted, {terrain.Summary.CutCells} cut open). Each edited cell's mesh replaces the game's own file (another mod replacing the same cells conflicts); {terrain.Summary.Collisions} collision height fields are replaced (deleted from their sector, an edited copy added){(terrain.Summary.CellsWithoutCollision > 0 ? $", {terrain.Summary.CellsWithoutCollision} cells had none to replace" : "")}; {terrain.Summary.Proxies} distant terrain meshes (seen beyond ~360 m) follow the heights and paint (holes stay closed there); {terrain.Summary.PlantsMoved} plants follow the ground and {terrain.Summary.PlantsRemoved} are removed (in holes or cleared) ({terrain.Summary.PlantNodes} plant nodes replaced). Objects on the ground follow it when you sculpt (they are edits of the project). Navigation (NPC and vehicle paths) is not regenerated.",
-                 traffic is null ? "Traffic lanes are the game's." : $"Traffic lanes: {traffic.Edited} edited, {traffic.Deleted} disabled, {traffic.Created} drawn ({traffic.Total} in all). The archive replaces the game's traffic files (all.traffic_persistent, all.lane_polygons, all.lane_connections, all.spatial_representation): another mod replacing them conflicts. Traffic collisions are not regenerated."],
+                 traffic is null ? "Traffic lanes are the game's." : $"Traffic lanes: {traffic.Edited} edited, {traffic.Deleted} disabled, {traffic.Created} drawn ({traffic.Total} in all). The archive replaces the game's traffic files (all.traffic_persistent, all.lane_polygons, all.lane_connections, all.spatial_representation): another mod replacing them conflicts. Traffic collisions are not regenerated.",
+                 navigation is null ? "Navigation (where characters and vehicles find their way) is the game's: nothing is rebuilt around what the project adds, moves or removes." : $"Navigation: {navigation.Tiles + navigation.Added} tiles of the game's navigation mesh follow the project's navigation zones ({navigation.Added} new, {navigation.Removed} emptied), in {navigation.Files.Count} navigation sectors written whole at their own depot paths (another mod replacing the same sectors conflicts). Outside the zones the mesh is the game's. Links between two places (doors, ladders, jumps) are the game's own.{(navigation.Skipped.Count == 0 ? "" : " Left out: " + string.Join("; ", navigation.Skipped) + ".")}"],
                 project.Changes.Roads.Count, segments.Count, project.Changes.Roads.Values.Sum(r => r.Replaces.Length),
                 gameElements.Length, gameElements.Sum(e => e.Replaces.Length), junctions.Plan.Junctions.Length);
             File.WriteAllText(Path.Combine(working, "manifest.json"), JsonSerializer.Serialize(manifest, ProjectStorage.JsonOptions));
-            File.WriteAllText(Path.Combine(working, "README.txt"), $"NCWE project: {project.Name}\nTarget: Cyberpunk 2077 2.31 / ArchiveXL {ArchiveXlConfiguration.TargetVersion}\n\n" +
-                "The archive/pc/mod folder contains this mod's installation files. Keep the manifest and project for revalidation.\n" +
+            File.WriteAllText(Path.Combine(working, "README.txt"), $"NCWE project: {project.Name}\nTarget: Cyberpunk 2077 {game.ProductVersion} / ArchiveXL {ArchiveXlConfiguration.TargetVersion} or later\n\n" +
+                "Copy the exported archive and bin folders, when present, into the game directory. Keep the manifest and project for revalidation.\n" +
                 "Never replace another mod's files. Remove only the files listed in manifest.json to uninstall this export.\n\n" + string.Join("\n", manifest.Limitations));
             cancellation.ThrowIfCancellationRequested();
             Directory.Move(working, destination);

@@ -64,8 +64,10 @@ internal sealed partial class Automation : IDisposable
                             _client = client;
                             _window.Controller?.Ai.Begin(client, op);
                             object result;
+                            // The view keeper stays out for as long as a command runs (it may use the renderer).
+                            var held = _window.Controller; held?.HoldKeeper();
                             try { result = await Execute(command); }
-                            finally { _window.Controller?.Ai.End(op); }
+                            finally { held?.ReleaseKeeper(); _window.Controller?.Ai.End(op); }
                             string json = JsonSerializer.Serialize(result, Options);
                             // Replies that report a failure ({"ok": false, "error": ...}) count as errors.
                             string? failure = null;
@@ -125,6 +127,8 @@ internal sealed partial class Automation : IDisposable
             }
             case "add-category": _window.ShowAddCategory(c.GetProperty("name").GetString()!); break;
             case "shortcuts": _ = _window.ShowShortcutsForAutomation(Str(c, "section"), Str(c, "search")); break;
+            // File > Import as the menu does it, its report shown: the dialog stays open (capture it, then "dialog-close").
+            case "import-dialog": _ = _window.ImportWorld(c.GetProperty("path").GetString()!); break;
             case "radial":
                 return _window.RadialAutomation(Str(c, "action") ?? "state", c.TryGetProperty("at", out var radialAt) ? [radialAt[0].GetDouble(), radialAt[1].GetDouble()] : null,
                     Str(c, "category"), Str(c, "item"));
@@ -152,7 +156,11 @@ internal sealed partial class Automation : IDisposable
                     center = new[] { s.Preflight.Center.X, s.Preflight.Center.Y, s.Preflight.Center.Z }, radius = s.Preflight.Radius };
             case "profile": return new { ok = true, fps = v.FramesPerSecond, visible = v.Renderer.VisiblePlacements, draws = v.Renderer.DrawCalls, uploads = v.Renderer.PendingWorldUploads, metrics = s.StreamMetrics,
                 allocations = AllocationTrace.Snapshot(!c.TryGetProperty("keep", out _)), stages = FrameProfile.Snapshot(!c.TryGetProperty("keep", out _)), source = s.SourceTimings, extract = s.Index is { } ix ? new { totalMs = ix.ExtractTime.TotalMilliseconds, waitMs = ix.ExtractWaitTime.TotalMilliseconds } : null, gc = new { gen0 = GC.CollectionCount(0), gen1 = GC.CollectionCount(1), gen2 = GC.CollectionCount(2),
-                    last = GcInfo(GCKind.Any), fullBlocking = GcInfo(GCKind.FullBlocking), background = GcInfo(GCKind.Background) } };
+                    last = GcInfo(GCKind.Any), fullBlocking = GcInfo(GCKind.FullBlocking), background = GcInfo(GCKind.Background), reasons = GcWatch.Summary(!c.TryGetProperty("keep", out _)),
+                    xaml = new { state = XamlCollections.State, requests = XamlCollections.Requests, collections = XamlCollections.Collections },
+                    pauses = GcWatch.LongestPauses(!c.TryGetProperty("keep", out _)),
+                    input = new { installed = NCWE.Studio.Viewport.QuietInput.Installed, droppedRepeats = NCWE.Studio.Viewport.QuietInput.DroppedRepeats },
+                    heap = HeapInfo() } };
             case "hits": return new { ok = true, hits = s.HitAll(new(F("x"), F("y")), v.ViewportPixels).Take(30).Select(h => new { h.Id, h.Mesh, h.Distance }).ToArray() };
             case "pick": return new { ok = true, id = s.Pick(new(F("x"), F("y")), v.ViewportPixels, c.TryGetProperty("additive", out var add) && add.GetBoolean(), c.TryGetProperty("decals", out var pickDecals) && pickDecals.GetBoolean()), selection = s.SelectedIds };
             // Traffic tool clicks at viewport pixels (select, Ctrl insert, draw, link), Enter, and the lane under a pixel.
@@ -307,6 +315,7 @@ internal sealed partial class Automation : IDisposable
             case "asset-search": _window.SearchAssets(c.GetProperty("text").GetString()!, c.TryGetProperty("select", out var pick) ? pick.GetInt32() : -1); break;
             case "asset-select": _window.SelectAsset(c.GetProperty("index").GetInt32()); break;
             case "overlays":
+                if (c.TryGetProperty("editLods", out var editLods)) _window.SetLodEditing(editLods.GetBoolean());
                 if (c.TryGetProperty("sectors", out var sec)) s.ShowSectorBounds = sec.GetBoolean();
                 if (c.TryGetProperty("selection", out var sel)) s.ShowSelectionBounds = sel.GetBoolean();
                 if (c.TryGetProperty("distant", out var far)) s.DistantCity = far.GetBoolean();
@@ -330,7 +339,7 @@ internal sealed partial class Automation : IDisposable
                     _window.SetMaterials(materialsOn.ValueKind == JsonValueKind.Undefined ? r.MaterialRange > 0 : materialsOn.GetBoolean(),
                         c.TryGetProperty("range", out var materialRange) ? materialRange.GetSingle() : null, c.TryGetProperty("textures", out var textureLimit) ? textureLimit.GetInt32() : null);
                 return new { ok = true, shading = r.Shading.ToString(), range = r.MaterialRange, textureLimit = r.TextureLimit, surfaces = r.SurfaceCount, textures = r.TextureCount,
-                    textureMb = r.TextureBytes >> 20, loading = r.MaterialLoads, drawn = r.MaterialDraws, fps = v.FramesPerSecond };
+                    textureMb = r.TextureBytes >> 20, budgetMb = r.TextureBudget >> 20, budgetNowMb = r.TextureBudgetNow >> 20, video = r.VideoMemory() is { } vm ? new { budgetMb = vm.Budget >> 20, usageMb = vm.Usage >> 20 } : null, loading = r.MaterialLoads, drawn = r.MaterialDraws, bindsSkipped = r.MaterialBindsSkipped, doors = new { textured = s.TexturedDoorMeshes, pending = s.PendingDoorSurfaces + s.QueuedDoorSectors, instances = s.TexturedDoorInstances }, draws = r.DrawCalls, drawThreads = r.DrawThreads, fps = v.FramesPerSecond };
             }
             case "surface":
             {
@@ -429,9 +438,17 @@ internal sealed partial class Automation : IDisposable
             case "route-start":
             {
                 var points = c.GetProperty("points").EnumerateArray().Select(p => new Vector3(p[0].GetSingle(), p[1].GetSingle(), p[2].GetSingle())).ToArray();
-                v.Route = new Viewport.RouteProfiler(points, F("speed"));
+                v.Route = new Viewport.RouteProfiler(points, F("speed"), c.TryGetProperty("sweep", out var sweep) ? sweep.GetSingle() : 0,
+                    c.TryGetProperty("period", out var period) ? period.GetSingle() : 6, c.TryGetProperty("pitch", out var routePitch) ? routePitch.GetSingle() : .25f);
                 return new { ok = true };
             }
+            // The intervals between frames since the last reset and the long ones with their causes (FrameProfile.Hitches).
+            case "hitches":
+                if (c.TryGetProperty("threshold", out var hitchAt)) FrameProfile.HitchMilliseconds = Math.Max(1, hitchAt.GetDouble());
+                bool resetHitches = c.TryGetProperty("reset", out var hitchReset) && hitchReset.GetBoolean();
+                // report: the interface thread's own frames; presented: the pictures shown, the view keeper's included.
+                return new { ok = true, report = FrameProfile.Hitches(resetHitches, c.TryGetProperty("take", out var hitchTake) ? hitchTake.GetInt32() : 40),
+                    presented = PresentLog.Report(resetHitches), keeper = new { on = v.KeeperOn, frames = v.KeptFrames, spells = v.KeptSpells } };
             case "route-status":
                 return new { ok = true, done = v.Route?.Done ?? true, progress = v.Route?.Progress ?? 1,
                     report = v.Route is { Done: true } finished ? finished.Report(v.Renderer, s, (int)v.ViewportPixels.X, (int)v.ViewportPixels.Y) : null };
@@ -828,6 +845,25 @@ internal sealed partial class Automation : IDisposable
             loadPct = i.TotalAvailableMemoryBytes == 0 ? 0 : Math.Round(100.0 * i.MemoryLoadBytes / i.TotalAvailableMemoryBytes, 1),
             highLoadPct = i.TotalAvailableMemoryBytes == 0 ? 0 : Math.Round(100.0 * i.HighMemoryLoadThresholdBytes / i.TotalAvailableMemoryBytes, 1),
             heapMb = i.HeapSizeBytes >> 20, promotedMb = i.PromotedBytes >> 20, pinned = i.PinnedObjectsCount, fragmentedMb = i.FragmentedBytes >> 20 };
+    }
+
+    // The managed heap as the last collection left it, by generation (the large and pinned object
+    // heaps count as generations 3 and 4), what the collector holds from the system, and the process.
+    private static object HeapInfo()
+    {
+        var i = GC.GetGCMemoryInfo();
+        string[] names = ["gen0", "gen1", "gen2", "large", "pinned"];
+        return new
+        {
+            generations = i.GenerationInfo.ToArray().Select((g, n) => new { name = n < names.Length ? names[n] : n.ToString(), sizeMb = g.SizeAfterBytes >> 20, fragmentedMb = g.FragmentationAfterBytes >> 20 }).ToArray(),
+            committedMb = i.TotalCommittedBytes >> 20, heapMb = i.HeapSizeBytes >> 20, managedMb = GC.GetTotalMemory(false) >> 20, workingSetMb = Environment.WorkingSet >> 20,
+            server = System.Runtime.GCSettings.IsServerGC, latency = System.Runtime.GCSettings.LatencyMode.ToString(), processors = Environment.ProcessorCount,
+            // The machine's memory load now, and the load from which the collector turns aggressive.
+            // How the collector is set up (heaps, adaptation, budgets), as it reports it.
+            settings = GC.GetConfigurationVariables().Where(v => v.Key is "GCHeapCount" or "GCDynamicAdaptationMode" or "GCgen0size" or "GCgen0MaxBudget" or "GCgen1size" or "GCHighMemPercent" or "ServerGC" or "ConcurrentGC" or "GCConserveMemory" or "GCRetainVM").ToDictionary(v => v.Key, v => v.Value?.ToString()),
+            loadPercent = i.TotalAvailableMemoryBytes > 0 ? i.MemoryLoadBytes * 100 / i.TotalAvailableMemoryBytes : 0,
+            highLoadPercent = i.TotalAvailableMemoryBytes > 0 ? i.HighMemoryLoadThresholdBytes * 100 / i.TotalAvailableMemoryBytes : 0
+        };
     }
 
     private static ObjectInfo Describe(ScenePlacement o) => new(o.Id, o.Name, o.CanEdit, o.Deleted, o.SourceMismatch,

@@ -56,7 +56,7 @@ public sealed partial class GameArchiveIndex
             if (sector.NodeData.Buffer.Data is not worldNodeDataBuffer setups) return found;
             foreach (var s in setups)
             {
-                if (sector.Nodes[s.NodeIndex].Chunk is not worldCableMeshNode node || node.DeformationData.Count < 2) continue;
+                if (sector.Nodes[s.NodeIndex()].Chunk is not worldCableMeshNode node || node.DeformationData.Count < 2) continue;
                 var rows = node.DeformationData.Select(m => (X: V(m.X), Y: V(m.Y), Z: V(m.Z), W: V(m.W))).ToArray();
                 float polyline = 0, tangent = 0, tilt = 0, drift = 0, hand = 0, scale = 0;
                 for (int i = 0; i < rows.Length; i++)
@@ -72,12 +72,12 @@ public sealed partial class GameArchiveIndex
                 var min = rows.Aggregate(new System.Numerics.Vector3(float.MaxValue), (a, r) => System.Numerics.Vector3.Min(a, r.W));
                 var max = rows.Aggregate(new System.Numerics.Vector3(float.MinValue), (a, r) => System.Numerics.Vector3.Max(a, r.W));
                 float slack = MathF.Max((min - V(node.DeformedBox.Min)).Length(), (V(node.DeformedBox.Max) - max).Length());
-                bool identity = MathF.Abs(s.Orientation.R) > .9999f && MathF.Abs(s.Scale.X - 1) < 1e-4f && MathF.Abs(s.Scale.Y - 1) < 1e-4f && MathF.Abs(s.Scale.Z - 1) < 1e-4f;
+                bool identity = MathF.Abs(s.Transform.Orientation.R) > .9999f && MathF.Abs(s.Scale.X - 1) < 1e-4f && MathF.Abs(s.Scale.Y - 1) < 1e-4f && MathF.Abs(s.Scale.Z - 1) < 1e-4f;
                 ulong hash = node.Mesh.DepotPath.GetRedHash();
                 found.Add(new(node.Mesh.DepotPath.GetResolvedText() ?? hash.ToString(), EntryOrNull(hash) is not null, rows.Length, node.CableLength, node.CableRadius, polyline,
                     tangent, tilt, drift, hand, scale, identity,
                     $"road={node.IsBendedRoad} nav={node.NavigationSetting.NavmeshImpact} shadows={node.CastShadows}/{node.CastLocalShadows} rain={node.RemoveFromRainMap} version={node.Version} zw={(float)node.DeformationData[0].Z.W:0.##} ww={(float)node.DeformationData[0].W.W:0.##}",
-                    slack, s.MaxStreamingDistance, s.UkFloat1, (max - min).Length(), ((min + max) / 2).Length(), (int)(byte)sector.Level));
+                    slack, s.StreamingDistance, s.SecondaryRefPointDistance, (max - min).Length(), ((min + max) / 2).Length(), (int)(byte)sector.Level));
             }
         }
         return found;
@@ -100,10 +100,10 @@ public sealed partial class GameArchiveIndex
             for (int i = 0; i < setups.Count && shown < limit; i++)
             {
                 var s = setups[i];
-                if (sector.Nodes[s.NodeIndex].Chunk is not worldBendedMeshNode node) continue;
+                if (sector.Nodes[s.NodeIndex()].Chunk is not worldBendedMeshNode node) continue;
                 shown++;
-                yield return $"node {s.NodeIndex} setup pos ({s.Position.X:F1};{s.Position.Y:F1};{s.Position.Z:F1}) scale ({s.Scale.X:F2};{s.Scale.Y:F2};{s.Scale.Z:F2}) road={node.IsBendedRoad} mesh {node.Mesh.DepotPath.GetResolvedText()}";
-                yield return $"   appearance {node.MeshAppearance} shadows {node.CastShadows} local {node.CastLocalShadows} rainmap {node.RemoveFromRainMap} version {node.Version} visible {node.IsVisibleInGame} tag {node.Tag} nav {node.NavigationSetting.NavmeshImpact} streaming {s.MaxStreamingDistance:F0}/{s.UkFloat1:F0} uk10 {s.Uk10} uk11 {s.Uk11} bounds ({s.Bounds.Min.X:F1};{s.Bounds.Min.Y:F1};{s.Bounds.Min.Z:F1})-({s.Bounds.Max.X:F1};{s.Bounds.Max.Y:F1};{s.Bounds.Max.Z:F1})";
+                yield return $"node {s.NodeIndex()} setup pos ({s.Transform.Position.X:F1};{s.Transform.Position.Y:F1};{s.Transform.Position.Z:F1}) scale ({s.Scale.X:F2};{s.Scale.Y:F2};{s.Scale.Z:F2}) road={node.IsBendedRoad} mesh {node.Mesh.DepotPath.GetResolvedText()}";
+                yield return $"   appearance {node.MeshAppearance} shadows {node.CastShadows} local {node.CastLocalShadows} rainmap {node.RemoveFromRainMap} version {node.Version} visible {node.IsVisibleInGame} tag {node.Tag} nav {node.NavigationSetting.NavmeshImpact} streaming {s.StreamingDistance:F0}/{s.SecondaryRefPointDistance:F0} uk10 {s.NodeFlags} uk11 {s.StreamingPriority} bounds ({s.StreamingRefPoint.X:F1};{s.StreamingRefPoint.Y:F1};{s.StreamingRefPoint.Z:F1})-({s.PreboostStreamingRefPoint.X:F1};{s.PreboostStreamingRefPoint.Y:F1};{s.PreboostStreamingRefPoint.Z:F1})";
                 yield return $"   deformation matrices {node.DeformationData.Count}; box min ({node.DeformedBox.Min.X:F1};{node.DeformedBox.Min.Y:F1};{node.DeformedBox.Min.Z:F1}) max ({node.DeformedBox.Max.X:F1};{node.DeformedBox.Max.Y:F1};{node.DeformedBox.Max.Z:F1})";
                 foreach (var m in node.DeformationData.Take(3))
                     yield return $"   X({m.X.X:F2};{m.X.Y:F2};{m.X.Z:F2};{m.X.W:F2}) Y({m.Y.X:F2};{m.Y.Y:F2};{m.Y.Z:F2};{m.Y.W:F2}) Z({m.Z.X:F2};{m.Z.Y:F2};{m.Z.Z:F2};{m.Z.W:F2}) W({m.W.X:F2};{m.W.Y:F2};{m.W.Z:F2};{m.W.W:F2})";

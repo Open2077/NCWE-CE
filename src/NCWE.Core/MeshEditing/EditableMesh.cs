@@ -124,8 +124,13 @@ public sealed class EditableMesh
     public List<EditablePart> Parts = [];
     // The source mesh's render object type (MeshAsset.ObjectType): the edited copy keeps it.
     public byte ObjectType;
+    // The UV editor's marks, kept with the mesh (never exported): seams, edges where Unwrap cuts
+    // the surface, by their ends' welded positions (smaller first); pins, welded positions whose
+    // UVs Unwrap keeps.
+    public HashSet<((long, long, long), (long, long, long))> Seams = [];
+    public HashSet<(long, long, long)> Pins = [];
 
-    public EditableMesh Clone() => new() { Parts = Parts.Select(p => p.Clone()).ToList(), ObjectType = ObjectType };
+    public EditableMesh Clone() => new() { Parts = Parts.Select(p => p.Clone()).ToList(), ObjectType = ObjectType, Seams = [.. Seams], Pins = [.. Pins] };
     public int VertexCount => Parts.Sum(p => p.VertexCount);
     public int TriangleCount => Parts.Sum(p => p.TriangleCount);
 

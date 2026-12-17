@@ -42,7 +42,7 @@ public sealed partial class GameArchiveIndex
         using (file)
         {
             if (file.RootChunk is not worldStreamingSector sector) throw new InvalidDataException("Resource is not a streaming sector.");
-            return SectorReader.Convert(sector, new(hash, entry.FileName, fingerprint), Find, cancellation, foliage: FoliageOf(file), template: BendedTemplate, entity: ResolveEntity);
+            return SectorReader.Convert(sector, new(hash, entry.FileName, fingerprint), Find, cancellation, foliage: FoliageOf(file), template: BendedTemplate, entity: ResolveEntity, population: PopulationOf);
         }
     }
 }
@@ -65,7 +65,8 @@ public static class SectorReader
 
     public static SectorSnapshot Convert(worldStreamingSector sector, ResourceIdentity source,
         Func<ulong, ArchiveResource?> resolve, CancellationToken cancellation = default, int maximumPlacements = 100_000,
-        Func<ulong, FoliageStance[]?>? foliage = null, Func<string, ArchiveResource?>? template = null, Func<ulong, string, EntityVisual?>? entity = null)
+        Func<ulong, FoliageStance[]?>? foliage = null, Func<string, ArchiveResource?>? template = null, Func<ulong, string, EntityVisual?>? entity = null,
+        Func<worldNode, ulong, ElementProperties?>? population = null)
     {
         if (sector.NodeData.Buffer.Data is not worldNodeDataBuffer setups)
             throw new NotSupportedException("WolvenKit did not decode this sector's node placement buffer.");
@@ -74,8 +75,6 @@ public static class SectorReader
         var actors = ImmutableArray.CreateBuilder<CollisionActorRecord>();
         var diagnostics = ImmutableArray.CreateBuilder<string>();
         int plants = 0;
-        var usage = setups.GroupBy(s => (int)s.NodeIndex).ToDictionary(g => g.Key, g => g.Count());
-        var overlapping = FindOverlappingInstanceRanges(sector);
         var ranges = sector.VariantIndices.Select(v => (int)v).ToImmutableArray();
         if (ranges.Any(v => v < 0 || v > setups.Count) || !ranges.SequenceEqual(ranges.Order()))
             throw new InvalidDataException("Sector has invalid placement range boundaries.");
@@ -83,23 +82,21 @@ public static class SectorReader
         {
             cancellation.ThrowIfCancellationRequested();
             var setup = setups[placementIndex];
-            int nodeIndex = setup.NodeIndex;
+            int nodeIndex = setup.NodeIndex();
             if (nodeIndex >= sector.Nodes.Count)
             { diagnostics.Add($"Placement {placementIndex} refers to missing node definition {nodeIndex}."); continue; }
             var node = sector.Nodes[nodeIndex].Chunk;
             if (node is null) { diagnostics.Add($"Node {nodeIndex} has a null definition."); continue; }
             string type = node.GetType().Name;
-            var anchor = new SourceAnchor(source, nodeIndex, placementIndex, -1, setup.Id, type, setups.Count, 0);
+            var anchor = new SourceAnchor(source, nodeIndex, placementIndex, -1, setup.PlacementId(), type, setups.Count, 0);
             string name = node.DebugName.ToString() ?? "";
             if (string.IsNullOrEmpty(name) || name == "None") name = $"{type} #{placementIndex}";
-            // Nodes with a global reference (QuestPrefabRefHash: entities, devices, their proxies) are
+            // Nodes with a global reference (globalNodeId: entities, devices, their proxies) are
             // editable like the rest; the editor warns that quests and scripts can address them.
             string? restriction = null;
             MeshReference? mesh = null;
             var support = PlacementSupport.Unsupported;
-            var transform = new PlacementTransform(new(setup.Position.X, setup.Position.Y, setup.Position.Z),
-                new(setup.Orientation.I, setup.Orientation.J, setup.Orientation.K, setup.Orientation.R),
-                new(setup.Scale.X, setup.Scale.Y, setup.Scale.Z));
+            var transform = setup.Placement();
 
             if (node.GetType() == typeof(worldStaticMeshNode))
             {
@@ -107,30 +104,35 @@ public static class SectorReader
                 mesh = Mesh(staticNode.Mesh, staticNode.MeshAppearance.ToString() ?? "default", resolve);
                 support = restriction is null ? PlacementSupport.StaticMesh : PlacementSupport.Unsupported;
             }
-            else if (node.GetType() == typeof(worldInstancedMeshNode))
+            else if (node is worldCookedStaticMeshNode cookedStatic)
             {
-                var instanced = (worldInstancedMeshNode)node;
-                mesh = Mesh(instanced.Mesh, instanced.MeshAppearance.ToString() ?? "default", resolve);
-                var range = instanced.WorldTransformsBuffer;
-                uint startValue = range.StartIndex, countValue = range.NumElements;
-                if (range.SharedDataBuffer.Chunk?.Buffer.Data is not WorldTransformsBuffer buffer || (ulong)startValue + countValue > (ulong)buffer.Transforms.Count)
-                    restriction = "Instanced mesh has an unsupported or invalid shared transform range.";
-                else
+                // 2.5 cooks the static meshes of a sector into one node: each placement picks its
+                // mesh (and its shadows, occluder...) from the node's entries by its instance index,
+                // several placements of one mesh sharing an entry. Placements stay separate targets.
+                if (CookedNodes.Entry(cookedStatic.Buffer.Data is worldCookedStaticMeshNode_Buffer b ? b.Unknown1 : null, setup) is not { } entry)
+                { Add(anchor, name, null, transform, PlacementSupport.Unsupported, "Cooked static mesh without its entry; not displayed."); continue; }
+                mesh = Mesh(entry.Unknown1, CookedNodes.Appearance(entry.Unknown2), resolve);
+                support = PlacementSupport.StaticMesh;
+            }
+            else if (node is worldInstancedMeshNode instanced)
+            {
+                // 2.5: one node holds several instanced meshes, each placement one of them: its entry
+                // (mesh, appearance) and its range of the node's world-space transforms, edited
+                // instance by instance within that range (ArchiveXL 1.28 and later).
+                if (CookedNodes.Instances(instanced, setup) is not var (entry, transforms))
+                { Add(anchor, name, null, transform, PlacementSupport.Unsupported, "Instanced mesh has an unsupported or invalid transform range."); continue; }
+                mesh = Mesh(entry.Unknown2, CookedNodes.Appearance(entry.Unknown3), resolve);
+                int count = transforms.Count;
+                // These are already world-space transforms. Applying setup again doubles the placement.
+                for (int instance = 0; instance < count; instance++)
                 {
-                    int start = (int)startValue, count = (int)countValue;
-                    if (usage[nodeIndex] != 1) restriction = "Shared instanced node has multiple placement owners; read-only.";
-                    if (overlapping.Contains(nodeIndex)) restriction = "Instanced transform range overlaps another node; read-only to preserve independent targets.";
-                    // These are already world-space transforms. Applying setup again doubles the placement.
-                    for (int instance = 0; instance < count; instance++)
-                    {
-                        var t = buffer.Transforms[start + instance];
-                        var instanceTransform = new PlacementTransform(new(t.Translation.X, t.Translation.Y, t.Translation.Z),
-                            new(t.Rotation.I, t.Rotation.J, t.Rotation.K, t.Rotation.R), new(t.Scale.X, t.Scale.Y, t.Scale.Z));
-                        Add(anchor with { InstanceIndex = instance, ExpectedInstances = count }, $"{name} / instance {instance}", mesh,
-                            instanceTransform, restriction is null ? PlacementSupport.InstancedMesh : PlacementSupport.Unsupported, restriction);
-                    }
-                    continue;
+                    var t = transforms[instance];
+                    var instanceTransform = new PlacementTransform(new(t.Transform.Position.X, t.Transform.Position.Y, t.Transform.Position.Z),
+                        new(t.Transform.Orientation.I, t.Transform.Orientation.J, t.Transform.Orientation.K, t.Transform.Orientation.R), new(t.Scale.X, t.Scale.Y, t.Scale.Z));
+                    Add(anchor with { InstanceIndex = instance, ExpectedInstances = count }, $"{name} / instance {instance}", mesh,
+                        instanceTransform, PlacementSupport.InstancedMesh, null);
                 }
+                continue;
             }
             else if (node is worldEntityProxyMeshNode entityProxy)
             {
@@ -144,33 +146,39 @@ public static class SectorReader
             }
             else if (node is worldPrefabProxyMeshNode proxy)
             {
-                // Display-only distant representation of a whole area (generic, road, terrain).
+                // A distant representation of an area. ArchiveXL addresses its placement like
+                // any whole node; the Studio's LOD view makes it pickable even from up close.
                 mesh = Mesh(proxy.Mesh, proxy.MeshAppearance.ToString() ?? "default", resolve);
-                restriction ??= "Distant proxy representation; display only.";
-                Add(anchor, name, mesh, transform, PlacementSupport.Unsupported, restriction, proxy.NearAutoHideDistance);
+                Add(anchor, name, mesh, transform, restriction is null ? PlacementSupport.NodeTransform : PlacementSupport.Unsupported, restriction, proxy.NearAutoHideDistance);
+                continue;
+            }
+            else if (node is worldCookedGenericProxyMeshNode cookedProxy)
+            {
+                // 2.5 cooks the generic proxies like the static meshes (an entry per placement).
+                if (CookedNodes.Entry(cookedProxy.Buffer.Data is worldCookedGenericProxyMeshNode_Buffer b ? b.Unknown1 : null, setup) is not { } entry)
+                { Add(anchor, name, null, transform, PlacementSupport.Unsupported, "Cooked proxy without its entry; not displayed."); continue; }
+                float near = entry.Unknown15;
+                Add(anchor, name, Mesh(entry.Unknown1, CookedNodes.Appearance(entry.Unknown2), resolve), transform,
+                    restriction is null ? PlacementSupport.NodeTransform : PlacementSupport.Unsupported, restriction, float.IsFinite(near) && near > 0 ? near : 0);
+                continue;
+            }
+            else if (node is worldCookedBendedMeshNode cookedBended)
+            {
+                // 2.5 bended meshes (roads, cables): one node, an entry per placement with its mesh and
+                // its run of deformation frames in the node's list.
+                var data = cookedBended.Buffer.Data as worldCookedBendedMeshNode_Buffer;
+                int at = setup.Entry();
+                if (data is null || at >= data.Unknown1.Count || (long)(uint)data.Unknown1[at].Unknown3 + (uint)data.Unknown1[at].Unknown4 > data.Unknown2.Count)
+                { Add(anchor, name, null, transform, PlacementSupport.Unsupported, "Cooked bended mesh without its entry; not displayed."); continue; }
+                var entry = data.Unknown1[at];
+                var frames = data.Unknown2.Skip((int)(uint)entry.Unknown3).Take((int)(uint)entry.Unknown4).Select(CookedNodes.Frame).ToImmutableArray();
+                BendedPlacement(anchor, name, entry.Unknown1, CookedNodes.Appearance(entry.Unknown2), frames, node is worldCookedCableMeshNode, transform);
                 continue;
             }
             else if (node is worldBendedMeshNode bended)
             {
-                // The referenced br_* mesh is generated by the engine; bend its template instead.
-                var generated = bended.Mesh.DepotPath.GetResolvedText() ?? "";
-                var frames = bended.DeformationData.Select(m => new Matrix4x4(m.X.X, m.X.Y, m.X.Z, m.X.W, m.Y.X, m.Y.Y, m.Y.Z, m.Y.W,
-                    m.Z.X, m.Z.Y, m.Z.Z, m.Z.W, m.W.X, m.W.Y, m.W.Z, m.W.W)).ToImmutableArray();
-                // Some br_* meshes ship in the archives (Pacifica, EP1, quest locations): straight
-                // pieces along Y with their real materials, which the engine bends with the frames.
-                if (RoadBending.TemplateFileName(generated) is not null && resolve(bended.Mesh.DepotPath.GetRedHash()) is not null && !frames.IsEmpty)
-                {
-                    Add(anchor, name, Mesh(bended.Mesh, bended.MeshAppearance.ToString() ?? "default", resolve), transform,
-                        PlacementSupport.Unsupported, "Bended mesh from the archives; display only.", deformation: frames);
-                    continue;
-                }
-                // Cables (worldCableMeshNode) reference a real tube template along X; bend it directly.
-                var resource = RoadBending.TemplateFileName(generated) is { } fileName ? template?.Invoke(fileName)
-                    : resolve(bended.Mesh.DepotPath.GetRedHash());
-                if (resource is null || frames.IsEmpty)
-                { Add(anchor, name, null, transform, PlacementSupport.Unsupported, $"Bended mesh template not found for {Path.GetFileName(generated)}."); continue; }
-                Add(anchor, name, new(resource.Hash, resource.Path, bended.MeshAppearance.ToString() ?? "default"), transform,
-                    PlacementSupport.Unsupported, node is worldCableMeshNode ? "Cable bent along its curve; display only." : "Bended (road) mesh rebuilt from its template; display only.", deformation: frames);
+                BendedPlacement(anchor, name, bended.Mesh, bended.MeshAppearance.ToString() ?? "default",
+                    bended.DeformationData.Select(CookedNodes.Frame).ToImmutableArray(), node is worldCableMeshNode, transform);
                 continue;
             }
             else if (node is worldFoliageNode plant)
@@ -205,6 +213,23 @@ public static class SectorReader
                     Add(anchor with { InstanceIndex = k, ExpectedInstances = count }, $"{name} / plant {k}", mesh, world,
                         PlacementSupport.Unsupported, "Foliage instance; display only.", streaming: streaming);
                 }
+                continue;
+            }
+            else if (node is worldAISpotNode or worldPopulationSpawnerNode or worldCompiledCommunityAreaNode or worldCrowdNullAreaNode)
+            {
+                var properties = population?.Invoke(node, setup.GlobalRef());
+                string kind = properties?.Kind switch { ElementKind.NpcSpawner => "Npc", ElementKind.Workspot => "Interaction", ElementKind.CrowdExclusion => "Zone", _ => "Community" };
+                Add(anchor, name, null, transform, properties is null ? PlacementSupport.Unsupported : PlacementSupport.NodeTransform,
+                    properties is null ? "This native population variant has no editable registry data." : null,
+                    marker: new(kind, properties is null ? new(.6f, .6f, .6f, 1) : new(properties.DisplayColor, 1), 0), element: properties);
+                continue;
+            }
+            else if (ZoneNodes.Read(node) is { } zone)
+            {
+                // Gameplay zones (areas with rules for the player, security areas, police-free areas):
+                // shown in the Zones layer by their outline, moved and deleted as whole nodes, edited
+                // as elements (a copy that replaces the node).
+                Add(anchor, name, null, transform, PlacementSupport.NodeTransform, null, marker: new DebugMarker("Zone", zone.Color, 0), element: new ElementProperties(ElementKind.Zone) { Zone = zone });
                 continue;
             }
             else if (node is worldEntityNode entityNode && entity?.Invoke(entityNode.EntityTemplate.DepotPath.GetRedHash(), entityNode.AppearanceName.ToString() ?? "") is { } visual)
@@ -258,17 +283,33 @@ public static class SectorReader
                 if (node is worldInstancedDestructibleMeshNode destructible)
                 { Add(anchor, name, mesh, transform, support, restriction, offsets: DestructibleOffsets(destructible)); continue; }
             }
-            else if (node is worldCollisionNode collisionNode && collisionNode.CompiledData.Buffer.Data is CollisionBuffer collisionBuffer && collisionBuffer.Actors.Count > 0)
+            else if ((node as worldCollisionNode ?? (node is worldCookedCollisionNode cookedCollision ? CookedNodes.Collision(cookedCollision, setup) : null))
+                is { CompiledData.Buffer.Data: CollisionBuffer collisionBuffer } collisionNode && collisionBuffer.Actors.Count > 0)
             {
                 // Static mesh collision is cooked here, apart from the meshes: each actor is kept at
-                // its own transform and follows the deletion of the mesh placed there.
+                // its own transform and follows the deletion of the mesh placed there. 2.5 packs the
+                // collision nodes of a sector into one cooked node, a placement each.
                 for (int a = 0; a < collisionBuffer.Actors.Count; a++)
                 {
                     var (actorTransform, shapes) = CollisionActor(collisionBuffer.Actors[a]);
                     try { actorTransform = actorTransform.Validated(); } catch (InvalidDataException) { continue; }
-                    actors.Add(new(nodeIndex, placementIndex, setup.Id, a, collisionBuffer.Actors.Count, name, actorTransform, shapes, (ulong)collisionNode.SectorHash));
+                    actors.Add(new(nodeIndex, placementIndex, setup.PlacementId(), a, collisionBuffer.Actors.Count, name, actorTransform, shapes, (ulong)collisionNode.SectorHash, type));
                 }
                 Add(anchor, name, null, transform, PlacementSupport.Unsupported, "Collision node: its actors are deleted with the meshes at their transforms.");
+                continue;
+            }
+            else if (node is worldCookedCollisionNode)
+            {
+                Add(anchor, name, null, transform, PlacementSupport.Unsupported, "Cooked collision without readable actors; not shown.");
+                continue;
+            }
+            else if (node is worldCookedStaticDecalNode)
+            {
+                // 2.5 decals: one cooked node, an entry per placement; shown and edited as the
+                // worldStaticDecalNode they stand for.
+                if (CookedNodes.TryUncook(node, setup) is not worldStaticDecalNode plain)
+                { Add(anchor, name, null, transform, PlacementSupport.Unsupported, "Cooked decal without its entry; not displayed."); continue; }
+                Add(anchor, name, null, transform, PlacementSupport.NodeTransform, null, 0, Marker(plain), element: Element(plain), decal: plain);
                 continue;
             }
             else if (Marker(node) is { } marker)
@@ -286,7 +327,29 @@ public static class SectorReader
             { RangeStarts = ranges, PersistentRangeIndex = sector.PersisentNodeIndex, CollisionActors = actors.ToImmutable() };
 
         // streaming: the distance beyond which the game no longer streams it, when its node says so itself (0: its setup's).
-        void Add(SourceAnchor anchor, string name, MeshReference? mesh, PlacementTransform transform, PlacementSupport support, string? diagnostic, float nearHide = 0, DebugMarker? marker = null, ImmutableArray<Matrix4x4> deformation = default, ImmutableArray<PlacementTransform> offsets = default, ElementProperties? element = null, EntityInfo? entityInfo = null, ImmutableArray<EntityPart> parts = default, ulong proxyOwner = 0, bool occluderNode = false, float streaming = 0)
+        // A bended mesh (road piece, cable) and its deformation frames.
+        void BendedPlacement(SourceAnchor anchor, string name, CResourceAsyncReference<CMesh> meshReference, string appearance, ImmutableArray<Matrix4x4> frames, bool cable, PlacementTransform transform)
+        {
+            // The referenced br_* mesh is generated by the engine; bend its template instead.
+            var generated = meshReference.DepotPath.GetResolvedText() ?? "";
+            // Some br_* meshes ship in the archives (Pacifica, EP1, quest locations): straight
+            // pieces along Y with their real materials, which the engine bends with the frames.
+            if (RoadBending.TemplateFileName(generated) is not null && resolve(meshReference.DepotPath.GetRedHash()) is not null && !frames.IsEmpty)
+            {
+                Add(anchor, name, Mesh(meshReference, appearance, resolve), transform,
+                    PlacementSupport.Unsupported, "Bended mesh from the archives; display only.", deformation: frames);
+                return;
+            }
+            // Cables (worldCableMeshNode) reference a real tube template along X; bend it directly.
+            var resource = RoadBending.TemplateFileName(generated) is { } fileName ? template?.Invoke(fileName)
+                : resolve(meshReference.DepotPath.GetRedHash());
+            if (resource is null || frames.IsEmpty)
+            { Add(anchor, name, null, transform, PlacementSupport.Unsupported, $"Bended mesh template not found for {Path.GetFileName(generated)}."); return; }
+            Add(anchor, name, new(resource.Hash, resource.Path, appearance), transform,
+                PlacementSupport.Unsupported, cable ? "Cable bent along its curve; display only." : "Bended (road) mesh rebuilt from its template; display only.", deformation: frames);
+        }
+
+        void Add(SourceAnchor anchor, string name, MeshReference? mesh, PlacementTransform transform, PlacementSupport support, string? diagnostic, float nearHide = 0, DebugMarker? marker = null, ImmutableArray<Matrix4x4> deformation = default, ImmutableArray<PlacementTransform> offsets = default, ElementProperties? element = null, EntityInfo? entityInfo = null, ImmutableArray<EntityPart> parts = default, ulong proxyOwner = 0, bool occluderNode = false, float streaming = 0, worldStaticDecalNode? decal = null)
         {
             // Plants have their own limit: they never crowd the sector's other placements out.
             if (placements.Count - Math.Min(plants, MaximumFoliagePerSector) >= maximumPlacements) throw new NotSupportedException("Sector exceeds the placement expansion limit.");
@@ -306,10 +369,14 @@ public static class SectorReader
             }
             int range = 0;
             for (int i = 0; i < ranges.Length && ranges[i] <= anchor.PlacementIndex; i++) range = i;
+            var owner = setups[anchor.PlacementIndex];
+            var chunk = sector.Nodes[anchor.NodeIndex].Chunk;
             placements.Add(new(anchor, name, mesh, transform, support, diagnostic) { RangeIndex = range,
-                QuestPrefabRef = setups[anchor.PlacementIndex].QuestPrefabRefHash,
-                MaxStreamingDistance = streaming > 0 ? streaming : setups[anchor.PlacementIndex].MaxStreamingDistance, NearHideDistance = nearHide, Marker = marker, Deformation = deformation.IsDefault ? [] : deformation, InstanceOffsets = offsets.IsDefault ? [] : offsets, Element = element, Entity = entityInfo, EntityParts = parts.IsDefault ? [] : parts, ProxyOwner = proxyOwner, OccluderNode = occluderNode,
-                Decal = sector.Nodes[anchor.NodeIndex].Chunk is worldStaticDecalNode decalNode
+                QuestPrefabRef = owner.GlobalRef(),
+                PopulationId = chunk is worldCompiledCommunityAreaNode area ? (ulong)area.SourceObjectId.Hash
+                    : chunk is worldAISpotNode or worldPopulationSpawnerNode ? owner.GlobalRef() : 0,
+                MaxStreamingDistance = streaming > 0 ? streaming : owner.Streaming(), NearHideDistance = nearHide, Marker = marker, Deformation = deformation.IsDefault ? [] : deformation, InstanceOffsets = offsets.IsDefault ? [] : offsets, Element = element, Entity = entityInfo, EntityParts = parts.IsDefault ? [] : parts, ProxyOwner = proxyOwner, OccluderNode = occluderNode,
+                Decal = (decal ?? chunk as worldStaticDecalNode) is { } decalNode
                     ? new(decalNode.Material.DepotPath.GetRedHash(), decalNode.HorizontalFlip, decalNode.VerticalFlip, float.IsFinite(decalNode.AutoHideDistance) ? Math.Max(0, decalNode.AutoHideDistance) : 0, (int)decalNode.OrderNo, decalNode.IsStretchingEnabled)
                     {
                         NormalThreshold = !decalNode.EnableNormalTreshold ? -1 : float.IsFinite(decalNode.NormalThreshold) ? Math.Clamp(decalNode.NormalThreshold, 0, 90) : 1,
@@ -320,8 +387,10 @@ public static class SectorReader
                         },
                         ObjectType = (byte)(int)(Enums.ERenderObjectType)decalNode.SurfaceType
                     } : null,
-                Occluder = sector.Nodes[anchor.NodeIndex].Chunk switch
+                Occluder = chunk switch
                 {
+                    worldCookedStaticMeshNode cooked when CookedNodes.Entry(cooked.Buffer.Data is worldCookedStaticMeshNode_Buffer b ? b.Unknown1 : null, owner) is { } entry
+                        => new MeshOccluder(entry.Unknown5.ToString(), (byte)entry.Unknown6),
                     worldMeshNode meshNode => new MeshOccluder(meshNode.OccluderType.ToString(), (byte)meshNode.OccluderAutohideDistanceScale),
                     worldStaticOccluderMeshNode occluder => new MeshOccluder(occluder.OccluderType.ToString(), (byte)occluder.AutohideDistanceScale),
                     worldInstancedOccluderNode instanced => new MeshOccluder(instanced.OccluderType.ToString(), (byte)instanced.AutohideDistanceScale),
@@ -357,12 +426,9 @@ public static class SectorReader
     private const int MaximumDestructibleInstances = 1024;
     private static ImmutableArray<PlacementTransform> DestructibleOffsets(worldInstancedDestructibleMeshNode node)
     {
+        // 2.5 dropped the shared cooked transforms: every node carries its own (all of them on 2.5).
         static PlacementTransform Local(Transform t) => new(new(t.Position.X, t.Position.Y, t.Position.Z),
             new(t.Orientation.I, t.Orientation.J, t.Orientation.K, t.Orientation.R), Vector3.One);
-        var cooked = node.CookedInstanceTransforms;
-        uint start = cooked.StartIndex, count = cooked.NumElements;
-        if (cooked.SharedDataBuffer.Chunk?.Buffer.Data is CookedInstanceTransformsBuffer buffer && count > 0 && (ulong)start + count <= (ulong)buffer.Transforms.Count)
-            return Enumerable.Range((int)start, (int)Math.Min(count, MaximumDestructibleInstances)).Select(i => Local(buffer.Transforms[i])).ToImmutableArray();
         return node.InstanceTransforms.Count > 0 ? node.InstanceTransforms.Take(MaximumDestructibleInstances).Select(Local).ToImmutableArray() : [];
     }
 
@@ -375,6 +441,16 @@ public static class SectorReader
     // Editable properties of the element families (lights, particles, effects, sounds, decals).
     internal static ElementProperties? Element(worldNode node) => node switch
     {
+        worldReflectionProbeNode p => new(ElementKind.ReflectionProbe)
+        {
+            Resource = p.ProbeDataRef.DepotPath.GetResolvedText() ?? "",
+            Probe = new ReflectionProbeSettings
+            {
+                EdgeScale = new(p.EdgeScale.X, p.EdgeScale.Y, p.EdgeScale.Z), AmbientMode = p.AmbientMode.ToString(), NeighborMode = p.NeighborMode.ToString(),
+                EmissiveScale = p.EmissiveScale, StreamingDistance = p.StreamingDistance, Priority = p.Priority, AllInShadow = p.AllInShadow,
+                LightChannels = (uint)(Enums.rendLightChannel)p.LightChannels, VolumeChannels = (uint)(Enums.rendLightChannel)p.VolumeChannels
+            }
+        },
         worldStaticLightNode l => new(ElementKind.Light)
         {
             LightType = l.Type.ToString() switch { "LT_Spot" => LightKind.Spot, "LT_Area" => LightKind.Area, _ => LightKind.Point },
@@ -403,6 +479,7 @@ public static class SectorReader
 
     private static DebugMarker? Marker(worldNode node) => node switch
     {
+        worldReflectionProbeNode => new("ENV probe", new(.35f, .85f, 1f, 1), 0),
         worldStaticLightNode light => new("Light", new(Element(light)!.DisplayColor, 1), light.Radius),
         worldStaticSoundEmitterNode sound => new("Sound", new(.35f, .75f, 1f, 1), sound.Radius),
         worldStaticParticleNode or worldEffectNode => new("Effect", new(1f, .45f, .85f, 1), 0),
@@ -440,30 +517,6 @@ public static class SectorReader
         }
         return (new PlacementTransform(position, rotation, scale), shapes.ToImmutable());
     }
-    private static HashSet<int> FindOverlappingInstanceRanges(worldStreamingSector sector)
-    {
-        var groups = new Dictionary<WorldTransformsBuffer, List<(int Node, ulong Start, ulong End)>>(ReferenceEqualityComparer.Instance);
-        for (int i = 0; i < sector.Nodes.Count; i++)
-        {
-            if (sector.Nodes[i].Chunk is not worldInstancedMeshNode node || node.WorldTransformsBuffer.SharedDataBuffer.Chunk?.Buffer.Data is not WorldTransformsBuffer buffer) continue;
-            ulong start = (uint)node.WorldTransformsBuffer.StartIndex, count = (uint)node.WorldTransformsBuffer.NumElements;
-            if (count == 0) continue;
-            if (!groups.TryGetValue(buffer, out var entries)) groups[buffer] = entries = [];
-            entries.Add((i, start, start + count));
-        }
-        HashSet<int> overlaps = [];
-        foreach (var ranges in groups.Values)
-        {
-            ulong end = 0; int owner = -1;
-            foreach (var range in ranges.OrderBy(r => r.Start))
-            {
-                if (range.Start < end) { overlaps.Add(owner); overlaps.Add(range.Node); }
-                if (range.End > end) { end = range.End; owner = range.Node; }
-            }
-        }
-        return overlaps;
-    }
-
     private static Vector3 FinitePosition(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z) ? v : Vector3.Zero;
     private static MeshReference Mesh(CResourceAsyncReference<CMesh> resource, string appearance, Func<ulong, ArchiveResource?> resolve)
     {

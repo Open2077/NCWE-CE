@@ -40,7 +40,7 @@ public static class ModelImporter
         context.SetConfig(new Assimp.Configs.FBXPreservePivotsConfig(false));
         // Points and lines are not drawable.
         context.SetConfig(new Assimp.Configs.SortByPrimitiveTypeConfig(Assimp.PrimitiveType.Point | Assimp.PrimitiveType.Line));
-        try { return context.ImportFile(path, Steps); }
+        try { return AssimpGuard.Run(() => context.ImportFile(path, Steps)); }
         catch (Assimp.AssimpException ex) { throw new InvalidDataException("The model could not be read: " + ex.Message, ex); }
     }
 

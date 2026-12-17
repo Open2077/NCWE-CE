@@ -99,13 +99,40 @@ public sealed partial class GameArchiveIndex
             if (sector.NodeData.Buffer.Data is not worldNodeDataBuffer setups) return found;
             foreach (var s in setups)
             {
-                if (sector.Nodes[s.NodeIndex].Chunk is not worldStaticDecalNode node) continue;
+                if (sector.Nodes[s.NodeIndex()].Chunk is not worldStaticDecalNode node) continue;
                 var chain = ExternalChain(node.Material.DepotPath.GetRedHash(), 0);
                 found.Add((node.Material.DepotPath.GetResolvedText() ?? "", chain?.Template ?? "", chain?.Values.Keys.ToArray() ?? [], new(s.Scale.X, s.Scale.Y, s.Scale.Z),
-                    node.HorizontalFlip || node.VerticalFlip, node.AutoHideDistance, new(s.Position.X, s.Position.Y, s.Position.Z)));
+                    node.HorizontalFlip || node.VerticalFlip, node.AutoHideDistance, new(s.Transform.Position.X, s.Transform.Position.Y, s.Transform.Position.Z)));
             }
         }
         return found;
+    }
+
+    // Where a placement id shows in a sector's setups (any id field), and the setup at an index.
+    public IEnumerable<string> DumpSetupFields(ulong sectorHash, ulong id, int placementIndex)
+    {
+        var entry = EntryOrNull(sectorHash) ?? throw new FileNotFoundException();
+        using var data = ExtractEntry(entry, default);
+        using var reader = new CR2WReader(data);
+        reader.ParsingError += SectorReader.TolerateSectorParsingError;
+        if (reader.ReadFile(out var file) != EFileReadErrorCodes.NoError || file is null) throw new InvalidDataException();
+        using (file)
+        {
+            var sector = (worldStreamingSector)file.RootChunk;
+            var setups = (worldNodeDataBuffer)sector.NodeData.Buffer.Data!;
+            for (int i = 0; i < setups.Count; i++)
+            {
+                var s = setups[i];
+                string? field = s.PlacementId() == id ? "patchedNode" : s.GlobalRef() == id ? "globalNodeId" : s.ProxyRef() == id ? "proxyMeshId"
+                    : (ulong)s.ExternalInplaceResourceHash.DepotPath == id ? "externalInplace" : null;
+                if (field is not null) yield return $"id found in setup {i} ({field}) {sector.Nodes[s.NodeIndex()].Chunk?.GetType().Name}";
+            }
+            if (placementIndex < setups.Count)
+            {
+                var s = setups[placementIndex];
+                yield return $"setup {placementIndex}: {sector.Nodes[s.NodeIndex()].Chunk?.GetType().Name} node {s.NodeIndex()} entry {(uint)s.InstanceIndex} patched {s.PlacementId():X16} global {s.GlobalRef():X16} proxy {s.ProxyRef():X16} at {s.Position()}";
+            }
+        }
     }
 
     // The placements of a sector by node type.
@@ -123,7 +150,7 @@ public sealed partial class GameArchiveIndex
             if (sector.NodeData.Buffer.Data is not worldNodeDataBuffer setups) return counts;
             foreach (var s in setups)
             {
-                string type = sector.Nodes[s.NodeIndex].Chunk?.GetType().Name ?? "(empty)";
+                string type = sector.Nodes[s.NodeIndex()].Chunk?.GetType().Name ?? "(empty)";
                 counts[type] = counts.GetValueOrDefault(type) + 1;
             }
         }
@@ -165,7 +192,7 @@ public sealed partial class GameArchiveIndex
             var sector = (worldStreamingSector)file.RootChunk;
             if (sector.NodeData.Buffer.Data is not worldNodeDataBuffer setups) return found;
             foreach (var s in setups)
-                if (sector.Nodes[s.NodeIndex].Chunk is worldStaticDecalNode node)
+                if (sector.Nodes[s.NodeIndex()].Chunk is worldStaticDecalNode node)
                     found.Add((node.EnableNormalTreshold, node.NormalThreshold, node.IsStretchingEnabled, node.Alpha, node.DecalRenderMode.ToString(), node.SurfaceType.ToString(),
                         System.IO.Path.GetFileName(node.Material.DepotPath.GetResolvedText() ?? "")));
         }
@@ -186,12 +213,12 @@ public sealed partial class GameArchiveIndex
             var setups = (worldNodeDataBuffer)sector.NodeData.Buffer.Data!;
             for (int i = 0; i < setups.Count; i++)
             {
-                if (sector.Nodes[setups[i].NodeIndex].Chunk is not worldStaticDecalNode node) continue;
+                if (sector.Nodes[setups[i].NodeIndex()].Chunk is not worldStaticDecalNode node) continue;
                 var s = setups[i];
-                var position = new System.Numerics.Vector3(s.Position.X, s.Position.Y, s.Position.Z);
+                var position = new System.Numerics.Vector3(s.Transform.Position.X, s.Transform.Position.Y, s.Transform.Position.Z);
                 if (System.Numerics.Vector3.Distance(position, point) > radius) continue;
                 string path = node.Material.DepotPath.GetResolvedText() ?? node.Material.DepotPath.GetRedHash().ToString("x16");
-                yield return $"placement {i} node {s.NodeIndex} {node.DebugName} pos ({position.X:F3},{position.Y:F3},{position.Z:F3}) rot ({s.Orientation.I:F4},{s.Orientation.J:F4},{s.Orientation.K:F4},{s.Orientation.R:F4}) scale ({s.Scale.X:F3},{s.Scale.Y:F3},{s.Scale.Z:F3})";
+                yield return $"placement {i} node {s.NodeIndex()} {node.DebugName} pos ({position.X:F3},{position.Y:F3},{position.Z:F3}) rot ({s.Transform.Orientation.I:F4},{s.Transform.Orientation.J:F4},{s.Transform.Orientation.K:F4},{s.Transform.Orientation.R:F4}) scale ({s.Scale.X:F3},{s.Scale.Y:F3},{s.Scale.Z:F3})";
                 yield return "    material " + path;
                 var values = new List<string>();
                 foreach (var property in typeof(worldStaticDecalNode).GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly))

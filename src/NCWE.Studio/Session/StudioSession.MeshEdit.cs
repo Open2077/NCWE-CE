@@ -25,6 +25,7 @@ internal sealed partial class StudioSession
         public ulong SourceHash;
         public ImmutableArray<MeshEditOp> Ops = [];
         public EditableMesh? Committed;      // the source with Ops applied
+        public EditableMesh? BeforeLast;     // the source with every operation but the last
         public MeshEditOp? PreviewOp;        // shown on top while dragging
         public EditableMesh? Result;         // what is drawn (Committed and the preview)
         public MeshAsset? Asset;
@@ -32,6 +33,9 @@ internal sealed partial class StudioSession
         public string? Error;
     }
     private readonly Dictionary<ulong, Task<EditableSource>> _editSources = [];
+    // Custom meshes are drawn with the pictures baked from their materials (per part): read with the
+    // source, so their edited copies wear them too.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, MeshAsset> _customLooks = new();
     private readonly Dictionary<string, EditedState> _edited = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ulong> _editedKeys = new(StringComparer.Ordinal);
     private EditedMaterialSource? _editedMaterials;
@@ -41,7 +45,7 @@ internal sealed partial class StudioSession
 
     private IMaterialSource EditedMaterials(IMaterialSource inner)
     {
-        _edited.Clear(); _editedKeys.Clear(); _editSources.Clear(); _editedAdded = null;
+        _edited.Clear(); _editedKeys.Clear(); _editSources.Clear(); _customLooks.Clear(); _editedAdded = null;
         return _editedMaterials = new EditedMaterialSource(inner);
     }
 
@@ -59,7 +63,14 @@ internal sealed partial class StudioSession
         {
             var index = Index;
             _editSources[hash] = task = index is null ? Task.FromException<EditableSource>(new InvalidOperationException("Open the game first."))
-                : Task.Run(() => index.ReadEditableMesh(hash));
+                : Task.Run(async () =>
+                {
+                    var source = index.ReadEditableMesh(hash);
+                    if (index.IsCustom(hash))
+                        try { _customLooks[hash] = await index.ReadSurfacedMeshAsync(hash, 1024, _shutdown.Token); }
+                        catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or ArgumentException or OperationCanceledException) { }
+                    return source;
+                });
         }
         return task;
     }
@@ -90,15 +101,34 @@ internal sealed partial class StudioSession
                 if (!previewOnly)
                 {
                     // Operations added at the end replay on the last result; anything else from the source.
-                    bool appended = state.Committed is not null && state.SourceHash == item.Mesh.Hash && ops.Length > state.Ops.Length
+                    bool same = state.Committed is not null && state.SourceHash == item.Mesh.Hash;
+                    bool appended = same && ops.Length > state.Ops.Length
                         && ops.Take(state.Ops.Length).Zip(state.Ops).All(x => ReferenceEquals(x.First, x.Second));
-                    state.Committed = appended ? MeshEditor.Apply(state.Committed!, ops.Skip(state.Ops.Length)) : MeshEditor.Apply(state.Source.Mesh, ops);
+                    // The last operation replaced (a UV edit joined to the one before): only it again.
+                    bool lastReplaced = same && state.BeforeLast is not null && ops.Length == state.Ops.Length && ops.Length > 0
+                        && ops.Take(ops.Length - 1).Zip(state.Ops).All(x => ReferenceEquals(x.First, x.Second));
+                    long applying = System.Diagnostics.Stopwatch.GetTimestamp();
+                    if (lastReplaced) state.Committed = MeshEditor.Apply(state.BeforeLast!, [ops[^1]]);
+                    else if (appended)
+                    {
+                        var fresh = ops.Skip(state.Ops.Length).ToArray();
+                        state.BeforeLast = fresh.Length == 1 ? state.Committed : MeshEditor.Apply(state.Committed!, fresh[..^1]);
+                        state.Committed = MeshEditor.Apply(state.BeforeLast!, [fresh[^1]]);
+                    }
+                    else
+                    {
+                        state.BeforeLast = ops.Length == 0 ? null : MeshEditor.Apply(state.Source.Mesh, ops.Take(ops.Length - 1));
+                        state.Committed = state.BeforeLast is null ? MeshEditor.Apply(state.Source.Mesh, ops) : MeshEditor.Apply(state.BeforeLast, [ops[^1]]);
+                    }
+                    FrameProfile.Record("meshedit.apply", System.Diagnostics.Stopwatch.GetElapsedTime(applying).TotalMilliseconds);
                     state.Ops = ops; state.SourceHash = item.Mesh.Hash;
                 }
                 state.PreviewOp = preview;
                 var result = preview is null ? state.Committed! : MeshEditor.Apply(state.Committed!, [preview]);
                 state.Result = result;
-                var asset = result.ToAsset(state.Source.Path, $"mesh-edit:{item.Id}:{++_editGeneration}");
+                long converting = System.Diagnostics.Stopwatch.GetTimestamp();
+                var asset = WithCustomLook(item.Mesh.Hash, state.Source, result, result.ToAsset(state.Source.Path, $"mesh-edit:{item.Id}:{++_editGeneration}"));
+                FrameProfile.Record("meshedit.asset", System.Diagnostics.Stopwatch.GetElapsedTime(converting).TotalMilliseconds);
                 state.Error = null;
                 // A drag moves vertices only: the drawable is updated where it is.
                 if (previewOnly && state.Asset is not null && _assets.TryGetValue(state.Key, out var shown) && ReferenceEquals(shown, state.Asset)
@@ -122,6 +152,17 @@ internal sealed partial class StudioSession
     }
 
     // The edited drawable wears the game mesh's materials: per drawn part, the slot of its chunk.
+    // An edited custom mesh's parts wear the baked pictures and colours of the parts they came from.
+    private MeshAsset WithCustomLook(ulong hash, EditableSource source, EditableMesh result, MeshAsset asset)
+    {
+        if (!_customLooks.TryGetValue(hash, out var look)) return asset;
+        var from = result.Parts.Where(p => p.TriangleCount > 0).Select(p => p.Chunk >= 0 && p.Chunk < source.SurfaceParts.Length ? source.SurfaceParts[p.Chunk] : -1).ToArray();
+        if (from.Length != asset.Parts.Length) return asset;
+        var textures = look.PartTextures is { } baked ? from.Select(i => i >= 0 && i < baked.Count ? baked[i] : null).ToArray() : null;
+        var colors = look.AppearanceColors?.ToDictionary(a => a.Key, a => from.Select(i => i >= 0 && i < a.Value.Length ? a.Value[i] : Vector4.Zero).ToArray(), StringComparer.Ordinal);
+        return asset with { PartTextures = textures, AppearanceColors = colors ?? asset.AppearanceColors };
+    }
+
     private void RegisterEditedSurface(EditedState state, EditableMesh result, MeshAsset asset)
     {
         if (_editedMaterials is null || state.Source is not { } source) return;
@@ -143,6 +184,8 @@ internal sealed partial class StudioSession
     public bool MeshEditLoading(string id) => !_edited.TryGetValue(id, out var s) || s.Result is null;
     // The edited geometry of an object (mesh space), as drawn.
     public EditableMesh? EditedMesh(string id) => _edited.TryGetValue(id, out var s) ? s.Result : null;
+    // The stored operations' result, without the drag in progress.
+    public EditableMesh? EditedCommitted(string id) => _edited.TryGetValue(id, out var s) ? s.Committed ?? s.Result : null;
     public EditableSource? EditedSource(string id) => _edited.TryGetValue(id, out var s) ? s.Source : null;
 
     // --- Edit mode ----------------------------------------------------------------------------------------
@@ -173,15 +216,22 @@ internal sealed partial class StudioSession
         id ??= SelectedId;
         if (id is null) { Error = Loc.T("Select a mesh to edit."); return false; }
         if (Document.TryGetObject(id) is not { } item) { Error = Loc.T("Unknown object."); return false; }
-        if (item.Mesh is { } mesh && Index?.IsCustom(mesh.Hash) == true) { Error = Loc.T("Custom meshes are edited in their own model, not in place."); return false; }
         string? edited = null;
         if (!Apply(() => edited = Document.BeginMeshEdit(id)) || edited is null) return false;
-        if (edited != id) Select(edited);
+        if (edited != id) Select(edited, recordHistory: false);
         // The edited mesh shows its materials, not the selection's tint (faces show what is selected).
+        if (MeshEditId != edited) _uvMaterial = null;
         MeshEditId = edited; MeshSelected = []; MeshHover = null; _meshCut = null; _meshEditPreview = null; _editedAdded = null; _sceneDirty = true;
         MeshEditVersion++;
         Status = Loc.T("Editing the mesh: click faces or vertices, drag the gizmo, draw openings.");
         return true;
+    }
+
+    public bool MeshCreateFace(int part = -1)
+    {
+        if (MeshEditResult is not { } mesh) { Error = Loc.T("Edit a mesh first."); return false; }
+        try { return MeshEditDo(FaceBuilder.FromSelection(mesh, MeshSelectedVertices, part), "Create face"); }
+        catch (InvalidOperationException ex) { Error = Loc.T(ex.Message); return false; }
     }
 
     public void EndMeshEditing()
@@ -210,7 +260,7 @@ internal sealed partial class StudioSession
         // keeps its faces); other operations renumber the faces.
         MeshSelected = op switch
         {
-            TransformVerticesOp or UvProjectOp or UvTransformOp or UvMoveOp => before,
+            TransformVerticesOp or UvProjectOp or UvTransformOp or UvMoveOp or UvCornersOp or UvSeamsOp or UvPinsOp => before,
             FlipFacesOp or NormalsOp or ExtrudeFacesOp when MeshSelectMode == MeshSelectMode.Face => before,
             _ => []
         };
@@ -249,39 +299,54 @@ internal sealed partial class StudioSession
         MeshEditVersion++;
     }
 
-    // The selected faces (in vertex mode: the faces whose three corners are selected).
-    public ImmutableArray<PartIndices> MeshSelectedFaces
+    // What the selection means (its faces, its vertices, those moving with them, its centre): read by
+    // the gizmo every frame and by the panels every refresh, worked out once per selection and mesh
+    // (a whole 80,000-face mesh selected took tens of milliseconds and megabytes each frame).
+    private sealed class SelectionFacts(EditableMesh mesh, ImmutableArray<PartIndices> selected, MeshSelectMode mode)
     {
-        get
+        public readonly EditableMesh Mesh = mesh;
+        public readonly ImmutableArray<PartIndices> Selected = selected;
+        public readonly MeshSelectMode Mode = mode;
+        private ImmutableArray<PartIndices>? _faces, _vertices, _moving;
+        private (Vector3? Value, bool Known) _center;
+
+        public ImmutableArray<PartIndices> Faces => _faces ??= Mode == MeshSelectMode.Face ? Selected : FacesOfVertices();
+        public ImmutableArray<PartIndices> Vertices => _vertices ??= Mode == MeshSelectMode.Vertex ? Selected : MeshSelection.VerticesOfFaces(Mesh, Selected);
+        public ImmutableArray<PartIndices> Moving => _moving ??= Selected.IsDefaultOrEmpty ? [] : MeshSelection.Coincident(Mesh, Vertices);
+        public Vector3? Center { get { if (!_center.Known) _center = (MeshSelection.Center(Mesh, Vertices), true); return _center.Value; } }
+
+        private ImmutableArray<PartIndices> FacesOfVertices()
         {
-            if (MeshSelectMode == MeshSelectMode.Face || MeshEditResult is not { } mesh) return MeshSelected;
-            var chosen = MeshSelection.Flatten(MeshSelected).ToHashSet();
+            var chosen = MeshSelection.Flatten(Selected).ToHashSet();
             var faces = new List<(int, int)>();
-            for (int p = 0; p < mesh.Parts.Count; p++)
-                for (int f = 0; f < mesh.Parts[p].TriangleCount; f++)
+            for (int p = 0; p < Mesh.Parts.Count; p++)
+                for (int f = 0; f < Mesh.Parts[p].TriangleCount; f++)
                 {
-                    var (a, b, c) = mesh.Parts[p].Triangle(f);
+                    var (a, b, c) = Mesh.Parts[p].Triangle(f);
                     if (chosen.Contains((p, a)) && chosen.Contains((p, b)) && chosen.Contains((p, c))) faces.Add((p, f));
                 }
             return MeshSelection.Group(faces);
         }
     }
+    private SelectionFacts? _selectionFacts;
+
+    private SelectionFacts? Facts()
+    {
+        if (MeshEditResult is not { } mesh) return null;
+        if (_selectionFacts is { } known && ReferenceEquals(known.Mesh, mesh) && known.Selected == MeshSelected && known.Mode == MeshSelectMode) return known;
+        return _selectionFacts = new SelectionFacts(mesh, MeshSelected, MeshSelectMode);
+    }
+
+    // The selected faces (in vertex mode: the faces whose three corners are selected).
+    public ImmutableArray<PartIndices> MeshSelectedFaces => Facts() is { } facts ? facts.Faces : MeshSelected;
 
     // The selected vertices with every copy at their positions (they move together).
-    public ImmutableArray<PartIndices> MeshSelectedVertices
-    {
-        get
-        {
-            if (MeshEditResult is not { } mesh || MeshSelected.IsDefaultOrEmpty) return [];
-            var vertices = MeshSelectMode == MeshSelectMode.Vertex ? MeshSelected : MeshSelection.VerticesOfFaces(mesh, MeshSelected);
-            return MeshSelection.Coincident(mesh, vertices);
-        }
-    }
+    public ImmutableArray<PartIndices> MeshSelectedVertices => Facts() is { } facts && !MeshSelected.IsDefaultOrEmpty ? facts.Moving : [];
 
     private void ConvertMeshSelection(MeshSelectMode next)
     {
-        if (MeshEditResult is not { } mesh || MeshSelected.IsDefaultOrEmpty) return;
-        MeshSelected = next == MeshSelectMode.Vertex ? MeshSelection.VerticesOfFaces(mesh, MeshSelected) : MeshSelectedFaces;
+        if (Facts() is not { } facts || MeshSelected.IsDefaultOrEmpty) return;
+        MeshSelected = next == MeshSelectMode.Vertex ? facts.Vertices : facts.Faces;
     }
 
     // The centre of the selection (view space), where the gizmo goes.
@@ -289,9 +354,8 @@ internal sealed partial class StudioSession
     {
         get
         {
-            if (MeshEditResult is not { } mesh || EditFrame() is not { } frame) return null;
-            return MeshSelection.Center(mesh, MeshSelectMode == MeshSelectMode.Vertex ? MeshSelected : MeshSelection.VerticesOfFaces(mesh, MeshSelected)) is { } c
-                ? Vector3.Transform(c, frame.Model) : null;
+            if (Facts() is not { } facts || EditFrame() is not { } frame) return null;
+            return facts.Center is { } c ? Vector3.Transform(c, frame.Model) : null;
         }
     }
 
@@ -540,26 +604,60 @@ internal sealed partial class StudioSession
     private static readonly Vector4 MeshWire = new(.35f, .85f, 1f, .55f), MeshSelectedFill = new(1f, .55f, .1f, .38f), MeshHoverFill = new(1f, 1f, 1f, .22f),
         MeshVertexColor = new(.35f, .85f, 1f, 1f), MeshSelectedVertex = new(1f, .55f, .1f, 1f), MeshCutColor = new(1f, .25f, .3f, 1f);
 
+    // The wireframe and the selected faces stay in the renderer's static slots (4), uploaded when the
+    // mesh, its placement or the selection change: rebuilt every frame, a dense mesh (80,000 faces)
+    // cost milliseconds of CPU and megabytes of upload per frame.
+    private (EditableMesh Mesh, Matrix4x4 Model)? _meshWireKey;
+    private (EditableMesh Mesh, Matrix4x4 Model, ImmutableArray<PartIndices> Selected)? _meshFillKey;
+    private readonly List<DebugLine> _meshWire = [];
+    private readonly List<DebugTriangle> _meshFills = [];
+
     private void BuildMeshEditOverlay()
     {
-        if (MeshEditResult is not { } mesh || EditFrame() is not { } edit) return;
+        if (MeshEditResult is not { } mesh || EditFrame() is not { } edit)
+        {
+            if (_meshWireKey is not null) { _meshWireKey = null; _renderer.SetStaticXray(4, null, 0); }
+            if (_meshFillKey is not null) { _meshFillKey = null; _renderer.SetStaticFill(4, null, 0); }
+            return;
+        }
         var model = edit.Model;
         Vector3 W(Vector3 local) => Vector3.Transform(local, model);
-        // The wireframe (each edge once), up to a limit for very dense meshes.
-        var seen = new HashSet<long>();
-        int budget = 90_000;
-        for (int p = 0; p < mesh.Parts.Count && budget > 0; p++)
+        if (_meshWireKey is not { } wired || !ReferenceEquals(wired.Mesh, mesh) || wired.Model != model)
         {
-            var part = mesh.Parts[p];
-            for (int f = 0; f < part.TriangleCount && budget > 0; f++)
-                for (int k = 0; k < 3; k++)
-                {
-                    int a = part.Indices[f * 3 + k], b = part.Indices[f * 3 + (k + 1) % 3];
-                    long key = ((long)p << 52) | ((long)Math.Min(a, b) << 26) | (uint)Math.Max(a, b);
-                    if (!seen.Add(key)) continue;
-                    _renderer.XrayLines.Add(new(W(part.Positions[a]), W(part.Positions[b]), MeshWire));
-                    budget--;
-                }
+            // The wireframe (each edge once), up to a limit for very dense meshes.
+            _meshWire.Clear();
+            var seen = new HashSet<long>(MixedKeys.Instance);
+            int budget = 150_000;
+            for (int p = 0; p < mesh.Parts.Count && budget > 0; p++)
+            {
+                var part = mesh.Parts[p];
+                for (int f = 0; f < part.TriangleCount && budget > 0; f++)
+                    for (int k = 0; k < 3; k++)
+                    {
+                        int a = part.Indices[f * 3 + k], b = part.Indices[f * 3 + (k + 1) % 3];
+                        long key = ((long)p << 52) | ((long)Math.Min(a, b) << 26) | (uint)Math.Max(a, b);
+                        if (!seen.Add(key)) continue;
+                        _meshWire.Add(new(W(part.Positions[a]), W(part.Positions[b]), MeshWire));
+                        budget--;
+                    }
+            }
+            _meshWireKey = (mesh, model);
+            // Visible edges only (as Blender with X-ray off): the copy seen through the mesh doubled
+            // the GPU cost of a dense wireframe.
+            _renderer.SetStaticXray(4, _meshWire, ++_xrayVersion, dimmed: false);
+        }
+        var fillSelection = MeshSelectMode == MeshSelectMode.Face ? MeshSelected : [];
+        if (_meshFillKey is not { } filled || !ReferenceEquals(filled.Mesh, mesh) || filled.Model != model || filled.Selected != fillSelection)
+        {
+            _meshFills.Clear();
+            foreach (var (p, f) in MeshSelection.Flatten(fillSelection).Take(200_000))
+            {
+                if (p >= mesh.Parts.Count || f >= mesh.Parts[p].TriangleCount) continue;
+                var (a, b, c) = mesh.Parts[p].Triangle(f);
+                _meshFills.Add(new(W(mesh.Parts[p].Positions[a]), W(mesh.Parts[p].Positions[b]), W(mesh.Parts[p].Positions[c]), MeshSelectedFill));
+            }
+            _meshFillKey = (mesh, model, fillSelection);
+            _renderer.SetStaticFill(4, _meshFills.Count > 0 ? _meshFills : null, ++_fillVersion);
         }
         float Size(Vector3 view) => Math.Max(.01f, Vector3.Distance(view, Camera.Eye) * .006f);
         void Cross(Vector3 local, Vector4 color)
@@ -577,7 +675,6 @@ internal sealed partial class StudioSession
         }
         if (MeshSelectMode == MeshSelectMode.Face)
         {
-            foreach (var (p, f) in MeshSelection.Flatten(MeshSelected).Take(200_000)) Face(p, f, MeshSelectedFill);
             if (MeshHover is { } hover) Face(hover.Part, hover.Index, MeshHoverFill);
         }
         else

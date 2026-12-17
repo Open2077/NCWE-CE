@@ -5,19 +5,25 @@ using NCWE.Core;
 
 namespace NCWE.Export;
 
-// ArchiveXL 1.27.1 uses yaml-cpp, which also accepts JSON, as does the pinned
+// ArchiveXL uses yaml-cpp, which also accepts JSON, as does the pinned
 // World Builder import script's xlFormat=0 output. No hand-written YAML escaping.
 public static class ArchiveXlConfiguration
 {
-    public const string TargetVersion = "1.27.1";
+    // The Open77 build of ArchiveXL 1.28.0 for Cyberpunk 2.5 (sector version 68, the only one NCWE
+    // writes). The official 1.28.0 swaps a deleted cooked placement for a dummy node that keeps its
+    // instance index (the game crashes reading it, psiberx/cp2077-archive-xl#36) and has no actor
+    // edits for cooked collision; the fork keeps the node and edits the placement's actors.
+    public const string TargetVersion = "1.28.0";
+    public const string ReleasesUrl = "https://github.com/Open2077/archive-xl/releases";
     // Game road pieces and cables (worldBendedMeshNode, worldCableMeshNode) are only ever deleted,
     // when an editor road or cable replaces them.
     // Whole-node families (destructibles, lights, sounds, effects, decals...) use the same
     // guarded node mutation/deletion as static meshes: only the placement setup changes.
     // extraDeletions: nodes the export replaces outside the project's placement edits (terrain
     // collision height fields), deleted with the same guard (the sector's placement count).
+    // warnings: edits the configuration leaves out, in words for the export report.
     public static string Build(ProjectData project, IReadOnlyDictionary<ulong, SectorSnapshot> freshSources, string? addedBlock, IReadOnlyDictionary<string, string>? patches = null, string? texts = null,
-        IReadOnlyCollection<NCWE.Formats.Terrain.ExtraNodeDeletion>? extraDeletions = null, IReadOnlyCollection<ProxyCorrection>? proxies = null)
+        IReadOnlyCollection<NCWE.Formats.Terrain.ExtraNodeDeletion>? extraDeletions = null, IReadOnlyCollection<ProxyCorrection>? proxies = null, ICollection<string>? warnings = null)
     {
         var errors = ExportPreparation.Validate(project, freshSources);
         if (errors.Length != 0) throw new InvalidDataException(string.Join(Environment.NewLine, errors));
@@ -32,15 +38,21 @@ public static class ArchiveXlConfiguration
             {
                 var anchor = placement.First().Source;
                 bool instanced = anchor.NodeType == "worldInstancedMeshNode", bended = ExportPreparation.IsBended(anchor.NodeType);
-                bool collision = anchor.NodeType == "worldCollisionNode";
+                bool collision = NodeFamilies.IsCollision(anchor.NodeType);
                 bool whole = NodeFamilies.WholeNode.Contains(anchor.NodeType);
-                if ((!instanced && !bended && !whole && !collision && anchor.NodeType != "worldStaticMeshNode") || (bended && placement.Any(e => !e.Deleted)) ||
+                if (anchor.NodeType is "worldAISpotNode" or "worldPopulationSpawnerNode" or "worldCompiledCommunityAreaNode" or "worldCompiledCommunityAreaNode_Streamable" or "worldCrowdNullAreaNode")
+                {
+                    var native = source.Placements.FirstOrDefault(p => p.Id == anchor.ObjectId);
+                    whole &= native is { Support: PlacementSupport.NodeTransform, Element: { } properties } && PopulationRules.IsPopulation(properties.Kind)
+                        && (anchor.NodeType is "worldPopulationSpawnerNode" or "worldCrowdNullAreaNode" || native.PopulationId != 0);
+                }
+                if ((!instanced && !bended && !whole && !collision && !NodeFamilies.IsStaticMesh(anchor.NodeType)) || (bended && placement.Any(e => !e.Deleted)) ||
                     placement.Any(e => (e.Source.InstanceIndex >= 0) != (instanced || collision) || e.Source.NodeType != anchor.NodeType ||
                         e.Source.ExpectedInstances != anchor.ExpectedInstances || e.Source.NodeIndex != anchor.NodeIndex))
                     throw new NotSupportedException($"Unsupported ArchiveXL edit target: {anchor.ObjectId}");
                 if (collision)
                 {
-                    // Game collision (XL 1.27.1, guarded by the actor count): the node stays.
+                    // Game collision (cooked on 2.5, guarded by the placement's actor count): the node stays.
                     // Deleted actors and switched-off shapes ([actor, shape], given the
                     // NoCollision preset) are actorDeletions; moved actors are actorMutations
                     // (position and orientation; actors are not scaled).
@@ -147,7 +159,7 @@ public static class ArchiveXlConfiguration
     private static void Transform(JsonObject node, PlacementTransform value)
     {
         var t = value.Validated();
-        // XL 1.27.1 ParseSubMutations requires four components (top-level
+        // ParseSubMutations (since XL 1.27.1) requires four components (top-level
         // mutations accept three or four). The consumer resets W to zero.
         node["position"] = new JsonArray(t.Position.X, t.Position.Y, t.Position.Z, 0f);
         node["orientation"] = new JsonArray(t.Rotation.X, t.Rotation.Y, t.Rotation.Z, t.Rotation.W);

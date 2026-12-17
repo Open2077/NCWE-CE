@@ -149,6 +149,11 @@ internal sealed partial class Automation
             }
             case "api.meshedit.add_faces":
             {
+                if (!c.TryGetProperty("corners", out _))
+                {
+                    if (!s.MeshCreateFace(Int(c, "part", -1))) return new { ok = false, error = s.Error };
+                    await WaitEdited(s); return Info(s);
+                }
                 if (!c.TryGetProperty("corners", out var corners) || corners.ValueKind != JsonValueKind.Array) throw new ArgumentException("corners: [[x, y, z], ...], three per face (game space)");
                 var inverse = Inverse(s);
                 var local = corners.EnumerateArray().Select(e => Vector3.Transform(Coordinates.GameToView(V3(e)), inverse)).ToImmutableArray();

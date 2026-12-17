@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using System.Numerics;
 using NCWE.Core.MeshEditing;
+using WolvenKit.Common.FNV1A;
 using WolvenKit.Modkit.RED4.Tools;
 using WolvenKit.RED4.Archive.CR2W;
 using WolvenKit.RED4.Archive.IO;
@@ -19,8 +20,21 @@ public sealed partial class GameArchiveIndex
 {
     public EditableSource ReadEditableMesh(ulong hash, bool allLods = false, CancellationToken cancellation = default)
     {
-        if (!_entries.TryGetValue(hash, out var entry)) throw new FileNotFoundException("Only meshes of the game can be edited in place (custom meshes are edited in their own model).");
-        using var data = ExtractEntry(entry, cancellation);
+        string path, fingerprint;
+        Stream data;
+        if (_entries.TryGetValue(hash, out var entry))
+        {
+            data = ExtractEntry(entry, cancellation);
+            path = entry.FileName ?? $"{hash}.mesh"; fingerprint = Convert.ToHexString(entry.SHA1Hash);
+        }
+        else if (CustomMeshFile(hash, cancellation) is { } custom)
+        {
+            // A custom mesh: its cooked file, as the export packs it (the library caches it per version).
+            data = new MemoryStream(custom.Bytes);
+            path = custom.Path; fingerprint = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(custom.Bytes));
+        }
+        else throw new FileNotFoundException("This mesh is neither in the game's archives nor in the custom mesh library.");
+        using var _ = data;
         using var reader = new CR2WReader(data);
         if (reader.ReadFile(out var file) != EFileReadErrorCodes.NoError || file is null) throw new InvalidDataException("The mesh could not be read.");
         using (file)
@@ -33,8 +47,27 @@ public sealed partial class GameArchiveIndex
                 foreach (var part in editable.Parts) part.OneSided = part.Chunk < oneSided.Length && oneSided[part.Chunk];
             }
             editable.ObjectType = (byte)(int)(Enums.ERenderObjectType)mesh.ObjectType;
-            return new(editable, entry.FileName ?? $"{hash}.mesh", Convert.ToHexString(entry.SHA1Hash), chunks, appearances, surfaceParts);
+            return new(editable, path, fingerprint, chunks, appearances, surfaceParts);
         }
+    }
+
+    // A custom mesh's cooked .mesh (null for a game mesh or an unknown one).
+    public CustomMeshes.CookedFile? CustomMeshFile(ulong hash, CancellationToken cancellation = default)
+    {
+        if (!IsCustom(hash) || Custom is not { } custom) return null;
+        string? path = custom.Find(hash)?.Path;
+        var files = custom.Cook(hash, this, null, cancellation);
+        return files.FirstOrDefault(f => string.Equals(f.Path, path, StringComparison.OrdinalIgnoreCase)) ?? files.FirstOrDefault(f => f.Path.EndsWith(".mesh", StringComparison.OrdinalIgnoreCase));
+    }
+
+    // A mesh file by its depot path: the game's, or a custom mesh's cooked one.
+    public CR2WFile? ReadMeshFile(string depotPath)
+    {
+        if (ReadFile(depotPath) is { } file) return file;
+        if (CustomMeshFile(FNV1A64HashAlgorithm.HashString(depotPath)) is not { } custom) return null;
+        using var stream = new MemoryStream(custom.Bytes);
+        using var reader = new CR2WReader(stream);
+        return reader.ReadFile(out var read) == EFileReadErrorCodes.NoError ? read : null;
     }
 }
 

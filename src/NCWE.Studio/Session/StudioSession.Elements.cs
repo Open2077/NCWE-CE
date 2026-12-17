@@ -14,6 +14,7 @@ internal sealed partial class StudioSession
     // What a click places with the Elements tool (null: clicks select).
     public sealed record ElementStamp(string Name, ElementProperties Properties, SourceAnchor? Template = null)
     {
+        public NifPlacementHelper? NifHelper { get; init; }
         // The size it is placed at (a decal of the bank: its picture's); null: the kind's usual one.
         public Vector3? Scale { get; init; }
     }
@@ -27,6 +28,25 @@ internal sealed partial class StudioSession
     }
 
     public IReadOnlyDictionary<string, AuthoredElement> Elements => Document.Project.Changes.Elements;
+
+    // The elements as an array, made again when they change: what walks them on every frame (their
+    // icons, the interiors' boxes) does not walk the dictionary's tree each time.
+    private object? _elementListOf;
+    private AuthoredElement[] _elementList = [], _interiorList = [];   // (and _zoneList: StudioSession.Zones)
+    private AuthoredElement[] ElementList
+    {
+        get
+        {
+            var elements = Document.Project.Changes.Elements;
+            if (!ReferenceEquals(elements, _elementListOf))
+            {
+                _elementListOf = elements; _elementList = [.. elements.Values];
+                _interiorList = [.. _elementList.Where(e => e.Properties.Kind == ElementKind.Interior)];
+                _zoneList = [.. _elementList.Where(e => e.Properties.Kind == ElementKind.Zone)];
+            }
+            return _elementList;
+        }
+    }
     public ElementProperties? SelectedElementProperties => Selected?.ElementProperties;
 
     // Lights hang 0.5 m above the surface, effects and sounds sit just above it, decals lie on it.
@@ -44,6 +64,7 @@ internal sealed partial class StudioSession
     // normal: the surface's (decals: their picture faces it, projected into the surface).
     public string? AddElementAt(ElementStamp stamp, Vector3 point, Vector3? normal = null)
     {
+        if (stamp.NifHelper is { } helper) return PlaceNifHelper(helper, new(point, Quaternion.Identity, Vector3.One));
         // An elevator cabin alone does nothing in the game: it becomes a working elevator.
         if (stamp.Template is null && stamp.Properties.Kind is ElementKind.Entity or ElementKind.Door && ElevatorTypes.FindByTemplate(stamp.Properties.Resource) is { } cabinType)
         {
@@ -51,7 +72,7 @@ internal sealed partial class StudioSession
             if (created is not null) Status = Loc.T("Elevator placed with two floors: click on each level of the building where it stops (Elevators tool, 9), or set the floors in the Inspector.");
             return created;
         }
-        float lift = stamp.Properties.Kind switch { ElementKind.Light => .5f, ElementKind.Decal => .02f, ElementKind.Door or ElementKind.Entity => 0, _ => .2f };
+        float lift = stamp.Properties.Kind switch { ElementKind.Light => .5f, ElementKind.Decal => .02f, ElementKind.Door or ElementKind.Entity or ElementKind.NativeInteraction or ElementKind.Workspot or ElementKind.NpcSpawner or ElementKind.Community or ElementKind.CrowdExclusion => 0, _ => .2f };
         // A new door or entity takes its template's default look (and door behaviour) once resolved.
         if (stamp.Properties.Kind is ElementKind.Door or ElementKind.Entity && stamp.Template is null && DoorVisual(stamp.Properties.Resource, stamp.Properties.Appearance) is { } visual)
             stamp = stamp with { Properties = stamp.Properties with { Appearance = visual.Appearance, Door = stamp.Properties.Kind == ElementKind.Door ? visual.Door ?? stamp.Properties.Door : null } };
@@ -63,11 +84,11 @@ internal sealed partial class StudioSession
             // picture seen from the side the surface faces.
             Rotation = stamp.Properties.LightType == LightKind.Spot && stamp.Properties.Kind == ElementKind.Light ? Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2)
                 : decal && normal is { } facing ? DecalRotation(facing, Coordinates.ViewToGame(Camera.Forward)) : Quaternion.Identity,
-            Scale = stamp.Scale ?? (stamp.Properties.Kind == ElementKind.Decal ? new Vector3(1, 1, .2f) : Vector3.One)
+            Scale = stamp.Scale ?? (stamp.Properties.Kind == ElementKind.Decal ? new Vector3(1, 1, .2f) : stamp.Properties.Kind == ElementKind.ReflectionProbe ? new Vector3(5) : Vector3.One)
         };
         string? id = null;
         if (Apply(() => id = Document.AddElement(new AuthoredElement(AuthoredElement.NewId(), UniqueName(stamp.Name), stamp.Properties, transform) { Template = stamp.Template })))
-        { Select(id); ElementVersion++; Status = Loc.F("{0} placed.", stamp.Name); }
+        { Select(id, recordHistory: false); ElementVersion++; Status = Loc.F("{0} placed.", stamp.Name); }
         return id;
     }
 
@@ -127,7 +148,7 @@ internal sealed partial class StudioSession
             return Apply(() => Document.UpdateElement(element with { Properties = properties }, name)) && Touch();
         string? created = null;
         if (!Apply(() => created = Document.ReplaceWithElement(selected.Id, properties))) return false;
-        Select(created); Status = Loc.T("The game element is now a project element that replaces it (Ctrl+Z restores the original)."); return Touch();
+        Select(created, recordHistory: false); Status = Loc.T("The game element is now a project element that replaces it (Ctrl+Z restores the original)."); return Touch();
         bool Touch() { ElementVersion++; return true; }
     }
 
@@ -150,7 +171,9 @@ internal sealed partial class StudioSession
 
     private static string IconKind(ElementKind kind) => kind switch
     {
-        ElementKind.Light => "Light", ElementKind.Sound or ElementKind.CustomSound => "Sound", ElementKind.Decal => "Decal", ElementKind.Door => "Door", ElementKind.Entity => "Entity", _ => "Effect"
+        ElementKind.NativeInteraction => "Interaction",
+        ElementKind.Workspot => "Interaction", ElementKind.NpcSpawner => "Npc", ElementKind.Community => "Community", ElementKind.CrowdExclusion => "Zone",
+        ElementKind.ReflectionProbe => "Light", ElementKind.Light => "Light", ElementKind.Sound or ElementKind.CustomSound or ElementKind.Interior => "Sound", ElementKind.Decal => "Decal", ElementKind.Door => "Door", ElementKind.Entity => "Entity", ElementKind.Zone => "Zone", _ => "Effect"
     };
 
     // Project elements as icons (called from UpdateIcons).
@@ -159,13 +182,16 @@ internal sealed partial class StudioSession
         var eye = Camera.Eye;
         bool shown = ShowProjectIcons || ElementsMode;
         float range = ProjectIconRange;
-        foreach (var element in Elements.Values)
+        foreach (var element in ElementList)
         {
             if (element.Properties.Kind == ElementKind.Occluder) continue;   // occluders: wireframes (occlusion layer)
             if (!IsShown(element.Id)) continue;
             bool selected = _selectionSet.Contains(element.Id);
-            if (!shown && !selected) continue;
-            var position = Coordinates.GameToView(selected && _previews is not null && _previews.TryGetValue(element.Id, out var moved) ? moved.Position : element.Transform.Position);
+            if (!shown && !selected && !(NifMode && element.Properties.Kind == ElementKind.NativeInteraction)) continue;
+            var at = selected && _previews is not null && _previews.TryGetValue(element.Id, out var moved) ? moved : element.Transform;
+            // An interior zone shows its icon at the middle of its box, not on its floor.
+            var position = Coordinates.GameToView(element.Properties.Kind == ElementKind.Interior ? Vector3.Transform(new Vector3(0, 0, .5f), at.GameMatrix)
+                : element.Properties.Zone is { } shaped ? Vector3.Transform(shaped.Centre, at.GameMatrix) : at.Position);
             float distance = Vector3.Distance(position, eye);
             if (distance > range && !selected) continue;
             if (ProjectView(position, frame, viewport) is not { } screen || screen.X < -20 || screen.Y < -20 || screen.X > viewport.X + 20 || screen.Y > viewport.Y + 20) continue;
@@ -174,7 +200,7 @@ internal sealed partial class StudioSession
             {
                 ElementKind.Light => new Vector4(p.DisplayColor, 1), ElementKind.Sound => new(.35f, .75f, 1f, 1), ElementKind.Decal => new(.78f, .82f, .58f, 1),
                 ElementKind.CustomSound => IsMissingSound(p) ? new(1f, .32f, .3f, 1) : CustomSoundColor,
-                ElementKind.Door => DoorIconColor(p.Door), ElementKind.Entity => new(.55f, .85f, .75f, 1), _ => new(1f, .45f, .85f, 1)
+                ElementKind.Door => DoorIconColor(p.Door), ElementKind.Entity => new(.55f, .85f, .75f, 1), ElementKind.Interior => InteriorColor, ElementKind.Zone => p.Zone?.Color ?? new(.74f, .56f, 1f, 1), _ => new(1f, .45f, .85f, 1)
             };
             // Fading over the last 30 % of the distance, as the game's icons do.
             float alpha = selected ? 1 : Math.Clamp((range - distance) / (range * .3f), 0, 1);
@@ -185,6 +211,7 @@ internal sealed partial class StudioSession
     // Selected elements: light reach (rings, spot cone) and decal projection box.
     private void BuildElementOverlay()
     {
+        BuildPopulationOverlay();
         if (_selection.Count is 0 or > 64) return;
         foreach (var item in CachedSelection())
         {
@@ -192,6 +219,27 @@ internal sealed partial class StudioSession
             var t = _previews is not null && _previews.TryGetValue(item.Id, out var preview) ? preview : item.Transform;
             var position = Coordinates.GameToView(t.Position);
             var color = new Vector4(p.DisplayColor, .8f);
+            if (p.Interaction is { } nif)
+            {
+                var tint = new Vector4(.25f, .9f, .75f, 1);
+                var icon = Coordinates.GameToView(t.Position + Vector3.Transform(nif.IconOffset, t.Rotation));
+                var forward = Coordinates.GameToView(t.Position + Vector3.Transform(Vector3.UnitY * .8f, t.Rotation));
+                _renderer.OverlayLines.Add(new(position, forward, tint));
+                foreach (float side in new[] { -.16f, .16f })
+                    _renderer.OverlayLines.Add(new(forward, Coordinates.GameToView(t.Position + Vector3.Transform(new Vector3(side, .55f, 0), t.Rotation)), tint));
+                _renderer.OverlayLines.Add(new(position, icon, tint with { W = .5f }));
+                AddRadius(_renderer.OverlayLines, icon, new DebugMarker("NIF", tint with { W = .45f }, nif.InteractionRange));
+                continue;
+            }
+            if (p.Kind == ElementKind.ReflectionProbe)
+            {
+                var tint = new Vector4(.35f, .85f, 1f, 1);
+                D3DRenderer.AddBox(_renderer.OverlayLines, new(new(-1), new(1)), t.ViewMatrix, tint);
+                var edge = Coordinates.GameToView((p.Probe ?? new()).EdgeScale);
+                edge = Vector3.Abs(edge);
+                D3DRenderer.AddBox(_renderer.OverlayLines, new(-edge, edge), t.ViewMatrix, tint with { W = .45f });
+                continue;
+            }
             if (p.Kind == ElementKind.Decal) { D3DRenderer.AddBox(_renderer.OverlayLines, new(new(-.5f), new(.5f)), t.ViewMatrix, color with { W = 1 }); continue; }
             if (p.Kind == ElementKind.CustomSound)
             {
@@ -256,7 +304,12 @@ internal sealed partial class StudioSession
     }
 
     private System.Collections.Immutable.ImmutableArray<EntityPart> ElementParts(AuthoredElement element)
-        => element.Properties.Kind is ElementKind.Door or ElementKind.Entity && DoorVisual(element.Properties.Resource, element.Properties.Appearance) is { } visual ? visual.Parts : default;
+    {
+        var p = element.Properties;
+        string? template = p.Kind is ElementKind.Door or ElementKind.Entity ? p.Resource
+            : p.Npc is { } npc ? PopulationCharacter(npc.CharacterRecord)?.Template : null;
+        return template is not null && DoorVisual(template, p.Appearance) is { } visual ? visual.Parts : default;
+    }
 
     // Meshes of project doors, for the streamer (as authored placements).
     private IEnumerable<ScenePlacement> DoorElementMeshes()
@@ -275,6 +328,13 @@ internal sealed partial class StudioSession
     // Keyed by the part's mesh and appearance (door looks pick material variants).
     private readonly Dictionary<(ulong Hash, string Appearance), Task<MeshAsset?>> _doorSurfaces = [];
     private readonly HashSet<(ulong, string)> _doorSurfacesReady = [];
+    // Those that became ready since the sectors were last built (PublishInstances rebuilds the sectors that draw them).
+    private readonly HashSet<(ulong, string)> _doorSurfacesFresh = [];
+    private readonly bool _doorRebuildNarrow = PerfSwitches.On("door-rebuild"), _evictUnderPressure = PerfSwitches.On("memory-pressure");
+    // Sectors to build again for a door mesh that got its textures, a few per publish.
+    private readonly HashSet<ulong> _doorRebuildQueue = [];
+    private double _nextDoorRebuild, _nextPressureCheck;
+    public int QueuedDoorSectors => _doorRebuildQueue.Count;
     private double _nextDoorSurfaceScan;
     private long _doorSurfacesVersion, _doorSurfacesBuilt;
     private const float DoorTextureRange = 60;
@@ -286,6 +346,21 @@ internal sealed partial class StudioSession
     }
     private ulong DoorPartKey(MeshReference mesh) => _doorSurfacesReady.Contains((mesh.Hash, mesh.Appearance)) ? SurfacedKey(mesh.Hash, mesh.Appearance) : mesh.Hash;
     public int TexturedDoorMeshes => _doorSurfacesReady.Count;
+    // Door meshes whose textured version is still being read.
+    public int PendingDoorSurfaces { get { int n = 0; foreach (var task in _doorSurfaces.Values) if (!task.IsCompleted) n++; return n; } }
+    // Objects the sectors draw with a textured door mesh (a check that every sector concerned was built again).
+    public int TexturedDoorInstances
+    {
+        get
+        {
+            var keys = new HashSet<ulong>();
+            foreach (var (hash, look) in _doorSurfacesReady) keys.Add(SurfacedKey(hash, look));
+            int count = 0;
+            foreach (var entry in _sectorRender.Values)
+                foreach (var (key, bucket) in entry.ByMesh) if (keys.Contains(key)) count += bucket.Length;
+            return count;
+        }
+    }
 
     private void RequestDoorSurfaces(double now)
     {
@@ -324,7 +399,7 @@ internal sealed partial class StudioSession
             ulong key = SurfacedKey(hash, look);
             if (_assets.ContainsKey(key)) continue;
             _assets[key] = asset with { SourceHash = asset.SourceHash + "+surfaced:" + look };
-            if (_doorSurfacesReady.Add((hash, look))) _doorSurfacesVersion++;
+            if (_doorSurfacesReady.Add((hash, look))) { _doorSurfacesVersion++; _doorSurfacesFresh.Add((hash, look)); }
             changed = true;
         }
         return changed;

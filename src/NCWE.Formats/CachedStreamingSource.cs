@@ -137,7 +137,7 @@ public sealed class CachedStreamingSource : IStreamingSource
 // the least recently used entries down to 85 % of it (hysteresis: trims stay rare).
 public sealed class ConvertedMeshCache
 {
-    public const string Conversion = "ncwe-mesh-v13-wk9.0.1-yup-clay-colors-skinned-sides-kind";
+    public const string Conversion = "ncwe-mesh-v14-wk9.1.1-cp2.5-yup-clay-colors-skinned-sides-kind";
     private const string VersionPrefix = "ncwe-mesh-";
     private readonly string _root, _directory;
     private readonly long _diskBudget;

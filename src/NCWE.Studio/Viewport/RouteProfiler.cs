@@ -40,17 +40,22 @@ internal sealed class RouteProfiler
     public bool Done { get; private set; }
     public double Progress => _points.Length < 2 ? 1 : (_leg + (double)_along / Math.Max(1e-3f, Vector3.Distance(_points[Math.Min(_leg, _points.Length - 2)], _points[Math.Min(_leg + 1, _points.Length - 1)]))) / (_points.Length - 1);
 
-    public RouteProfiler(IEnumerable<Vector3> gamePoints, float speed)
+    // sweep: the camera also looks left and right of its way by this angle (radians), once per period
+    // (seconds), as someone flying while looking around does; pitch: how far down it looks.
+    private readonly float _sweep, _period, _pitch;
+    private float _time;
+
+    public RouteProfiler(IEnumerable<Vector3> gamePoints, float speed, float sweep = 0, float period = 6, float pitch = .25f)
     {
         _points = gamePoints.Select(Coordinates.GameToView).ToArray();
-        _speed = speed;
+        _speed = speed; _sweep = sweep; _period = Math.Max(.5f, period); _pitch = pitch;
         if (_points.Length < 2) throw new ArgumentException("A route needs at least two points.");
     }
 
     public void Step(SceneCamera camera, float dt)
     {
         if (Done) return;
-        float move = _speed * dt; _distance += move;
+        float move = _speed * dt; _distance += move; _time += dt;
         while (move > 0 && _leg < _points.Length - 1)
         {
             var a = _points[_leg]; var b = _points[_leg + 1]; float length = Vector3.Distance(a, b);
@@ -63,7 +68,7 @@ internal sealed class RouteProfiler
         var direction = Vector3.Normalize(to - from);
         camera.SetEye(from + direction * _along);
         // Face the travel direction, slightly downwards (Forward = -Offset).
-        camera.Yaw = MathF.Atan2(-direction.X, -direction.Z); camera.Pitch = .25f;
+        camera.Yaw = MathF.Atan2(-direction.X, -direction.Z) + _sweep * MathF.Sin(_time * MathF.Tau / _period); camera.Pitch = _pitch;
     }
 
     public void Record(double cpuMs, D3DRenderer renderer, StudioSession session)
@@ -72,7 +77,8 @@ internal sealed class RouteProfiler
         if (_last >= 0) _intervals.Add(now - _last);
         _last = now; _cpu.Add(cpuMs);
         _peakGpu = Math.Max(_peakGpu, renderer.MeshGpuBytes); _peakVisible = Math.Max(_peakVisible, renderer.VisiblePlacements);
-        if (session.StreamMetrics is { } m)
+        // Every few frames: the streamer counts its lists to answer.
+        if (_sampleCountdown % 6 == 1 && session.StreamMetrics is { } m)
         {
             _peakPending = Math.Max(_peakPending, m.PendingMeshes); _peakDeferred = Math.Max(_peakDeferred, m.DeferredMeshes);
             _peakSectors = Math.Max(_peakSectors, m.ResidentSectors); _peakStreamCpu = Math.Max(_peakStreamCpu, m.SectorBytes + m.MeshBytes + m.WorkerReservedBytes);

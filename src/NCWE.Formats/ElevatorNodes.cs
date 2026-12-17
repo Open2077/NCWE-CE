@@ -12,7 +12,14 @@ namespace NCWE.Formats;
 
 // A node the export writes as prepared (the parts of an elevator): its placement, its global
 // reference ("$/..." path, null for none) and the game-space box its streaming must cover.
-public sealed record PreparedNode(string Id, worldNode Node, PlacementTransform Transform, string? GlobalReference, Bounds3 Bounds);
+public sealed record PreparedNode(string Id, worldNode Node, PlacementTransform Transform, string? GlobalReference, Bounds3 Bounds)
+{
+    // Population areas and AI spots live in level-1 always-loaded sectors. The global
+    // registry is isolated in its own sector, whose descriptor covers the whole world.
+    public bool AlwaysLoaded { get; init; }
+    public bool PopulationRegistry { get; init; }
+    public float? StreamingDistance { get; init; }
+}
 
 // One device of the world's device graph (.devices): the node's global reference hash, the class of
 // its persistent state, where it is, and the devices it controls (children) or is controlled by.

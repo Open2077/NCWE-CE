@@ -10,18 +10,19 @@ using NCWE.Render;
 namespace NCWE.Studio.Session;
 
 // Collision and occlusion editing. A layer chooses what clicks, rectangles and the gizmo work
-// on: the scene (meshes, entities, elements), collision (game actors and project collisions) or
-// occlusion (occluder nodes, then meshes for their occlusion settings). Collision is drawn as its
+// on: the scene (meshes, entities, elements), collision (game actors and project collisions),
+// occlusion (occluder nodes, then meshes for their occlusion settings) or navigation (the zones
+// that change the game's navigation mesh: StudioSession.Navigation.cs). Collision is drawn as its
 // real shapes (boxes, spheres, capsules, cooked convex and triangle meshes), occluders as their
 // meshes: translucent shaded volumes with their outlines (StudioSession.CollisionView.cs).
 internal sealed partial class StudioSession
 {
-    public enum EditLayer { Scene, Collision, Occlusion }
+    public enum EditLayer { Scene, Collision, Occlusion, Navigation, Interior, Zone }
     private EditLayer _layer;
     public EditLayer Layer
     {
         get => _layer;
-        set { if (_layer == value) return; _layer = value; LayerVersion++; _collisionKey = default; _occluderKey = default; }
+        set { if (_layer == value) return; _layer = value; LayerVersion++; _collisionKey = default; _occluderKey = default; _navigationKey = default; }
     }
     public long LayerVersion { get; private set; }
     public bool ShowOccluders { get; set; }
@@ -308,7 +309,7 @@ internal sealed partial class StudioSession
         float lift = kind == CollisionShapeKind.Capsule ? 1f : .5f;
         var collision = new AuthoredCollision(AuthoredCollision.NewId(), UniqueCollisionName(Loc.F("{0} collision", kind)), PlacementTransform.Identity with { Position = gamePosition + new Vector3(0, 0, lift), Rotation = rotation }, [shape]);
         string? id = null;
-        if (Apply(() => id = Document.AddCollision(collision))) { Select(id); Status = Loc.F("{0} added. Move it with the gizmo; edit its shapes in the Collision tab.", collision.Name); }
+        if (Apply(() => id = Document.AddCollision(collision))) { Select(id, recordHistory: false); Status = Loc.F("{0} added. Move it with the gizmo; edit its shapes in the Collision tab.", collision.Name); }
         return id;
     }
 
@@ -334,7 +335,7 @@ internal sealed partial class StudioSession
         if (created.Count == 0) { Status = Loc.T("Select meshes (loaded) to fit a collision box to them."); return 0; }
         var ids = new List<string>();
         foreach (var collision in created) if (Apply(() => ids.Add(Document.AddCollision(collision, Loc.T("Fit collision"))))) { }
-        SelectMany(ids);
+        SelectMany(ids, recordHistory: false);
         Status = ids.Count == 1 ? Loc.T("Collision box fitted; it follows its mesh.") : Loc.F("{0} collision boxes fitted; each follows its mesh.", ids.Count);
         return ids.Count;
     }
@@ -342,7 +343,7 @@ internal sealed partial class StudioSession
     public string? MakeCollisionEditable(string id)
     {
         string? created = null;
-        if (Apply(() => created = Document.ReplaceCollisionWithCopy(id))) { Select(created); Status = Loc.T("This collision is now a project collision: resize, reshape and restyle it (Ctrl+Z restores the game one)."); }
+        if (Apply(() => created = Document.ReplaceCollisionWithCopy(id))) { Select(created, recordHistory: false); Status = Loc.T("This collision is now a project collision: resize, reshape and restyle it (Ctrl+Z restores the game one)."); }
         return created;
     }
 
@@ -519,7 +520,7 @@ internal sealed partial class StudioSession
         var scale = plane ? new Vector3(4, 1, 3) : new Vector3(4, 4, 3);
         var element = new AuthoredElement(AuthoredElement.NewId(), UniqueName(plane ? Loc.T("Plane occluder") : Loc.T("Box occluder")), properties, PlacementTransform.Identity with { Position = gamePosition + new Vector3(0, 0, plane ? 1.5f : 1.5f), Scale = scale });
         string? id = null;
-        if (Apply(() => id = Document.AddElement(element))) { Select(id); ElementVersion++; Status = Loc.F("{0} added: scale it to the volume it should hide things behind.", element.Name); }
+        if (Apply(() => id = Document.AddElement(element))) { Select(id, recordHistory: false); ElementVersion++; Status = Loc.F("{0} added: scale it to the volume it should hide things behind.", element.Name); }
         return id;
     }
 
@@ -530,7 +531,7 @@ internal sealed partial class StudioSession
         string? result = null;
         if (Apply(() => result = Document.SetOccluder(id, occluder)))
         {
-            if (result != id) Select(result);
+            if (result != id) Select(result, recordHistory: false);
             Status = Loc.F("Mesh occlusion: {0}{1}", occluder.Type, (result != id ? Loc.T(" (the game mesh is now a project copy of its node; Ctrl+Z restores it).") : "."));
         }
         return result;
@@ -545,7 +546,7 @@ internal sealed partial class StudioSession
         var elements = original.InstanceOffsets.Select((offset, i) => new AuthoredElement(AuthoredElement.NewId(), $"{original.Name} {i + 1}",
             ElementProperties.Preset(ElementKind.Occluder) with { Resource = resource, OccluderType = settings.Type, AutohideScale = settings.AutohideScale }, item.Transform.Apply(offset))).ToArray();
         IReadOnlyList<string> created = [];
-        if (Apply(() => created = Document.ReplaceWithElements(id, elements))) { SelectMany(created); ElementVersion++; Status = Loc.F("{0} occluders created from the instanced node (Ctrl+Z restores it).", created.Count); }
+        if (Apply(() => created = Document.ReplaceWithElements(id, elements))) { SelectMany(created, recordHistory: false); ElementVersion++; Status = Loc.F("{0} occluders created from the instanced node (Ctrl+Z restores it).", created.Count); }
         return created.Count;
     }
 }

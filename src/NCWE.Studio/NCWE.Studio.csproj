@@ -25,6 +25,19 @@
     <RetainVMGarbageCollection>true</RetainVMGarbageCollection>
   </PropertyGroup>
   <ItemGroup>
+    <!-- From 90 % of the machine's memory in use, the collector turns to full collections that stop every thread and
+         compact (300 to 450 ms on the editor's heap, measured while flying over a district with 95 % in use), and a thread
+         that allocates a large array during a background collection waits for its end. The editor's heap is mostly made of
+         what it shows: compacting frees little. The aggressive mode starts at 97 % instead (DOTNET_GCHighMemPercent, in
+         hexadecimal, overrides it: 5A for the default). -->
+    <RuntimeHostConfigurationOption Include="System.GC.HighMemoryPercent" Value="97" />
+    <!-- The youngest generation is collected every 4 MB allocated per heap. Left to itself the collector waited for
+         hundreds of megabytes: while a district streams in, 200 to 350 MB had survived by then, and marking them
+         stopped every thread for 60 to 85 ms. Collected often, the pauses stay around 30 ms (measured in flight
+         with 2 MB: 544 collections of the youngest generation instead of 87, the same working set; 4 MB halves the
+         number of collections that fall during a background one and have to wait for it).
+         DOTNET_GCgen0MaxBudget (hexadecimal) overrides it. -->
+    <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="4194304" />
     <Content Include="../../artifacts/native/$(Configuration)/ncwe-gizmo.dll" Link="ncwe-gizmo.dll" CopyToOutputDirectory="PreserveNewest" />
     <!-- Open//77 brand (open2077.net/brand): title bar, welcome card, splash screen. -->
     <Content Include="Assets\**" CopyToOutputDirectory="PreserveNewest" />

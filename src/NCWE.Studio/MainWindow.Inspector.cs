@@ -34,9 +34,11 @@ public sealed partial class MainWindow
         if (key == _followedSelection) return;
         _followedSelection = key;
         if (_suppressInspectorSwitch) { _suppressInspectorSwitch = false; return; }
-        if ((s.Selected is null && s.SelectedRoad is null && s.SelectedElevator is null) || _tab == "Inspector") return;
+        if (_tab is "Population" or "NIF") return;
+        if (s.Selected is null && s.SelectedRoad is null && s.SelectedElevator is null) return;
         if (s.ArmedElement is not null || s.ArmedElevator is not null || _viewport?.Tool == EditorTool.Place || s.RoadDrawing) return;
-        ShowTab("Inspector");
+        ShowTab(s.Selected?.ElementProperties is { } properties && PopulationRules.IsPopulation(properties.Kind) ? "Population"
+            : s.Selected?.ElementProperties?.Interaction is not null ? "NIF" : "Inspector");
     }
 
     private void UpdateInspector()
@@ -251,6 +253,8 @@ public sealed partial class MainWindow
         ScaleX.Value = t.Scale.X; ScaleY.Value = t.Scale.Y; ScaleZ.Value = t.Scale.Z;
         bool editable = selected.CanEdit && !selected.Deleted;
         TransformEditor.IsHitTestVisible = editable; TransformEditor.Opacity = editable ? 1 : .45;
+        bool scalable = !s.SelectedIds.Any(id => s.Elements.TryGetValue(id, out var e) && (e.Properties.Kind == ElementKind.NativeInteraction || PopulationRules.Unscaled(e.Properties.Kind)));
+        ScaleX.IsEnabled = ScaleY.IsEnabled = ScaleZ.IsEnabled = scalable;
     }
 
     private void EnsureFormatters()
@@ -285,9 +289,11 @@ public sealed partial class MainWindow
 
     private void ShowElementSections(StudioSession s, ScenePlacement? selected)
     {
+        ShowNodeReference(s, selected);
         var p = selected?.ElementProperties;
         bool light = p?.Kind == ElementKind.Light, door = p?.Kind is ElementKind.Door or ElementKind.Entity;
-        bool resource = p?.Kind is ElementKind.Particle or ElementKind.Effect or ElementKind.Decal or ElementKind.Door or ElementKind.Entity;
+        bool resource = p?.Kind is ElementKind.Particle or ElementKind.Effect or ElementKind.Decal or ElementKind.Door or ElementKind.Entity or ElementKind.ReflectionProbe;
+        ShowProbeEditor(s, selected);
         LightSection.Visibility = light ? Visibility.Visible : Visibility.Collapsed;
         DoorSection.Visibility = door ? Visibility.Visible : Visibility.Collapsed;
         DoorSection.Header = p?.Kind == ElementKind.Entity ? Loc.T("Entity") : Loc.T("Door");
@@ -334,11 +340,11 @@ public sealed partial class MainWindow
     private void ShowCollisionSection(StudioSession s, ScenePlacement? selected)
     {
         bool relevant = selected is not null && !selected.Deleted && (selected.IsCollision || selected.Original?.OccluderNode == true
-            || selected.Element?.Properties.Kind == ElementKind.Occluder || (s.Layer == StudioSession.EditLayer.Occlusion && selected.Occluder is not null)
+            || selected.Element?.Properties.Kind is ElementKind.Occluder or ElementKind.Interior || selected.ElementProperties?.Kind == ElementKind.Zone || (s.Layer == StudioSession.EditLayer.Occlusion && selected.Occluder is not null)
             || (s.Layer == StudioSession.EditLayer.Scene && s.SelectedIds.Count == 1 && s.Document.CollisionOf(selected.Id).Count > 0));
         CollisionSection.Visibility = relevant ? Visibility.Visible : Visibility.Collapsed;
         if (!relevant) return;
-        CollisionSection.Header = selected!.IsCollision ? Loc.T("Collision") : selected.Original?.OccluderNode == true || selected.Element?.Properties.Kind == ElementKind.Occluder ? Loc.T("Occluder") : Loc.T("Collision and occlusion");
+        CollisionSection.Header = selected!.Element?.Properties.Kind == ElementKind.Interior ? Loc.T("Interior zone") : selected.ElementProperties?.Kind == ElementKind.Zone ? Loc.T("Gameplay zone") : selected.IsCollision ? Loc.T("Collision") : selected.Original?.OccluderNode == true || selected.Element?.Properties.Kind == ElementKind.Occluder ? Loc.T("Occluder") : Loc.T("Collision and occlusion");
         BuildCollisionInspector(s, selected);
     }
 }

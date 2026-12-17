@@ -48,17 +48,28 @@ public static class WorldResourceWriter
         var input = objects.OrderBy(o => o.Id, StringComparer.Ordinal).Select(o => new Entry(o.Id, o.Transform.Position, o, null, Template: objectTemplates?.GetValueOrDefault(o.Id)))
             .Concat((collisions ?? []).OrderBy(c => c.Id, StringComparer.Ordinal).Select(c => new Entry(c.Id, c.Transform.Position, null, null, Collision: c)))
             .Concat((roads ?? []).OrderBy(r => r.Id, StringComparer.Ordinal).Select(r => new Entry(r.Id, r.Origin, null, r)))
-            .Concat((elements ?? []).OrderBy(e => e.Element.Id, StringComparer.Ordinal).Select(e => new Entry(e.Element.Id, e.Element.Transform.Position, null, null, e.Element, e.Template, e.DoorTemplate)))
+            // An occluder typed None is meant to hide nothing, but in game a worldStaticOccluderMeshNode
+            // of that type was seen to go on hiding (a retyped copy of a 46 m plane of the game kept
+            // cutting a building in two): it is left out, and the game node it replaces stays deleted.
+            .Concat((elements ?? []).Where(e => !(e.Element.Properties.Kind == ElementKind.Occluder && e.Element.Properties.OccluderType == "None") && e.Element.Properties.Kind is not (ElementKind.Interior or ElementKind.Zone or ElementKind.NativeInteraction) && !PopulationRules.IsPopulation(e.Element.Properties.Kind))
+                .OrderBy(e => e.Element.Id, StringComparer.Ordinal).Select(e => new Entry(e.Element.Id, e.Element.Transform.Position, null, null, e.Element, e.Template, e.DoorTemplate)))
+            // (Gameplay zones come prepared: ZoneNodes builds them with their devices.)
+            // An interior zone is up to three nodes (its sound, its air, its interior area), each placed its own way.
+            .Concat((elements ?? []).Where(e => e.Element.Properties.Kind == ElementKind.Interior).OrderBy(e => e.Element.Id, StringComparer.Ordinal)
+                .SelectMany(e => InteriorNodes.Create(e.Element)).Select(p => new Entry(p.Id, p.Transform.Position, null, null, Prepared: p)))
             .Concat((prepared ?? []).Select(p => new Entry(p.Id, p.Transform.Position, null, null, Prepared: p))).ToArray();
         if (project == Guid.Empty || input.Length == 0) throw new InvalidDataException("A custom world requires a project identity and added objects.");
         var resources = new List<GeneratedResource>(); var locations = new List<AuthoredResourceLocation>();
+        var referenceHashes = new HashSet<ulong>();
         var block = new worldStreamingBlock(); int sectorNumber = 0;
         // This grid partitions our own output; source discovery never relies on it.
-        foreach (var cell in input.GroupBy(o => (Math.Floor(o.Position.X / 128d), Math.Floor(o.Position.Y / 128d))))
+        foreach (var cell in input.GroupBy(o => (AlwaysLoaded: o.Prepared?.AlwaysLoaded == true || o.Prepared?.PopulationRegistry == true,
+            Registry: o.Prepared?.PopulationRegistry == true, X: Math.Floor(o.Position.X / 128d), Y: Math.Floor(o.Position.Y / 128d))))
         foreach (var batch in cell.Chunk(ushort.MaxValue))
         {
             string path = Namespace(project) + $"\\sectors\\added_{sectorNumber++:D4}.streamingsector";
-            var sector = new worldStreamingSector { Version = 62, Level = 0, Category = Enums.worldStreamingSectorCategory.Exterior };
+            var sector = new worldStreamingSector { Version = NodeSetups.SectorVersion, Level = (byte)(cell.Key.AlwaysLoaded ? 1 : 0),
+                Category = cell.Key.AlwaysLoaded ? Enums.worldStreamingSectorCategory.AlwaysLoaded : Enums.worldStreamingSectorCategory.Exterior };
             sector.VariantIndices.Add(0);
             var setups = new worldNodeDataBuffer(); sector.NodeData.Buffer.Data = setups;
             sector.NodeData.Buffer.Parent = sector; sector.NodeData.Buffer.RootChunk = sector;
@@ -123,7 +134,7 @@ public static class WorldResourceWriter
                     gameBounds = new(road.DeformedBox.Min + road.Origin, road.DeformedBox.Max + road.Origin);
                 }
                 }
-                float range = StreamingRange(gameBounds, t.Position, entry.Object?.StreamingDistance ?? entry.Road?.StreamingDistance);
+                float range = StreamingRange(gameBounds, t.Position, entry.Object?.StreamingDistance ?? entry.Road?.StreamingDistance ?? entry.Prepared?.StreamingDistance);
                 min = Vector3.Min(min, gameBounds.Min - new Vector3(range)); max = Vector3.Max(max, gameBounds.Max + new Vector3(range));
                 ulong placementId = FNV1A64HashAlgorithm.HashString($"ncwe:{project:N}:{entry.Id}");
                 int placementIndex = setups.Count;
@@ -131,27 +142,26 @@ public static class WorldResourceWriter
                 // game derives the entity's persistent identity from it, and devices (doors,
                 // vending machines, terminals) only create their persistent state, hence their
                 // interactions, with it. The sector lists the reference (NodeRefs, sorted by
-                // hash) and the setup carries its hash (QuestPrefabRefHash, the field the
-                // proxies' OwnerGlobalId points at). Stable across exports for saved states.
-                string? nodeReference = entry.Prepared is { } p ? p.GlobalReference : node is worldEntityNode ? (string)NodeReferencePath(project, entry.Id, entry.Element?.Name ?? entry.Id) : null;
-                NodeRef globalRef = nodeReference is null ? default(NodeRef) : (NodeRef)nodeReference;
+                // hash) and the setup carries its hash (globalNodeId, the field the proxies'
+                // OwnerGlobalId points at). Stable across exports for saved states.
+                string? customReference = entry.Object?.NodeReference ?? entry.Element?.NodeReference;
+                string? nodeReference = entry.Prepared is { } p ? p.GlobalReference : !string.IsNullOrEmpty(customReference) ? NodeReferences.Validate(customReference)
+                    : node is worldEntityNode ? NodeReferencePath(project, entry.Id, entry.Element?.Name ?? entry.Id) : null;
+                NodeRef globalRef = nodeReference is null ? default(NodeRef) : PopulationNodes.Ref(nodeReference);
+                if (nodeReference is not null && !referenceHashes.Add((ulong)globalRef)) throw new InvalidDataException("Duplicate global NodeRef: " + nodeReference);
                 if (nodeReference is not null) sector.NodeRefs.Add(globalRef);
-                setups.Add(new worldNodeData {
-                    QuestPrefabRefHash = globalRef,
-                    Id = placementId, NodeIndex = checked((ushort)sector.Nodes.Count),
-                    // Collision actors carry world transforms; shipping collision setups are unrotated and unscaled.
-                    Position = V4(t.Position), Orientation = entry.Collision is null ? new() { I = t.Rotation.X, J = t.Rotation.Y, K = t.Rotation.Z, R = t.Rotation.W } : new() { R = 1 },
-                    Scale = entry.Collision is null ? V3(t.Scale) : V3(Vector3.One), Pivot = V3(t.Position),
-                    // The node streaming bounds describe its reference point. The descriptor
-                    // encloses transformed geometry plus streaming range, including large meshes.
-                    Bounds = new() { Min = V4(t.Position), Max = V4(t.Position) },
-                    MaxStreamingDistance = range, UkFloat1 = range, Uk10 = 1024, Uk11 = 512
-                });
+                // Collision actors carry world transforms; shipping collision setups are unrotated and unscaled.
+                // The node's reference points are its position. The descriptor encloses transformed
+                // geometry plus streaming range, including large meshes.
+                var setup = NodeSetups.Authored(node, t, placementId, (ulong)globalRef, range, cell.Key.Registry, unrotated: entry.Collision is not null);
+                setup.NodeIdx = (ulong)checked((ushort)sector.Nodes.Count);
+                setups.Add(setup);
                 sector.Nodes.Add(new(node)); locations.Add(new(entry.Id, path, placementIndex, placementId));
             }
             // Shipping sectors keep their references in hash order (looked up by hash).
             var sorted = sector.NodeRefs.OrderBy(r => (ulong)r).ToArray();
             sector.NodeRefs.Clear(); foreach (var reference in sorted) sector.NodeRefs.Add(reference);
+            if (cell.Key.Registry) { min = new(-99999); max = new(99999); }
             block.Descriptors.Add(new worldStreamingSectorDescriptor {
                 Data = new(path), Level = sector.Level, Category = sector.Category, NumNodeRanges = 1,
                 StreamingBox = new() { Min = V4(min), Max = V4(max) }
@@ -172,11 +182,7 @@ public static class WorldResourceWriter
     // "$/mod/ncwe_<project>/#<name>_<element>" (shipping form: "$/03_night_city/.../#q001_door_mb_v_floor").
     public static string NodeReferencePath(Guid project, string elementId, string name)
     {
-        var slug = new System.Text.StringBuilder();
-        foreach (char ch in name.ToLowerInvariant()) slug.Append(ch is >= 'a' and <= 'z' or >= '0' and <= '9' ? ch : '_');
-        string clean = System.Text.RegularExpressions.Regex.Replace(slug.ToString(), "_+", "_").Trim('_');
-        string id = elementId.StartsWith("e:", StringComparison.Ordinal) ? elementId[2..] : elementId;
-        return $"$/mod/ncwe_{project:N}/#{(clean.Length == 0 ? "entity" : clean[..Math.Min(clean.Length, 40)])}_{id[..Math.Min(id.Length, 12)]}";
+        return NodeReferences.Generated(project, elementId, name);
     }
 
     // An authored collision as the game cooks one: one actor at the collision transform, shapes in
@@ -256,16 +262,19 @@ public static class WorldResourceWriter
     {
         OodleBootstrap.LoadFromGame(gameDirectory);
         var logger = new ExportLogger(); var expected = new Dictionary<ulong, (GeneratedResource Resource, byte[] Bytes)>();
-        // Custom meshes and their textures, already written and checked by their cooker.
+        // Custom meshes and their textures, effects of the VFX library, already written and checked by their cookers.
         foreach (var extra in extraFiles ?? [])
         {
             cancellation.ThrowIfCancellationRequested();
             ulong hash = FNV1A64HashAlgorithm.HashString(extra.Path);
             if (expected.ContainsKey(hash)) continue;
             using (var check = new MemoryStream(extra.Bytes)) using (var reader = new CR2WReader(check))
-                if (reader.ReadFile(out var parsed) != EFileReadErrorCodes.NoError || parsed?.RootChunk is not (CMesh or CBitmapTexture or CMaterialInstance or worldTrafficPersistentResource
+                // Only the explicit native sector override families written by our exporters.
+                if (reader.ReadFile(out var parsed) != EFileReadErrorCodes.NoError || parsed?.RootChunk is not (CMesh or CBitmapTexture or CMaterialInstance or CParticleSystem or worldEffect or worldTrafficPersistentResource
                     or worldTrafficPersistentLanePolygonResource or worldTrafficPersistentLaneConnectionsResource or worldTrafficPersistentSpatialResource
-                    or worldFoliageCompiledResource))
+                    or worldFoliageCompiledResource or worldStreamingSector or animAnimSet or animAnimGraph or entEntityTemplate)
+                    || parsed.RootChunk is worldStreamingSector sector && !extra.Path.StartsWith(Navigation.GameNavigation.SectorFolder + "navigation_", StringComparison.OrdinalIgnoreCase)
+                        && !(extra.Path.Equals(CrowdProfiles.RegistryPath, StringComparison.OrdinalIgnoreCase) && sector.Nodes.Any(n => n.Chunk is worldCommunityRegistryNode)))
                     throw new InvalidDataException("A generated resource is invalid: " + extra.Path);
                 else parsed.Dispose();
             var target = Path.Combine(rawDirectory, extra.Path); Directory.CreateDirectory(Path.GetDirectoryName(target)!);
@@ -309,6 +318,8 @@ public static class WorldResourceWriter
     private static void VerifyResource(GeneratedResource original, byte[] bytes)
     {
         using var stream = new MemoryStream(bytes); using var reader = new CR2WReader(stream);
+        // As game sectors are read: a copied node keeps values WolvenKit for 2.5 holds as defaults.
+        reader.ParsingError += SectorReader.TolerateSectorParsingError;
         var code = reader.ReadFile(out var file);
         if (code != EFileReadErrorCodes.NoError || file is null) throw new InvalidDataException($"Generated CR2W read failed: {code}");
         using (file)

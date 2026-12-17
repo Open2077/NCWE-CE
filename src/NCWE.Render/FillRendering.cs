@@ -12,14 +12,14 @@ public readonly record struct DebugTriangle(Vector3 A, Vector3 B, Vector3 C, Vec
 
 // Translucent filled overlays (traffic lane ribbons, collision volumes, occluders): depth-tested
 // against the world without writing depth, alpha-blended, drawn before the lines. Static slots
-// (0 traffic, 1 collision, 2 occluders) share one vertex buffer uploaded when a slot's version
+// (0 traffic, 1 collision, 2 occluders, 3 navigation, 4 the edited mesh's selected faces) share one vertex buffer uploaded when a slot's version
 // changes, its vertices relative to the camera origin of that upload (the draw shifts them), so
 // thousands of shapes cost nothing per frame. OverlayFills are rebuilt every frame (selection,
 // hover) and drawn on top of the static ones.
 public sealed partial class D3DRenderer
 {
-    private readonly List<DebugTriangle>?[] _fills = new List<DebugTriangle>?[3];
-    private readonly long[] _fillVersions = new long[3], _fillUploaded = new long[3];
+    private readonly List<DebugTriangle>?[] _fills = new List<DebugTriangle>?[5];
+    private readonly long[] _fillVersions = new long[5], _fillUploaded = new long[5];
     private ID3D11Buffer? _fillBuffer, _fillFrame, _overlayFillBuffer;
     private int _fillCapacity, _fillCount, _overlayFillCapacity;
     private Vector3 _fillAnchor;

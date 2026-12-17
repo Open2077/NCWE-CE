@@ -142,7 +142,31 @@ internal sealed partial class StudioSession
 
     private static bool SameLane(TrafficLaneState a, TrafficLaneState b) =>
         a.Width == b.Width && a.MaxSpeed == b.MaxSpeed && a.Flags == b.Flags && a.Outline.SequenceEqual(b.Outline)
-        && a.Out.SequenceEqual(b.Out) && a.In.SequenceEqual(b.In);
+        && a.Out.SequenceEqual(b.Out) && a.In.SequenceEqual(b.In) && a.Crowd == b.Crowd;
+
+    public bool SetCrowdSlots(int period, float count)
+    {
+        if (SelectedLane is not { } key || Lane(key) is not { } state || state.Crowd is not { } crowd) return false;
+        return CommitTraffic(new Dictionary<string, TrafficLaneState> { [key] = state with { Crowd = crowd.WithSlots(period, count) } }, "Edit pedestrian population");
+    }
+
+    public bool ClearSelectedCrowd()
+    {
+        if (SelectedLane is not { } key || Lane(key) is not { } state || state.Crowd is not { } crowd) return false;
+        for (int i = 0; i < 4; i++) crowd = crowd.WithSlots(i, 0);
+        return CommitTraffic(new Dictionary<string, TrafficLaneState> { [key] = state with { Crowd = crowd } }, "Clear pedestrian population");
+    }
+
+    public bool AssignCrowdProfile(uint nativeIndex, string? profileId = null, int fragmentIndex = -1)
+    {
+        if (SelectedLane is not { } key || Lane(key) is not { IsPavement: true } lane) return false;
+        if (profileId is not null && !Document.Project.Changes.CrowdProfiles.ContainsKey(profileId)) throw new InvalidDataException("Unknown project crowd profile.");
+        var crowd = lane.Crowd;
+        if (crowd is not { Fragments.Length: > 0 })
+            crowd = new([new(0, 1, nativeIndex, [.. Enumerable.Range(0, 4).Select(_ => new CrowdLanePeriod(Math.Max(1, lane.Length / 5), 1, 1))]) { ProfileId = profileId }]);
+        else crowd = crowd with { Fragments = [.. crowd.Fragments.Select((f, i) => fragmentIndex < 0 || fragmentIndex == i ? f with { Profile = nativeIndex, ProfileId = profileId } : f)] };
+        return CommitTraffic(new Dictionary<string, TrafficLaneState> { [key] = lane with { Crowd = crowd } }, "Assign crowd profile");
+    }
 
     // Writes lane states as one command; a game lane back to its game data loses its edit.
     private bool CommitTraffic(IReadOnlyDictionary<string, TrafficLaneState> lanes, string name, IEnumerable<string>? delete = null, IEnumerable<string>? remove = null,

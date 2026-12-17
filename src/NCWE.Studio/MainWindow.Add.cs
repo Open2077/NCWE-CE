@@ -46,13 +46,13 @@ public sealed partial class MainWindow
 
     internal void ShowAddCategory(string category)
     {
-        if (category is not ("Props" or "Lights" or "Door" or "Roads" or "Elevators" or "Vfx" or "Decal" or "Sound" or "Collision" or "Prefabs" or "Custom" or "Materials")) category = "Props";
+        if (category is not ("Props" or "Lights" or "Door" or "Roads" or "Elevators" or "Vfx" or "Decal" or "Sound" or "Collision" or "Prefabs" or "Custom" or "Materials" or "Probes")) category = "Props";
         if (SidebarTabs.SelectedItem != AddTab) SidebarTabs.SelectedItem = AddTab;
         bool changed = category != _addCategory;
         _addCategory = category; _settings.AddCategory = category;
-        foreach (var button in new[] { AddPropsButton, AddLightsButton, AddDoorsButton, AddRoadsButton, AddElevatorsButton, AddVfxButton, AddDecalsButton, AddSoundsButton, AddCollisionButton, AddPrefabsButton, AddCustomButton, AddMaterialsButton })
+        foreach (var button in new[] { AddPropsButton, AddLightsButton, AddDoorsButton, AddRoadsButton, AddElevatorsButton, AddVfxButton, AddDecalsButton, AddSoundsButton, AddCollisionButton, AddPrefabsButton, AddCustomButton, AddMaterialsButton, AddProbesButton })
             button.IsChecked = (string)button.Tag == category;
-        bool cards = category is "Props" or "Door" or "Roads" or "Elevators" or "Custom", list = category is "Vfx" or "Decal" or "Sound";
+        bool cards = category is "Props" or "Door" or "Roads" or "Elevators" or "Custom", list = category is "Vfx" or "Decal" or "Sound" or "Probes";
         AddGrid.Visibility = cards ? Visibility.Visible : Visibility.Collapsed;
         if (!cards) AddGrid.HideHover();
         HideEffectHover();
@@ -144,7 +144,7 @@ public sealed partial class MainWindow
                 if (_roadCatalog is null) { _ = EnsureRoadCatalog(); AddGrid.Show([], Loc.T("Reading road types…")); }
                 else ShowRoadTemplates();
                 break;
-            case "Vfx" or "Decal" or "Sound":
+            case "Vfx" or "Decal" or "Sound" or "Probes":
                 RefreshCatalog(s);
                 if (_addCategory == "Decal") RefreshDecalBank(s);
                 break;
@@ -267,7 +267,7 @@ public sealed partial class MainWindow
     private ElementResourceItem? ChosenResource() => _addCategory switch
     {
         "Decal" when ChosenDecal() is { } own => new ElementResourceItem(own.Name, "", own.MaterialPath, ElementKind.Decal),
-        "Vfx" or "Decal" or "Sound" => ElementCatalogList.SelectedItem as ElementResourceItem,
+        "Vfx" or "Decal" or "Sound" or "Probes" => ElementCatalogList.SelectedItem as ElementResourceItem,
         "Door" when AddGrid.SelectedItem is { } door => new ElementResourceItem(door.Name, "", door.Resource.Path, ElementKind.Door),
         _ => null
     };
@@ -289,11 +289,14 @@ public sealed partial class MainWindow
         if (s.Index is not { } index) { AddCount.Text = Loc.T("Open the game first."); return; }
         IReadOnlyList<ElementResourceItem> source = _addCategory switch
         {
-            "Vfx" => _vfxCatalog ??= index.ResourcesWithExtension(".particle", ".effect").Select(r => new ElementResourceItem(
+            // The user's own effects (VFX library) first, then the game's.
+            "Vfx" => [.. s.Vfx.List().Select(a => new ElementResourceItem(a.Name, Loc.F("my effect · {0} emitters", a.Emitters.Count), NCWE.Core.Fx.VfxPaths.Effect(a.Id), ElementKind.Effect)),
+                .. _vfxCatalog ??= index.ResourcesWithExtension(".particle", ".effect").Select(r => new ElementResourceItem(
                 Path.GetFileNameWithoutExtension(r.Path), (r.Path.EndsWith(".effect", StringComparison.OrdinalIgnoreCase) ? Loc.T("effect · ") : Loc.T("particles · ")) + Path.GetDirectoryName(r.Path),
-                r.Path, r.Path.EndsWith(".effect", StringComparison.OrdinalIgnoreCase) ? ElementKind.Effect : ElementKind.Particle)).ToArray(),
+                r.Path, r.Path.EndsWith(".effect", StringComparison.OrdinalIgnoreCase) ? ElementKind.Effect : ElementKind.Particle)).ToArray()],
             "Decal" => _decalCatalog ??= index.ResourcesWithExtension(".mi").Where(r => r.Path.Contains("decal", StringComparison.OrdinalIgnoreCase))
                 .Select(r => new ElementResourceItem(Path.GetFileNameWithoutExtension(r.Path), Path.GetDirectoryName(r.Path) ?? "", r.Path, ElementKind.Decal)).ToArray(),
+            "Probes" => index.ResourcesWithExtension(".envprobe").Select(r => new ElementResourceItem(Path.GetFileNameWithoutExtension(r.Path), Path.GetDirectoryName(r.Path) ?? "", r.Path, ElementKind.ReflectionProbe)).ToArray(),
             _ => SoundItems(s)
         };
         var terms = AddSearch.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);

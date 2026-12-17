@@ -13,7 +13,7 @@ namespace NCWE.Formats;
 public sealed class SnapshotCache
 {
     // Bump when SectorReader/StreamingCatalogReader output or the record shapes change.
-    public const string Conversion = "ncwe-snapshot-v27-wk9.0.1";
+    public const string Conversion = "ncwe-snapshot-v32-wk9.1.1-cp2.5";
     private static readonly JsonSerializerOptions Options = new() { IncludeFields = true, NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals };
     private readonly string _directory;
     public string Directory => _directory;
@@ -22,8 +22,11 @@ public sealed class SnapshotCache
     public long Misses => Interlocked.Read(ref _misses);
     public long CorruptEntries => Interlocked.Read(ref _corrupt);
 
-    // Entries live in a folder named after the conversion version; older version folders
-    // and the flat pre-versioning layout are unusable and deleted in the background.
+    // Entries live in a folder named after the conversion version. The two most recent older
+    // version folders stay as baselines (SnapshotBaselines: the sectors as a project saw them
+    // before a game update, read when its edits move to the new sectors); older ones and the
+    // flat pre-versioning layout are deleted in the background.
+    public const int KeptBaselines = 2;
     public SnapshotCache(string directory)
     {
         var root = Path.GetFullPath(directory);
@@ -33,8 +36,9 @@ public sealed class SnapshotCache
         {
             try
             {
-                foreach (var stale in new DirectoryInfo(root).EnumerateDirectories("ncwe-snapshot-*"))
-                    if (!string.Equals(stale.FullName, _directory, StringComparison.OrdinalIgnoreCase)) try { stale.Delete(true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                foreach (var stale in new DirectoryInfo(root).EnumerateDirectories("ncwe-snapshot-*")
+                    .Where(d => !string.Equals(d.FullName, _directory, StringComparison.OrdinalIgnoreCase)).OrderByDescending(d => d.LastWriteTimeUtc).Skip(KeptBaselines))
+                    try { stale.Delete(true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                 foreach (var legacy in new DirectoryInfo(root).EnumerateFiles("*.json.gz*")) try { legacy.Delete(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }

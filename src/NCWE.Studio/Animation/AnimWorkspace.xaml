@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- The animation studio: animations imported (FBX, glTF, BVH, Collada...) or taken from the game,
+     carried onto the game's characters, edited (trim, speed, loop, in place, mirror, key poses) and
+     put together into Open77 locomotion styles; exported as Open77 packages or .anims files. -->
+<UserControl
+    x:Class="NCWE.Studio.Animation.AnimWorkspace"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:NCWE.Studio.Animation">
+
+    <Grid Background="{StaticResource ShellBackgroundBrush}" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,1,0,0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition x:Name="BottomRow" Height="210" />
+        </Grid.RowDefinitions>
+
+        <!-- ===== Toolbar ===== -->
+        <Grid Background="{StaticResource PaneHeaderBrush}" Padding="8,5" ColumnSpacing="6" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,0,0,1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+                <Button Click="OnBack" ToolTipService.ToolTip="Back to the world  (Ctrl+Shift+A)">
+                    <StackPanel Orientation="Horizontal" Spacing="7"><FontIcon Glyph="&#xE72B;" FontSize="13" /><TextBlock Text="World" /></StackPanel>
+                </Button>
+                <Rectangle Width="1" Height="20" Fill="{StaticResource HairlineBrush}" Margin="4,0" />
+                <FontIcon x:Name="DocumentGlyph" Glyph="&#xE805;" FontSize="15" Foreground="{StaticResource AccentBrush}" Margin="2,0,0,0" />
+                <TextBox x:Name="NameBox" MinWidth="200" MaxWidth="320" PlaceholderText="Animation name" MaxLength="120" LostFocus="OnNameCommitted" KeyDown="OnNameKey" />
+                <Ellipse x:Name="DirtyDot" Width="7" Height="7" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center" Visibility="Collapsed" ToolTipService.ToolTip="Not saved" />
+                <DropDownButton ToolTipService.ToolTip="Start a new animation or locomotion style">
+                    <StackPanel Orientation="Horizontal" Spacing="7"><FontIcon Glyph="&#xE710;" FontSize="13" /><TextBlock Text="New" /></StackPanel>
+                    <DropDownButton.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                            <MenuFlyoutItem Text="Empty animation (key poses on the rest pose)" Click="OnNewEmpty"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE805;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="Clip package (animations a script plays)" Click="OnNewClipPackage"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F1;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem Text="Locomotion style (idle, walk / run, crouch)" Click="OnNewStyle"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE9E9;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                        </MenuFlyout>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+                <Button Click="OnImportFile" ToolTipService.ToolTip="Animation files made elsewhere, one or several at once: FBX, glTF / GLB, BVH, Collada (.dae), SMD... (Mixamo, Unreal, Unity, Blender rigs are mapped by themselves)">
+                    <StackPanel Orientation="Horizontal" Spacing="7"><FontIcon Glyph="&#xE8B5;" FontSize="13" /><TextBlock Text="Import…" /></StackPanel>
+                </Button>
+                <Button Click="OnOpenGame" ToolTipService.ToolTip="Start from one of the game's animations (a copy you can edit)">
+                    <StackPanel Orientation="Horizontal" Spacing="7"><FontIcon Glyph="&#xE8B7;" FontSize="13" /><TextBlock Text="From the game…" /></StackPanel>
+                </Button>
+                <Button Click="OnSave" ToolTipService.ToolTip="Save into your animation library  (Ctrl+S)">
+                    <StackPanel Orientation="Horizontal" Spacing="7"><FontIcon Glyph="&#xE74E;" FontSize="13" /><TextBlock Text="Save" /></StackPanel>
+                </Button>
+                <DropDownButton ToolTipService.ToolTip="Export for Open77 or for other tools">
+                    <StackPanel Orientation="Horizontal" Spacing="7"><FontIcon Glyph="&#xEDE1;" FontSize="13" /><TextBlock Text="Export" /></StackPanel>
+                    <DropDownButton.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                            <MenuFlyoutItem x:Name="ExportStyleItem" Text="Export this package to Open77" Click="OnExportStyle" ToolTipService.ToolTip="The package open here, with its animations, where it goes (an Open77 server's resources folder, for instance), with an example gameplay resource"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xEDE1;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem Text="New clip package from your animations…" Click="OnExportClips" ToolTipService.ToolTip="Choose animations of your library: they become a clip package (animations a server script plays on players)"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F1;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem x:Name="ExportAnimsItem" Text=".anims files (man and woman)…" Click="OnExportAnims" ToolTipService.ToolTip="The animation open here, cooked for the game's man_base and woman_base rigs"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A5;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                        </MenuFlyout>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+                <Button x:Name="UndoButton" Style="{StaticResource IconButtonStyle}" Click="OnUndo" ToolTipService.ToolTip="Undo  (Ctrl+Z)"><FontIcon Glyph="&#xE7A7;" FontSize="14" /></Button>
+                <Button x:Name="RedoButton" Style="{StaticResource IconButtonStyle}" Click="OnRedo" ToolTipService.ToolTip="Redo  (Ctrl+Y)"><FontIcon Glyph="&#xE7A6;" FontSize="14" /></Button>
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
+                <ComboBox x:Name="BodyChoice" MinWidth="110" SelectionChanged="OnBodyChoice" ToolTipService.ToolTip="The character the animation plays on (Open77 exports both)">
+                    <ComboBoxItem Content="Man" Tag="Male" IsSelected="True" />
+                    <ComboBoxItem Content="Woman" Tag="Female" />
+                </ComboBox>
+                <ToggleButton x:Name="CharacterToggle" IsChecked="True" Click="OnViewToggle" ToolTipService.ToolTip="The character"><FontIcon Glyph="&#xE77B;" FontSize="14" /></ToggleButton>
+                <ToggleButton x:Name="SkeletonToggle" IsChecked="True" Click="OnViewToggle" ToolTipService.ToolTip="The game skeleton (click a joint to select it)"><FontIcon Glyph="&#xE8FD;" FontSize="14" /></ToggleButton>
+                <ToggleButton x:Name="SourceToggle" Click="OnViewToggle" ToolTipService.ToolTip="The source skeleton beside it, as the retargeting reads it"><FontIcon Glyph="&#xE8AB;" FontSize="14" /></ToggleButton>
+                <ToggleButton x:Name="GridToggle" IsChecked="True" Click="OnViewToggle" ToolTipService.ToolTip="Ground grid and a 1.8 m figure for scale"><FontIcon Glyph="&#xE80A;" FontSize="14" /></ToggleButton>
+                <ToggleButton x:Name="RootMotionToggle" IsChecked="True" Click="OnViewToggle" ToolTipService.ToolTip="Let the hips travel (off: the character stays over its place)"><FontIcon Glyph="&#xE7C1;" FontSize="14" /></ToggleButton>
+                <ToggleButton x:Name="FollowToggle" IsChecked="True" Click="OnViewToggle" ToolTipService.ToolTip="The camera follows the character"><FontIcon Glyph="&#xE7B3;" FontSize="14" /></ToggleButton>
+                <ComboBox x:Name="BackdropChoice" MinWidth="110" SelectionChanged="OnBackdropChoice" ToolTipService.ToolTip="Background of the scene">
+                    <ComboBoxItem Content="Night" Tag="0.047,0.055,0.07" IsSelected="True" />
+                    <ComboBoxItem Content="Black" Tag="0,0,0" />
+                    <ComboBoxItem Content="Grey" Tag="0.32,0.33,0.35" />
+                    <ComboBoxItem Content="Daylight" Tag="0.55,0.66,0.78" />
+                </ComboBox>
+            </StackPanel>
+        </Grid>
+
+        <!-- ===== Library · viewport · details ===== -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="290" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="380" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left: animations and styles of the library -->
+            <Grid Background="{StaticResource SidebarBackgroundBrush}" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,0,1,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <SelectorBar x:Name="LeftTabs" SelectionChanged="OnLeftTab">
+                    <SelectorBarItem x:Name="AnimationsTab" Text="Animations" IsSelected="True" />
+                    <SelectorBarItem x:Name="StylesTab" Text="Open77 packages" />
+                </SelectorBar>
+                <Grid Grid.Row="1" RowSpacing="6" Padding="8,4,8,8">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                    <TextBox x:Name="LibrarySearch" PlaceholderText="Search your library" TextChanged="OnLibrarySearch" />
+                    <ListView x:Name="LibraryList" Grid.Row="1" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="OnLibraryItem" RightTapped="OnLibraryRightTapped" />
+                    <TextBlock x:Name="LibraryEmpty" Grid.Row="1" Style="{StaticResource HintStyle}" TextWrapping="Wrap" Margin="4,10" Visibility="Collapsed" />
+                </Grid>
+            </Grid>
+
+            <!-- Centre: the scene -->
+            <Grid Grid.Column="1" Background="#0C0E12">
+                <SwapChainPanel x:Name="Scene" IsTabStop="True" />
+                <Border Style="{StaticResource FloatingCardStyle}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10" Padding="9,6" IsHitTestVisible="False">
+                    <TextBlock x:Name="StatsText" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" />
+                </Border>
+                <!-- Top right: the style's parameters, to drive its preview -->
+                <Border x:Name="DrivePanel" Style="{StaticResource FloatingCardStyle}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10" Padding="10,8" Width="250" Visibility="Collapsed">
+                    <StackPanel x:Name="DriveStack" Spacing="4" />
+                </Border>
+                <TextBlock Style="{StaticResource HintStyle}" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="12,0,0,8" IsHitTestVisible="False"
+                           Text="Drag: orbit · right drag: pan · wheel: zoom · click: select a joint · F: frame · Space: play/pause" />
+                <TextBlock x:Name="SceneNote" Style="{StaticResource HintStyle}" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,34" TextWrapping="Wrap" MaxWidth="520" TextAlignment="Center" Visibility="Collapsed" />
+                <!-- Nothing open yet: how it works and where to start -->
+                <Border x:Name="WelcomeCard" Style="{StaticResource FloatingCardStyle}" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="560" Padding="22,18" Visibility="Collapsed">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="Animations for Open77" FontSize="20" FontWeight="SemiBold" />
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource HintStyle}" FontSize="13"
+                                   Text="1. Import animation files (Mixamo, Unreal, Blender... FBX, glTF, BVH) or start from one of the game's. They play here on the game's man and woman." />
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource HintStyle}" FontSize="13"
+                                   Text="2. Check each one: its bones are mapped by themselves; say whether it is a cycle (walk, idle) or a one-shot (emote, dance)." />
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource HintStyle}" FontSize="13"
+                                   Text="3. Put them in an Open77 package: a clip package (scripts play its clips) or a locomotion style (how players walk and run)." />
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource HintStyle}" FontSize="13"
+                                   Text="4. Export the package into your server's resources: an example script comes with it (/anim &lt;clip&gt;), and the Lua to play it from yours." />
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                            <Button Style="{StaticResource AccentButtonStyle}" Click="OnWelcomeImport">
+                                <StackPanel Orientation="Horizontal" Spacing="7"><FontIcon Glyph="&#xE8B5;" FontSize="13" /><TextBlock Text="Import animation files…" /></StackPanel>
+                            </Button>
+                            <Button Click="OnWelcomeGame">
+                                <StackPanel Orientation="Horizontal" Spacing="7"><FontIcon Glyph="&#xE8B7;" FontSize="13" /><TextBlock Text="From the game…" /></StackPanel>
+                            </Button>
+                            <Button Click="OnWelcomeLibrary">
+                                <StackPanel Orientation="Horizontal" Spacing="7"><FontIcon Glyph="&#xE8F1;" FontSize="13" /><TextBlock Text="My library" /></StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Right: details -->
+            <Grid Grid.Column="2" Background="{StaticResource SidebarBackgroundBrush}" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1,0,0,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Grid Padding="12,9,12,8" ColumnSpacing="8" Background="{StaticResource PaneHeaderBrush}" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,0,0,1">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                    <FontIcon x:Name="DetailsGlyph" Glyph="&#xE805;" FontSize="14" Foreground="{StaticResource AccentBrush}" />
+                    <StackPanel Grid.Column="1">
+                        <TextBlock x:Name="DetailsTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="DetailsSubtitle" Style="{StaticResource HintStyle}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Grid>
+                <ScrollViewer Grid.Row="1" Padding="0,0,4,0">
+                    <StackPanel x:Name="DetailsPanel" Padding="12,8,12,16" Spacing="10" />
+                </ScrollViewer>
+            </Grid>
+        </Grid>
+
+        <!-- ===== Transport ===== -->
+        <Grid Grid.Row="2" Background="{StaticResource PaneHeaderBrush}" Padding="8,4" ColumnSpacing="6" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,1,0,1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+                <Button Style="{StaticResource IconButtonStyle}" Click="OnRestart" ToolTipService.ToolTip="Play from the start"><FontIcon Glyph="&#xE892;" FontSize="13" /></Button>
+                <Button Style="{StaticResource IconButtonStyle}" Click="OnStepBack" ToolTipService.ToolTip="One frame back  (Left)"><FontIcon Glyph="&#xE76B;" FontSize="13" /></Button>
+                <Button Style="{StaticResource IconButtonStyle}" Click="OnPlayPause" ToolTipService.ToolTip="Play or pause  (Space)"><FontIcon x:Name="PlayIcon" Glyph="&#xE769;" FontSize="13" /></Button>
+                <Button Style="{StaticResource IconButtonStyle}" Click="OnStepForward" ToolTipService.ToolTip="One frame on  (Right)"><FontIcon Glyph="&#xE76C;" FontSize="13" /></Button>
+                <ToggleButton x:Name="LoopToggle" IsChecked="True" Click="OnLoopToggle" ToolTipService.ToolTip="Play again and again"><FontIcon Glyph="&#xE8EE;" FontSize="13" /></ToggleButton>
+                <ComboBox x:Name="SpeedChoice" MinWidth="80" SelectionChanged="OnSpeedChoice" ToolTipService.ToolTip="Playback speed">
+                    <ComboBoxItem Content="×0.1" Tag="0.1" /><ComboBoxItem Content="×0.25" Tag="0.25" /><ComboBoxItem Content="×0.5" Tag="0.5" />
+                    <ComboBoxItem Content="×1" Tag="1" IsSelected="True" /><ComboBoxItem Content="×2" Tag="2" />
+                </ComboBox>
+                <TextBlock x:Name="TimeText" FontFamily="{StaticResource MonoFont}" FontSize="12" VerticalAlignment="Center" Margin="8,0" MinWidth="150" />
+            </StackPanel>
+            <SelectorBar x:Name="BottomTabs" Grid.Column="2" SelectionChanged="OnBottomTab">
+                <SelectorBarItem x:Name="TimelineTab" Text="Time line" IsSelected="True" />
+                <SelectorBarItem x:Name="GraphTab" Text="Locomotion graph" />
+            </SelectorBar>
+        </Grid>
+
+        <!-- ===== Time line / locomotion graph ===== -->
+        <Grid Grid.Row="3" Background="{StaticResource FieldBackgroundBrush}">
+            <local:AnimTimeline x:Name="Timeline" />
+            <local:LocomotionCanvas x:Name="Graph" Visibility="Collapsed" />
+        </Grid>
+    </Grid>
+</UserControl>

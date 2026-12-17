@@ -11,7 +11,7 @@ internal sealed partial class StudioSession
 {
     // Game: a game object the project only hides or locks.
     // Lane: a drawn traffic lane (a two-way pair is one row); GameLane: a game lane the project changes.
-    public enum OutlinerKind { Mesh, Light, Effect, Sound, Decal, Door, Entity, Occluder, Collision, Road, Elevator, Lane, GameEdit, GameDeleted, Game, GameLane }
+    public enum OutlinerKind { Mesh, Light, Effect, Sound, Decal, Door, Entity, Occluder, Collision, Road, Elevator, Lane, GameEdit, GameDeleted, Game, GameLane, Interior, Zone, NativeInteraction, Npc, Workspot, Community, CrowdExclusion }
 
     public sealed record OutlinerItem(string Id, string Name, OutlinerKind Kind, string Detail, Vector3? Position);
 
@@ -29,7 +29,7 @@ internal sealed partial class StudioSession
     // Every object the project owns or edits, with its display name.
     public IReadOnlyList<OutlinerItem> OutlinerItems()
     {
-        if (_outlinerItems is { } cached && cached.Revision == Document.Revision && cached.Traffic == Traffic is not null) return cached.Items;
+        if (_outlinerItems is { } cached && cached.Revision == Document.ContentRevision && cached.Traffic == Traffic is not null) return cached.Items;
         var changes = Document.Project.Changes; var outliner = Outliner;
         var items = new List<OutlinerItem>(changes.Added.Count + changes.Elements.Count + changes.Collisions.Count + changes.Roads.Count + changes.Modified.Count);
         foreach (var a in changes.Added.Values)
@@ -84,7 +84,7 @@ internal sealed partial class StudioSession
         }
         for (int i = 0; i < items.Count; i++)
             if (outliner.Entries.GetValueOrDefault(items[i].Id)?.Label is { } label) items[i] = items[i] with { Name = label };
-        _outlinerItems = (Document.Revision, Traffic is not null, items);
+        _outlinerItems = (Document.ContentRevision, Traffic is not null, items);
         return items;
     }
 
@@ -102,18 +102,26 @@ internal sealed partial class StudioSession
 
     public static OutlinerKind KindOf(ElementKind kind) => kind switch
     {
-        ElementKind.Light => OutlinerKind.Light, ElementKind.Sound or ElementKind.CustomSound => OutlinerKind.Sound, ElementKind.Decal => OutlinerKind.Decal,
+        ElementKind.NativeInteraction => OutlinerKind.NativeInteraction,
+        ElementKind.NpcSpawner => OutlinerKind.Npc, ElementKind.Workspot => OutlinerKind.Workspot,
+        ElementKind.Community => OutlinerKind.Community, ElementKind.CrowdExclusion => OutlinerKind.CrowdExclusion,
+        ElementKind.Light => OutlinerKind.Light, ElementKind.Sound or ElementKind.CustomSound => OutlinerKind.Sound, ElementKind.Interior => OutlinerKind.Interior, ElementKind.Zone => OutlinerKind.Zone, ElementKind.Decal => OutlinerKind.Decal,
         ElementKind.Door => OutlinerKind.Door, ElementKind.Entity => OutlinerKind.Entity, ElementKind.Occluder => OutlinerKind.Occluder,
         _ => OutlinerKind.Effect
     };
 
     private static string ElementDetail(ElementProperties p) => p.Kind switch
     {
+        ElementKind.NpcSpawner => p.Npc?.CharacterRecord ?? "", ElementKind.Workspot => p.Resource,
+        ElementKind.Community => Loc.T("Community"), ElementKind.CrowdExclusion => Loc.T("Crowd exclusion"),
         ElementKind.Light => Loc.F("{0} · {1:0} lm", p.LightType, p.Intensity),
         ElementKind.Sound => Loc.F("sound · {0:0.#} m", p.Radius),
+        ElementKind.NativeInteraction => p.Interaction is { } nif ? "NIF · " + Loc.T(NifCatalog.Get(nif.Type).Name) : "NIF",
         ElementKind.CustomSound => Loc.F("custom sound · {0:0.#} m{1}", p.Radius, (p.Audio is { Synced: true } ? Loc.T(" · synced") : "")),
         ElementKind.Door or ElementKind.Entity => Path.GetFileNameWithoutExtension(p.Resource),
         ElementKind.Occluder => Loc.F("occluder · {0}", p.OccluderType),
+        ElementKind.Interior => Loc.T("interior zone"),
+        ElementKind.Zone => p.Zone is { } zone ? zone.Kind switch { ZoneKind.Security => Loc.F("security area · {0}", Loc.T(SecurityName(zone.Security))), ZoneKind.PoliceFree => Loc.T("police-free area"), _ => Loc.T("zone") } : Loc.T("zone"),
         _ => Path.GetFileNameWithoutExtension(p.Resource)
     };
 
@@ -217,7 +225,7 @@ internal sealed partial class StudioSession
             foreach (var lift in objects.Where(Elevators.ContainsKey).ToArray()) Apply(() => Document.DeleteElevator(lift));
             var rest = objects.Where(o => !Document.Project.Changes.Roads.ContainsKey(o) && !lanes.Contains(o) && !Document.Elevators.ContainsKey(o)).ToArray();
             if (rest.Length > 0 && !Apply(() => Document.DeleteMany(rest))) return false;
-            Select(null);
+            Select(null, recordHistory: false);
             RoadVersion++;
             return EditOutliner(o => o.DeleteSubtree(id), Loc.T("Delete folder"));
         }

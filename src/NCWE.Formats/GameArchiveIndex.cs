@@ -153,11 +153,13 @@ public sealed partial class GameArchiveIndex : IDisposable
     // The user's custom decals: shown, placed and exported like the game's (see CustomDecalLibrary).
     public CustomDecals.ICustomDecalSource? Decals { get; set; }
 
+    // allowSkinned: for a mesh placed in the world (see LoadMesh); the export asks for it, since a
+    // project may hold such meshes (copied from the game's nodes, or imported from another tool's world).
     public async Task<MeshAsset> LoadMeshAsync(ulong hash, CancellationToken cancellation = default,
-        long maximumCpuBytes = long.MaxValue, long maximumSourceBytes = 256 * 1024 * 1024)
+        long maximumCpuBytes = long.MaxValue, long maximumSourceBytes = 256 * 1024 * 1024, bool allowSkinned = false)
     {
         await _worker.WaitAsync(cancellation);
-        try { return await Task.Run(() => LoadMesh(hash, cancellation, maximumCpuBytes, maximumSourceBytes), cancellation); }
+        try { return await Task.Run(() => LoadMesh(hash, cancellation, maximumCpuBytes, maximumSourceBytes, allowSkinned), cancellation); }
         finally { _worker.Release(); }
     }
 
@@ -281,7 +283,11 @@ public sealed partial class GameArchiveIndex : IDisposable
         using (file)
         {
             if (file.RootChunk is not CMesh { RenderResourceBlob.Chunk: rendRenderMeshBlob blob } mesh)
+            {
+                // Plane and road occluders have nothing to render with: their occluder is their shape.
+                if (file.RootChunk is CMesh bare && OccluderAsMesh(bare, entry.FileName, sourceHash, Path.GetFileName(entry.Archive.ArchiveAbsolutePath), watch.Elapsed.TotalMilliseconds) is { } occluder) return occluder;
                 throw new NotSupportedException("Resource has no supported static mesh render buffer.");
+            }
             var info = MeshTools.GetMeshesinfo(blob, mesh);
             if (!allowSkinned && info.weightCounts.Any(w => w != 0)) throw new NotSupportedException("Skinned meshes are outside the static-mesh viewer's support.");
             long convertedBytes = checked(info.vertCounts.Sum(v => (long)v * 24) + info.indCounts.Sum(v => (long)v * 4));

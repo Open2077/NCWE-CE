@@ -189,6 +189,7 @@ public static class TrafficExporter
             fragment.LaneX1 = scale > 0 ? Math.Min(fragment.LaneX1 * scale, length) : 0;
             fragment.LaneX2 = scale > 0 ? Math.Min(fragment.LaneX2 * scale, length) : length;
         }
+        if (state.Crowd is { } crowd) CrowdLanes.Write(lane, crowd);
         var materials = lane.RoadMaterials;
         if (scale <= 0 && materials.Count > 1) lane.RoadMaterials = materials = new CArray<worldRoadMaterialInfo>([materials[0]]);
         foreach (var material in materials) material.StartOffset = scale > 0 ? Math.Min(material.StartOffset * scale, length) : 0;

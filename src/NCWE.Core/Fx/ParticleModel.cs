@@ -179,18 +179,22 @@ public sealed class FxEmitter
     public int InitialParticles { get; init; }
     // Particles stay in the emitter's frame (they follow it when it moves).
     public bool Local { get; init; }
+    // Births of a frame spread along the way the emitter moved in it (UseSubFrameEmission).
+    public bool SubFrameEmission { get; init; }
     public bool Sorted { get; init; }
-    // Trails: metres of texture, and whether the ribbon faces the camera.
+    // Trails and beams: how many times their picture repeats per metre of length.
     public float TexturesPerUnit { get; init; } = 1;
 
-    // Whether the editor draws the emitter: quads and meshes of the templates whose shaders are
-    // ported. Screen effects, trails, beams and the other templates (heat haze, liquids...) are not.
+    // Whether the editor draws the emitter: quads, ribbons (trails, both kinds facing the camera)
+    // and meshes of the templates whose shaders are ported. Screen effects, beams and the other
+    // templates (heat haze, liquids...) are not.
     public bool Drawable => Drawer switch
     {
         FxDrawer.Mesh => Meshes.Length > 0 && Material.Shader == FxShader.Mesh,
-        FxDrawer.Screen or FxDrawer.Trail or FxDrawer.FacingTrail or FxDrawer.Beam or FxDrawer.FacingBeam => false,
+        FxDrawer.Screen or FxDrawer.Beam or FxDrawer.FacingBeam => false,
         _ => Material.Shader is FxShader.Blackbody or FxShader.Generic
     };
+    public bool Ribbon => Drawer is FxDrawer.Trail or FxDrawer.FacingTrail;
 }
 
 // A particle system (.particle).

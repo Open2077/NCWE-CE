@@ -34,6 +34,7 @@ public static partial class Open77ResourceExporter
     [GeneratedRegex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant)] private static partial Regex ResourceNamePattern();
     [GeneratedRegex(@"^(?<indent>\s*)(?<key>resource|version|preload_mod|dependency|server_script|client_script|shared_script|files)\b(?<rest>.*)$", RegexOptions.CultureInvariant)] private static partial Regex DirectiveLine();
     [GeneratedRegex(@"(['""])(?<v>.*?)\1", RegexOptions.CultureInvariant)] private static partial Regex Quoted();
+    [GeneratedRegex(@"(?m)^\s*client_script\b", RegexOptions.CultureInvariant)] private static partial Regex ClientScript();
 
     public static bool IsResourceName(string name) => ResourceNamePattern().IsMatch(name);
 
@@ -48,6 +49,8 @@ public static partial class Open77ResourceExporter
     private static Open77ResourceReport Write(ExportResult? export, string resourceDirectory, Open77SoundSet sounds, string project, Guid projectId)
     {
         Open77Sounds.Validate(sounds);
+        if (export?.Manifest.Files.Any(f => f.RelativePath.Replace('\\', '/').StartsWith(NCWE.Core.NifProjectFormat.ProjectDirectory + "/", StringComparison.OrdinalIgnoreCase)) == true)
+            throw new InvalidDataException("NIF needs its CET project on the client. Use the ArchiveXL package export; Open77 resource exports cannot distribute NIF projects.");
         if (export is null && sounds.IsEmpty) throw new InvalidDataException("The project has no exportable changes.");
         string directory = Path.GetFullPath(resourceDirectory).TrimEnd(Path.DirectorySeparatorChar);
         string name = Path.GetFileName(directory);
@@ -266,9 +269,23 @@ public static partial class Open77ResourceExporter
         if (folder?.Parent is not { } server) { yield return "No Open77 server folder (…\\resources\\…) found above this resource: add it to a server's resources and its resources.load list."; yield break; }
         var configurations = server.EnumerateFiles("server*.jsonc").Concat(server.EnumerateFiles("server*.json")).ToArray();
         if (configurations.Length == 0) { yield return $"No server configuration in {server.FullName}."; yield break; }
-        bool loader = Directory.EnumerateDirectories(folder.FullName, "archivexl", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 3, IgnoreInaccessible = true })
-            .Any(d => File.Exists(Path.Combine(d, "open77.lua")));
+        var loaders = Directory.EnumerateDirectories(folder.FullName, "archivexl", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 3, IgnoreInaccessible = true })
+            .Select(d => Path.Combine(d, "open77.lua")).Where(File.Exists).ToArray();
+        bool loader = loaders.Length != 0;
         if (!loader) yield return "The server has no \"archivexl\" loader resource (resources/assets/loaders/archivexl): the world needs ArchiveXL.";
+        foreach (var path in loaders)
+        {
+            string text;
+            try { text = File.ReadAllText(path); } catch (IOException) { continue; }
+            var declared = Regex.Match(text, @"(?m)^\s*version\s*\(?\s*(['""])(?<v>\d+\.\d+\.\d+)");
+            if (declared.Success && Version.Parse(declared.Groups["v"].Value) < Version.Parse(ArchiveXlConfiguration.TargetVersion))
+                yield return $"The server's \"archivexl\" loader declares {declared.Groups["v"].Value}: the world depends on \"archivexl >={ArchiveXlConfiguration.TargetVersion}\". Update the loader ({ArchiveXlConfiguration.ReleasesUrl}).";
+            // A resource with only server scripts is not sent to clients: a client resource depending
+            // on it fails to activate on every client (missing_dependency:archivexl).
+            if (!ClientScript().IsMatch(text) && File.Exists(Path.Combine(resourceDirectory, "open77.lua"))
+                && ClientScript().IsMatch(File.ReadAllText(Path.Combine(resourceDirectory, "open77.lua"))))
+                yield return $"The server's \"archivexl\" loader ({Path.GetRelativePath(server.FullName, Path.GetDirectoryName(path)!)}) has no client_script, so clients never receive it, while \"{name}\" runs on the client (custom sounds) and depends on it: every client would fail to join (missing_dependency:archivexl). Add a client_script to the loader (a file with only a comment is enough).";
+        }
         foreach (var file in configurations)
         {
             string text;

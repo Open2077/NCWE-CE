@@ -29,6 +29,7 @@ public sealed partial class MainWindow
         "decals" => Loc.T("Cooking your decals"),
         "materials" => Loc.T("Writing the materials and the meshes wearing them"),
         "traffic" => Loc.T("Writing the traffic lanes"),
+        "navigation" => Loc.T("Writing the navigation"),
         "archive" => Loc.T("Writing and checking the archive"),
         "finish" => Loc.T("Writing the manifest"),
         "open77" => Loc.T("Packaging the Open77 resource"),

@@ -61,7 +61,7 @@ internal sealed partial class StudioSession
         {
             var changes = Document.Project.Changes;
             return changes.Modified.Count > 0 || changes.Added.Count > 0 || changes.Roads.Count > 0 || changes.Collisions.Count > 0
-                || (changes.Traffic?.Count ?? 0) > 0 || changes.Elements.Values.Any(e => e.Properties.Kind != ElementKind.CustomSound);
+                || (changes.Traffic?.Count ?? 0) > 0 || changes.CrowdProfiles.Count > 0 || changes.Elements.Values.Any(e => e.Properties.Kind != ElementKind.CustomSound);
         }
     }
 

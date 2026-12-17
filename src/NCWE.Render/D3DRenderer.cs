@@ -20,6 +20,16 @@ public sealed partial class D3DRenderer : IDisposable
     public ID3D11DeviceContext Context { get; }
     public string AdapterName { get; }
     public ulong DedicatedVideoMemory { get; }
+    // The video memory the system lets this process use now and what it uses of it (bytes), or
+    // null where the system does not say. Another program that fills the card (the game running
+    // beside the editor) lowers the first.
+    private readonly IDXGIAdapter3? _adapter3;
+    public (long Budget, long Usage)? VideoMemory()
+    {
+        if (_adapter3 is null) return null;
+        try { var info = _adapter3.QueryVideoMemoryInfo(0, MemorySegmentGroup.Local); return ((long)info.Budget, (long)info.CurrentUsage); }
+        catch (Exception ex) when (ex is SharpGen.Runtime.SharpGenException or InvalidOperationException) { return null; }
+    }
     // A composition swap chain is attached to a XAML SwapChainPanel by the host.
     public IDXGISwapChain1 SwapChain => _swap;
     public int SampleCount { get; }
@@ -94,7 +104,11 @@ public sealed partial class D3DRenderer : IDisposable
             [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0], out var device, out _, out var context).CheckError();
         Device = device!; Context = context!;
         using (var dxgi = Device.QueryInterface<IDXGIDevice>())
-        using (var adapter = dxgi.GetAdapter()) { AdapterName = adapter.Description.Description; DedicatedVideoMemory = adapter.Description.DedicatedVideoMemory; }
+        using (var adapter = dxgi.GetAdapter())
+        {
+            AdapterName = adapter.Description.Description; DedicatedVideoMemory = adapter.Description.DedicatedVideoMemory;
+            _adapter3 = adapter.QueryInterfaceOrNull<IDXGIAdapter3>();
+        }
         SampleCount = samples > 1 && Device.CheckMultisampleQualityLevels(Format.B8G8R8A8_UNorm, (uint)samples) > 0
             && Device.CheckMultisampleQualityLevels(Format.D32_Float_S8X24_UInt, (uint)samples) > 0 ? samples : 1;
         var description = new SwapChainDescription1
@@ -225,6 +239,7 @@ public sealed partial class D3DRenderer : IDisposable
             if (Atmosphere || GameMaterials) DrawSky();
             BeginGeometry();
             RenderWorld(frame);
+            DrawPuppets(frame);
             DrawLines(frame);
         }
         else
@@ -260,6 +275,9 @@ public sealed partial class D3DRenderer : IDisposable
                 Context.UpdateSubresource(new InstanceFrame { ViewProjection = frame.ViewProjection, Eye = new(eye, 1f / Math.Max(1, SceneWidth)), Origin = new(Vector3.Zero, 1f / Math.Max(1, SceneHeight)) }, _instanceFrame);
                 DrawParticles(frame, eye);
             }
+            var puppetFrame = new CameraFrame(Vector3.Zero, camera.View, camera.Projection((float)SceneWidth / SceneHeight));
+            DrawPuppets(puppetFrame);
+            if (Puppets.Count > 0) DrawLines(puppetFrame);
         }
         if (_multisampled is not null) Context.ResolveSubresource(_scene!, 0, _multisampled, 0, Format.B8G8R8A8_UNorm);
     }
@@ -346,7 +364,9 @@ public sealed partial class D3DRenderer : IDisposable
     {
         ClearWorld();
         DisposeUploads();
+        DisposeRecorders();
         DisposeGpuTiming();
+        DisposePuppets();
         Context.ClearState(); Context.Flush(); foreach(var p in _parts)p.Dispose(); _parts.Clear();
         SceneTexture?.Dispose(); _sceneView?.Dispose(); _scene?.Dispose(); _multisampled?.Dispose(); _depthView?.Dispose(); _depthRead?.Dispose(); _depthSource?.Dispose(); _stencilSource?.Dispose(); _depth?.Dispose();
         _constants.Dispose(); _lighting.Dispose(); _vs.Dispose(); _ps.Dispose(); _skyVs.Dispose(); _skyPs.Dispose(); _layout.Dispose();

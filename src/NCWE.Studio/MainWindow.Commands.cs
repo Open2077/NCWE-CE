@@ -20,6 +20,7 @@ public sealed partial class MainWindow
     private void OnDuplicate(object sender, RoutedEventArgs e) => Session?.DuplicateSelected();
     private void OnDelete(object sender, RoutedEventArgs e) => Session?.DeleteSelected();
     private void OnResetTransform(object sender, RoutedEventArgs e) => Session?.ResetSelected();
+    private void OnRestoreOriginal(object sender, RoutedEventArgs e) => Session?.RestoreOriginal();
     private void OnDropToGround(object sender, RoutedEventArgs e) { if (!IsTextInputFocused()) Session?.DropSelectedToGround(); }
     private void OnDeselect(object sender, RoutedEventArgs e) => Session?.Select(null);
     private void OnFrameSelection(object sender, RoutedEventArgs e) => Session?.FrameSelection();
@@ -30,6 +31,7 @@ public sealed partial class MainWindow
     private void UpdateProjectPanel()
     {
         if (Session is not { } s) return;
+        ShowRebasedOnce();
         var changes = s.Document.Project.Changes;
         if (FocusManager.GetFocusedElement(Root.XamlRoot) != ProjectNameBox) ProjectNameBox.Text = s.Document.Project.Name;
         ProjectPathText.Text = s.ProjectPath

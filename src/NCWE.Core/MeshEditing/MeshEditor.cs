@@ -7,7 +7,7 @@ namespace NCWE.Core.MeshEditing;
 // Applies mesh edit operations. Every operation is deterministic: replaying the same list on the
 // same source gives the same vertices and triangles in the same order, which the operations that
 // name vertices or faces by index rely on. Indices out of range (an edited source) are skipped.
-public static class MeshEditor
+public static partial class MeshEditor
 {
     public static EditableMesh Apply(EditableMesh source, IEnumerable<MeshEditOp> ops)
     {
@@ -33,6 +33,9 @@ public static class MeshEditor
             case MoveFacesToPartOp m: MoveFacesToPart(mesh, m); break;
             case AddTrianglesOp a: AddTriangles(mesh, a); break;
             case TwoSidedOp t: TwoSided(mesh, t); break;
+            case UvCornersOp u: UvCorners(mesh, u); break;
+            case UvSeamsOp s: UvSeams(mesh, s); break;
+            case UvPinsOp p: UvPins(mesh, p); break;
         }
     }
 
@@ -505,7 +508,7 @@ public static class MeshEditor
 
     // --- UVs ------------------------------------------------------------------------------------------
 
-    private static List<Vector2>? Channel(EditablePart part, int channel)
+    internal static List<Vector2>? Channel(EditablePart part, int channel)
     {
         if (channel == 0) return part.Uv0;
         if (part.Uv1 is null) part.Uv1 = [.. part.Uv0];

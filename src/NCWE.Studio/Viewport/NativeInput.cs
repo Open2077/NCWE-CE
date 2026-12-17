@@ -9,7 +9,7 @@ internal static partial class NativeInput
     // and AZERTY (ZQSD), exactly like the game's default bindings.
     public const uint ScanForward = 0x11, ScanLeft = 0x1E, ScanBack = 0x1F, ScanRight = 0x20, ScanDown = 0x10, ScanUp = 0x12;
     public const uint ScanSpace = 0x39, ScanC = 0x2E;
-    public const int VkShift = 0x10, VkControl = 0x11, VkMenu = 0x12;
+    public const int VkShift = 0x10, VkControl = 0x11, VkMenu = 0x12, VkRightButton = 0x02, VkLeftButton = 0x01;
 
     [LibraryImport("user32.dll")] private static partial short GetAsyncKeyState(int key);
     [LibraryImport("user32.dll")] private static partial uint MapVirtualKeyW(uint code, uint type);
@@ -18,10 +18,15 @@ internal static partial class NativeInput
     [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetCursorPos(out Point point);
     [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool SetCursorPos(int x, int y);
     [LibraryImport("user32.dll")] private static partial uint GetDpiForWindow(nint window);
+    [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool IsIconic(nint window);
+    [LibraryImport("user32.dll")] private static partial uint GetWindowThreadProcessId(nint window, out uint process);
 
     [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
 
     public static bool IsForeground(nint window) => GetForegroundWindow() == window;
+    public static bool IsMinimized(nint window) => IsIconic(window);
+    // The process whose window has the keyboard (0: none).
+    public static int ForegroundProcess() { nint window = GetForegroundWindow(); if (window == 0) return 0; _ = GetWindowThreadProcessId(window, out uint process); return (int)process; }
     public static bool IsVirtualKeyDown(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
     // MAPVK_VSC_TO_VK_EX resolves the current keyboard layout.
     public static bool IsScanDown(uint scan) => IsVirtualKeyDown((int)MapVirtualKeyW(scan, 3));

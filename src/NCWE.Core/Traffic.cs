@@ -40,6 +40,9 @@ public sealed record TrafficLaneState(ImmutableArray<Vector3> Outline, float Wid
 {
     public ImmutableArray<TrafficLink> Out { get; init; } = [];
     public ImmutableArray<string> In { get; init; } = [];
+    // Null: an older project or newly drawn route retains the native/template crowd data.
+    // An empty fragment list explicitly removes the crowd from this lane.
+    public CrowdLaneSettings? Crowd { get; init; }
 
     [JsonIgnore] public float Length => TrafficGeometry.Length(Outline);
     [JsonIgnore] public bool IsRoad => (Flags & TrafficLaneFlags.Road) != 0;
@@ -57,7 +60,7 @@ public sealed record TrafficLaneState(ImmutableArray<Vector3> Outline, float Wid
         var into = In.IsDefault ? [] : In;
         foreach (var link in links) if (!TrafficKeys.IsValid(link.Lane)) throw new InvalidDataException("Invalid traffic link: " + link.Lane);
         foreach (var lane in into) if (!TrafficKeys.IsValid(lane)) throw new InvalidDataException("Invalid traffic link: " + lane);
-        return this with { Out = links, In = into };
+        return this with { Out = links, In = into, Crowd = Crowd?.Validated() };
     }
 }
 

@@ -16,6 +16,9 @@ namespace NCWE.Render;
 // particles, with Stretch the factor on its length), Pivot the drawer's pivot offset.
 // Meshes: Size.xy and Frame are the scale on the mesh's three axes; Axis and Pivot its orientation
 // (a quaternion, view space).
+// Ribbons (trails): one stretch between two particles. Position where it starts, Axis the way to
+// where it ends, Size the half widths at both ends, Frame and Stretch the picture's length
+// coordinate at both ends, Color the start's, Rotation the end's opacity.
 [StructLayout(LayoutKind.Sequential)]
 public struct ParticleInstance
 {
@@ -41,7 +44,8 @@ public sealed class ParticleBatch
 
 // Particles are drawn after the world and its glass, as the game draws them (its particle
 // templates' transparent pass): quads facing the camera, stretched along their motion or lying in
-// their emitter's plane, blended with premultiplied alpha (an emitter's AdditiveAlphaBlend says
+// their emitter's plane, ribbons through the particles of a trail (turned to the camera along
+// their length: the game's facing trails; its other trails are drawn the same way), blended with premultiplied alpha (an emitter's AdditiveAlphaBlend says
 // how much of the background its particles hide), tested against the scene's depth without
 // writing it, and faded where they meet a surface. Mesh particles (debris) are solid: drawn
 // first, lit like the world.
@@ -377,6 +381,7 @@ public sealed partial class D3DRenderer
     Texture2D PTex2 : register(t6);
 
     // p0: position (camera-relative), rotation; p1: half size, frame, stretch; axis: heading, pivot.
+    // Ribbon stretches: p0 start and the end's opacity, p1 half widths and picture coordinates at both ends, axis start to end.
     struct PIn { float4 p0:PRT0; float4 p1:PRT1; float4 color:PRT2; float4 axis:PRT3; uint vertex:SV_VertexID; };
     struct POut { float4 position:SV_POSITION; float4 uvFrame:TEXCOORD0; float4 color:TEXCOORD1; float3 world:TEXCOORD2; float3 normal:TEXCOORD3; };
     static const float2 ParticleCorner[6] = { float2(-1,-1), float2(1,-1), float2(1,1), float2(-1,-1), float2(1,1), float2(-1,1) };
@@ -393,6 +398,18 @@ public sealed partial class D3DRenderer
         float3 side = cross(heading, -toEye); float sl = length(side); side = sl > 1e-5 ? side/sl : CamRight.xyz;
         world = center + heading*(c.y*size.y*max(v.p1.w, 0) + v.axis.w*size.y) + side*(c.x*size.x);
         normal = toEye;
+      } else if (PDrawer == 6 || PDrawer == 7) {
+        // A stretch of ribbon: along it from start to end, across it as wide as each end, turned to the camera.
+        float t = c.y*.5 + .5;
+        float3 along = v.axis.xyz; float l = length(along);
+        float3 p = center + along*t;
+        float3 toEye = normalize(Eye.xyz - p);
+        float3 side = l > 1e-5 ? cross(along/l, toEye) : CamRight.xyz; float sl = length(side); side = sl > 1e-5 ? side/sl : CamRight.xyz;
+        world = p + side*(c.x*lerp(size.x, size.y, t));
+        POut o; o.position = mul(float4(world, 1), VP);
+        o.uvFrame = float4(lerp(v.p1.z, v.p1.w, t), c.x*.5 + .5, 0, 0); o.color = float4(v.color.rgb, lerp(v.color.a, v.p0.w, t));
+        o.world = world; o.normal = toEye;
+        return o;
       } else {
         float cs = cos(v.p0.w), sn = sin(v.p0.w);
         float2 d = float2(c.x*size.x, c.y*size.y + v.axis.w*size.y);

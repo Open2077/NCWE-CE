@@ -24,10 +24,10 @@ public sealed partial class GameArchiveIndex
             var embedded = file.EmbeddedFiles.Where(e => e.Content is worldFoliageCompiledResource).Select(e => (ulong)e.FileName.GetRedHash()).ToHashSet();
             foreach (var s in setups)
             {
-                if (sector.Nodes[s.NodeIndex].Chunk is not worldFoliageNode node) continue;
+                if (sector.Nodes[s.NodeIndex()].Chunk is not worldFoliageNode node) continue;
                 ulong hash = node.FoliageResource.DepotPath.GetRedHash();
                 found.Add((node.FoliageResource.DepotPath.GetResolvedText() ?? hash.ToString(), hash, EntryOrNull(hash) is not null, embedded.Contains(hash),
-                    new(s.Position.X, s.Position.Y, s.Position.Z), (int)(uint)node.PopulationSpanInfo.StancesCount));
+                    new(s.Transform.Position.X, s.Transform.Position.Y, s.Transform.Position.Z), (int)(uint)node.PopulationSpanInfo.StancesCount));
             }
         }
         return found;
@@ -47,8 +47,8 @@ public sealed partial class GameArchiveIndex
             var sector = (worldStreamingSector)file.RootChunk;
             if (sector.NodeData.Buffer.Data is not worldNodeDataBuffer setups) return found;
             foreach (var s in setups)
-                if (sector.Nodes[s.NodeIndex].Chunk is worldFoliageNode node)
-                    found.Add((Path.GetFileNameWithoutExtension(node.Mesh.DepotPath.GetResolvedText() ?? "?"), new(s.Position.X, s.Position.Y, s.Position.Z),
+                if (sector.Nodes[s.NodeIndex()].Chunk is worldFoliageNode node)
+                    found.Add((Path.GetFileNameWithoutExtension(node.Mesh.DepotPath.GetResolvedText() ?? "?"), new(s.Transform.Position.X, s.Transform.Position.Y, s.Transform.Position.Z),
                         (int)(uint)node.PopulationSpanInfo.StancesCount, node.StreamingDistance));
         }
         return found;
@@ -108,10 +108,10 @@ public sealed partial class GameArchiveIndex
             for (int i = 0; i < setups.Count && shown < limit; i++)
             {
                 var s = setups[i];
-                if (sector.Nodes[s.NodeIndex].Chunk is not worldFoliageNode node) continue;
+                if (sector.Nodes[s.NodeIndex()].Chunk is not worldFoliageNode node) continue;
                 shown++;
                 var span = node.PopulationSpanInfo;
-                yield return $"node {s.NodeIndex} setup ({s.Position.X:F1};{s.Position.Y:F1};{s.Position.Z:F1}) mesh {node.Mesh.DepotPath.GetResolvedText()} stances {span.StancesBegin}+{span.StancesCount} resource {node.FoliageResource.DepotPath.GetResolvedText()}";
+                yield return $"node {s.NodeIndex()} setup ({s.Transform.Position.X:F1};{s.Transform.Position.Y:F1};{s.Transform.Position.Z:F1}) mesh {node.Mesh.DepotPath.GetResolvedText()} stances {span.StancesBegin}+{span.StancesCount} resource {node.FoliageResource.DepotPath.GetResolvedText()}";
                 var resourceEntry = EntryOrNull(node.FoliageResource.DepotPath.GetRedHash());
                 if (resourceEntry is null) { yield return "   resource missing"; continue; }
                 using var rdata = ExtractEntry(resourceEntry, default);

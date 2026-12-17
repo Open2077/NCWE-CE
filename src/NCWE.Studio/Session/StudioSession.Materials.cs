@@ -33,8 +33,12 @@ internal sealed partial class StudioSession
         Index!.MaterialStore = MaterialBank;
         _dressedAssets.Clear(); _dressedKeys.Clear(); _dressedAdded = null;
         // An edited mesh's drawable wears its source's slots (StudioSession.MeshEdit).
-        return _projectMaterials = new ProjectMaterialSource(inner, Index, key => _editedMaterials?.PartSlots(key, Index.PartSlots));
+        return _projectMaterials = new ProjectMaterialSource(inner, Index, key => _editedMaterials?.PartSlots(key, Index.PartSlots), CustomOwnSurface);
     }
+
+    // An imported model's materials that glow, as surfaces (its other materials keep their baked look).
+    private MeshSurface? CustomOwnSurface(ulong hash) => CustomMeshes.OwnSurface(hash, (info, material) =>
+        material.Kind == CustomMaterialKind.Standard && material.EmissiveEV > 0 ? DefinitionSurface(material, CustomMeshes.TexturesFolder(info.Id)) : null);
     // What the material spheres are drawn from (the archives, the store's textures).
     public IMaterialSource? PreviewSource => _projectMaterials;
 
@@ -182,7 +186,7 @@ internal sealed partial class StudioSession
         }
         if (result.Count == 0) { if (Error.Length == 0) Error = Loc.T("None of the selected objects has this slot."); return []; }
         var kept = list.Where(id => result.Contains(id)).ToArray();
-        if (!result.SequenceEqual(kept) || result.Count != list.Length) SelectMany(result);
+        if (!result.SequenceEqual(kept) || result.Count != list.Length) SelectMany(result, recordHistory: false);
         bool copied = result.Except(list).Any();
         string? name = materialId is null ? null : Document.Materials[materialId].Name;
         // Whole sentences per case (no composed fragments: every language words them its own way).

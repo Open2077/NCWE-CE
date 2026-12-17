@@ -33,7 +33,7 @@ public sealed record GameSoundPlan(GameSoundEvent Event, GameSoundClip[] Clips, 
 // streams in sfx_container_*.opuspak (indexed by sfx_container.opusinfo), music and long
 // ambiences are streamed Wwise Vorbis .wem files, a few are embedded in the banks.
 // Thread-safe once opened; decoding allocates the whole clip.
-public sealed class GameSounds : IDisposable
+public sealed partial class GameSounds : IDisposable
 {
     private const string Folder = @"base\sound\soundbanks\";
     private readonly List<Archive> _archives = [];

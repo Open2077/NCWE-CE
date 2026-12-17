@@ -15,15 +15,12 @@ using Windows.System;
 
 namespace NCWE.Studio;
 
-// The mesh edit mode's panel (Inspector), its keys and its UV view. The mode itself lives in the
+// The mesh edit mode's panel (Inspector) and its keys (the UVs: MainWindow.UvEditor). The mode itself lives in the
 // session (StudioSession.MeshEdit) and the 3D view (ViewportController: picking, gizmo, openings).
 public sealed partial class MainWindow
 {
     private object? _meshPanelShown;
     private bool _syncingMeshPanel;
-    private ImmutableArray<PartIndices> _uvFaces = [];
-    private (Vector2 Min, float Scale)? _uvView;
-    private Vector2? _uvDragStart;
 
     private void OnMeshEditToggle(object sender, RoutedEventArgs e) => ToggleMeshEdit();
 
@@ -60,6 +57,7 @@ public sealed partial class MainWindow
             case VirtualKey.B: s.MeshSelectMode = MeshSelectMode.Face; s.MeshTool = MeshEditTool.Select; return true;
             case VirtualKey.C: s.MeshTool = s.MeshTool == MeshEditTool.Cut ? MeshEditTool.Select : MeshEditTool.Cut; return true;
             case VirtualKey.Delete: OnMeshDeleteFaces(this, new RoutedEventArgs()); return true;
+            case VirtualKey.F: s.MeshCreateFace(); return true;
         }
         return false;
     }
@@ -120,7 +118,6 @@ public sealed partial class MainWindow
             MeshLinkedText.Text = Loc.F("The game's collision of this mesh: {0} actors. Its occluders: {1}.", collision, occluders);
             MeshRemoveCollisionButton.IsEnabled = collision > 0;
             MeshRemoveOccludersButton.IsEnabled = occluders > 0;
-            DrawUvs(s);
         }
         finally { _syncingMeshPanel = false; }
     }
@@ -162,6 +159,7 @@ public sealed partial class MainWindow
     }
 
     private void OnMeshDeleteFaces(object sender, RoutedEventArgs e) { if (_viewport is { } v && MeshFaces(v.Session) is { } faces) v.Session.MeshEditDo(new DeleteFacesOp(faces)); }
+    private void OnMeshCreateFace(object sender, RoutedEventArgs e) => Session?.MeshCreateFace(MeshPartBox.SelectedIndex);
     private void OnMeshSubdivide(object sender, RoutedEventArgs e) { if (_viewport is { } v && MeshFaces(v.Session) is { } faces) v.Session.MeshEditDo(new SubdivideFacesOp(faces)); }
     private void OnMeshFlip(object sender, RoutedEventArgs e) { if (_viewport is { } v && MeshFaces(v.Session) is { } faces) v.Session.MeshEditDo(new FlipFacesOp(faces)); }
     // The selected faces, or every face when none is selected (a whole wall or floor).
@@ -220,77 +218,5 @@ public sealed partial class MainWindow
         if (_viewport is not { } v || v.Session.MeshEditId is not { } id) return;
         var occluders = v.Session.Document.OccludersOf(id).ToArray();
         if (occluders.Length > 0) v.Session.DeleteBatch(occluders);
-    }
-
-    // --- The UV view: the selected faces' UV0 over a grid of texture squares --------------------------------
-
-    private void DrawUvs(StudioSession s)
-    {
-        MeshUvCanvas.Children.Clear();
-        _uvView = null;
-        if (s.MeshEditResult is not { } mesh) return;
-        var faces = s.MeshSelectedFaces;
-        _uvFaces = faces;
-        double size = MeshUvCanvas.Width;
-        var points = new List<(Vector2 A, Vector2 B)>();
-        foreach (var (p, f) in MeshSelection.Flatten(faces).Take(3000))
-        {
-            if (p >= mesh.Parts.Count || f >= mesh.Parts[p].TriangleCount) continue;
-            var part = mesh.Parts[p]; var (a, b, c) = part.Triangle(f);
-            points.Add((part.Uv0[a], part.Uv0[b])); points.Add((part.Uv0[b], part.Uv0[c])); points.Add((part.Uv0[c], part.Uv0[a]));
-        }
-        // The view frames the UVs (at least one texture square, from 0 to 1).
-        var min = new Vector2(0); var max = new Vector2(1);
-        foreach (var (a, b) in points) { min = Vector2.Min(min, Vector2.Min(a, b)); max = Vector2.Max(max, Vector2.Max(a, b)); }
-        float span = Math.Max(max.X - min.X, max.Y - min.Y) * 1.08f;
-        min -= new Vector2(span * .04f);
-        float scale = (float)size / span;
-        _uvView = (min, scale);
-        Windows.Foundation.Point P(Vector2 uv) => new((uv.X - min.X) * scale, (uv.Y - min.Y) * scale);
-        // Texture squares: each unit of UV.
-        for (int i = (int)MathF.Floor(min.X); i <= (int)MathF.Ceiling(min.X + span); i++)
-            MeshUvCanvas.Children.Add(new Line { X1 = (i - min.X) * scale, X2 = (i - min.X) * scale, Y1 = 0, Y2 = size, Stroke = new SolidColorBrush(i == 0 || i == 1 ? Colors.DimGray : ColorHelper.FromArgb(255, 40, 42, 48)), StrokeThickness = 1 });
-        for (int j = (int)MathF.Floor(min.Y); j <= (int)MathF.Ceiling(min.Y + span); j++)
-            MeshUvCanvas.Children.Add(new Line { Y1 = (j - min.Y) * scale, Y2 = (j - min.Y) * scale, X1 = 0, X2 = size, Stroke = new SolidColorBrush(j == 0 || j == 1 ? Colors.DimGray : ColorHelper.FromArgb(255, 40, 42, 48)), StrokeThickness = 1 });
-        var brush = new SolidColorBrush(ColorHelper.FromArgb(255, 255, 150, 40));
-        foreach (var (a, b) in points)
-        {
-            var pa = P(a); var pb = P(b);
-            MeshUvCanvas.Children.Add(new Line { X1 = pa.X, Y1 = pa.Y, X2 = pb.X, Y2 = pb.Y, Stroke = brush, StrokeThickness = 1 });
-        }
-        if (points.Count == 0)
-            MeshUvCanvas.Children.Add(new TextBlock { Text = Loc.T("Select faces to see their UVs."), Foreground = new SolidColorBrush(Colors.Gray), FontSize = 12, Margin = new Thickness(10) });
-    }
-
-    private void OnMeshUvPressed(object sender, PointerRoutedEventArgs e)
-    {
-        if (_uvView is null || _uvFaces.IsDefaultOrEmpty) return;
-        var p = e.GetCurrentPoint(MeshUvCanvas).Position;
-        _uvDragStart = new Vector2((float)p.X, (float)p.Y);
-        MeshUvCanvas.CapturePointer(e.Pointer);
-        e.Handled = true;
-    }
-
-    private void OnMeshUvMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if (_uvDragStart is not { } start) return;
-        var p = e.GetCurrentPoint(MeshUvCanvas).Position;
-        // The drag moves the drawn UVs (the grid stays); they are written on release.
-        var d = new Vector2((float)p.X, (float)p.Y) - start;
-        foreach (var child in MeshUvCanvas.Children.OfType<Line>().Where(l => l.Stroke is SolidColorBrush { Color.R: 255, Color.G: 150 }))
-            child.RenderTransform = new TranslateTransform { X = d.X, Y = d.Y };
-        e.Handled = true;
-    }
-
-    private void OnMeshUvReleased(object sender, PointerRoutedEventArgs e)
-    {
-        if (_uvDragStart is not { } start || _uvView is not { } view || _viewport is not { } v) return;
-        _uvDragStart = null;
-        MeshUvCanvas.ReleasePointerCapture(e.Pointer);
-        var p = e.GetCurrentPoint(MeshUvCanvas).Position;
-        var delta = (new Vector2((float)p.X, (float)p.Y) - start) / view.Scale;
-        if (delta.Length() > 1e-4f) v.Session.MeshEditDo(new UvTransformOp(_uvFaces, Matrix3x2.CreateTranslation(delta)));
-        else _meshPanelShown = null;
-        e.Handled = true;
     }
 }

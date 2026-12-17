@@ -18,10 +18,13 @@ public sealed record ProjectDelta
     public ImmutableDictionary<string, AuthoredElement?> Elements { get; init; } = ImmutableDictionary<string, AuthoredElement?>.Empty;
     public ImmutableDictionary<string, AuthoredCollision?> Collisions { get; init; } = ImmutableDictionary<string, AuthoredCollision?>.Empty;
     public ImmutableDictionary<string, TrafficLaneEdit?> Traffic { get; init; } = ImmutableDictionary<string, TrafficLaneEdit?>.Empty;
+    public ImmutableDictionary<string, CrowdProfile?> CrowdProfiles { get; init; } = ImmutableDictionary<string, CrowdProfile?>.Empty;
     public ImmutableDictionary<string, ElevatorDefinition?> Elevators { get; init; } = ImmutableDictionary<string, ElevatorDefinition?>.Empty;
     public ImmutableDictionary<string, Terrain.TerrainCellData?> Terrain { get; init; } = ImmutableDictionary<string, Terrain.TerrainCellData?>.Empty;
     public ImmutableDictionary<string, ProjectMaterial?> Materials { get; init; } = ImmutableDictionary<string, ProjectMaterial?>.Empty;
     public ImmutableDictionary<string, ProjectNote?> Notes { get; init; } = ImmutableDictionary<string, ProjectNote?>.Empty;
+    public ImmutableDictionary<string, Navigation.NavZone?> NavZones { get; init; } = ImmutableDictionary<string, Navigation.NavZone?>.Empty;
+    public ImmutableDictionary<string, Navigation.NavTileData?> NavTiles { get; init; } = ImmutableDictionary<string, Navigation.NavTileData?>.Empty;
     public ImmutableDictionary<string, OutlinerFolder?> Folders { get; init; } = ImmutableDictionary<string, OutlinerFolder?>.Empty;
     public ImmutableDictionary<string, OutlinerEntry?> Entries { get; init; } = ImmutableDictionary<string, OutlinerEntry?>.Empty;
     // Source baselines only ever grow: a delta adds them.
@@ -29,11 +32,11 @@ public sealed record ProjectDelta
 
     [JsonIgnore]
     public bool IsEmpty => Name is null && Modified.IsEmpty && Added.IsEmpty && Roads.IsEmpty && Elements.IsEmpty && Collisions.IsEmpty && Traffic.IsEmpty
-        && Elevators.IsEmpty && Terrain.IsEmpty && Materials.IsEmpty && Notes.IsEmpty && Folders.IsEmpty && Entries.IsEmpty && Sources.IsEmpty;
+        && CrowdProfiles.IsEmpty && Elevators.IsEmpty && Terrain.IsEmpty && Materials.IsEmpty && Notes.IsEmpty && NavZones.IsEmpty && NavTiles.IsEmpty && Folders.IsEmpty && Entries.IsEmpty && Sources.IsEmpty;
 
     [JsonIgnore]
     public int Count => (Name is null ? 0 : 1) + Modified.Count + Added.Count + Roads.Count + Elements.Count + Collisions.Count + Traffic.Count + Elevators.Count + Terrain.Count + Materials.Count + Notes.Count
-        + Folders.Count + Entries.Count + Sources.Count;
+        + CrowdProfiles.Count + NavZones.Count + NavTiles.Count + Folders.Count + Entries.Count + Sources.Count;
 
     // --- Difference --------------------------------------------------------------------------------
 
@@ -50,10 +53,13 @@ public sealed record ProjectDelta
             Elements = Diff(b.Elements, a.Elements),
             Collisions = Diff(b.Collisions, a.Collisions),
             Traffic = Diff(b.Traffic, a.Traffic),
+            CrowdProfiles = Diff(b.CrowdProfiles, a.CrowdProfiles),
             Elevators = Diff(b.Elevators, a.Elevators),
             Terrain = Diff(b.Terrain, a.Terrain),
             Materials = Diff(b.Materials, a.Materials),
             Notes = Diff(b.Notes, a.Notes),
+            NavZones = Diff(b.NavZones, a.NavZones),
+            NavTiles = Diff(b.NavTiles, a.NavTiles),
             Folders = Diff(outlinerBefore.Folders, outlinerAfter.Folders),
             Entries = Diff(outlinerBefore.Entries, outlinerAfter.Entries),
             Sources = ReferenceEquals(before.Sources, after.Sources) ? ImmutableDictionary<ulong, ResourceIdentity>.Empty
@@ -97,10 +103,13 @@ public sealed record ProjectDelta
             Elements = Apply(changes.Elements, Elements, skip?.Elements),
             Collisions = Apply(changes.Collisions, Collisions, skip?.Collisions),
             Traffic = Apply(changes.Traffic, Traffic, skip?.Traffic),
+            CrowdProfiles = Apply(changes.CrowdProfiles, CrowdProfiles, skip?.CrowdProfiles),
             Elevators = Apply(changes.Elevators, Elevators, skip?.Elevators),
             Terrain = Apply(changes.Terrain, Terrain, skip?.Terrain),
             Materials = Apply(changes.Materials, Materials, skip?.Materials),
             Notes = Apply(changes.Notes, Notes, skip?.Notes),
+            NavZones = Apply(changes.NavZones, NavZones, skip?.NavZones),
+            NavTiles = Apply(changes.NavTiles, NavTiles, skip?.NavTiles),
             Outliner = nextOutliner
         };
     }
@@ -130,6 +139,8 @@ public sealed record ProjectDelta
                 Modified = Without(result.Modified, other.Modified), Added = Without(result.Added, other.Added), Roads = Without(result.Roads, other.Roads),
                 Elements = Without(result.Elements, other.Elements), Collisions = Without(result.Collisions, other.Collisions),
                 Traffic = Without(result.Traffic, other.Traffic), Elevators = Without(result.Elevators, other.Elevators), Terrain = Without(result.Terrain, other.Terrain), Materials = Without(result.Materials, other.Materials), Notes = Without(result.Notes, other.Notes),
+                CrowdProfiles = Without(result.CrowdProfiles, other.CrowdProfiles),
+                NavZones = Without(result.NavZones, other.NavZones), NavTiles = Without(result.NavTiles, other.NavTiles),
                 Folders = Without(result.Folders, other.Folders), Entries = Without(result.Entries, other.Entries)
             };
         return result;
@@ -205,9 +216,12 @@ public sealed record ProjectDelta
         Add(Roads, d => d.Roads, (d, v) => d with { Roads = v });
         Add(Elements, d => d.Elements, (d, v) => d with { Elements = v });
         Add(Collisions, d => d.Collisions, (d, v) => d with { Collisions = v });
+        Add(CrowdProfiles, d => d.CrowdProfiles, (d, v) => d with { CrowdProfiles = v });
         Add(Traffic, d => d.Traffic, (d, v) => d with { Traffic = v });
         Add(Elevators, d => d.Elevators, (d, v) => d with { Elevators = v });
         Add(Terrain, d => d.Terrain, (d, v) => d with { Terrain = v });
+        Add(NavZones, d => d.NavZones, (d, v) => d with { NavZones = v });
+        Add(NavTiles, d => d.NavTiles, (d, v) => d with { NavTiles = v });
         Add(Entries, d => d.Entries, (d, v) => d with { Entries = v });
         Flush();
         return pieces;

@@ -38,13 +38,12 @@ public sealed record TerrainCollision(ulong SectorHash, string SectorPath, int P
 
 public static class TerrainCollisionReader
 {
-    public static TerrainCollision? FromNode(ulong sectorHash, string sectorPath, int placement, worldNodeData setup, worldTerrainCollisionNode node)
+    public static TerrainCollision? FromNode(ulong sectorHash, string sectorPath, int placement, worldCompiledNodeInstanceSetupInfo setup, worldTerrainCollisionNode node)
     {
         var bytes = node.HeightfieldGeometry.Buffer.GetBytes();
         if (bytes.Length == 0) return null;
         var t = node.ActorTransform;
-        return new(sectorHash, sectorPath, placement, setup.NodeIndex,
-            new(setup.Position.X, setup.Position.Y, setup.Position.Z),
+        return new(sectorHash, sectorPath, placement, setup.NodeIndex(), setup.Position(),
             new((float)t.Position.X, (float)t.Position.Y, (float)t.Position.Z),
             new(t.Orientation.I, t.Orientation.J, t.Orientation.K, t.Orientation.R),
             node.RowScale, node.ColumnScale, node.HeightScale,

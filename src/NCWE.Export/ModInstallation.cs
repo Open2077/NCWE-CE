@@ -25,15 +25,18 @@ public static class ModInstallation
         if (version.FileVersion != manifest.GameFileVersion || version.ProductVersion != manifest.GameProductVersion)
             throw new InvalidDataException("Game version changed since export. Reopen and export the project again.");
         string xl = Path.Combine(index.GameDirectory, "red4ext", "plugins", "ArchiveXL", "ArchiveXL.dll");
-        if (!File.Exists(xl) || FileVersionInfo.GetVersionInfo(xl).FileVersion?.StartsWith(ArchiveXlConfiguration.TargetVersion + ".", StringComparison.Ordinal) != true)
-            throw new InvalidOperationException($"This export targets ArchiveXL {ArchiveXlConfiguration.TargetVersion}. Install the matching version before testing it.");
+        // A later ArchiveXL reads the same configuration.
+        // Only major.minor.patch: the fourth field is a build stamp (yymmddHHMM) beyond Int32.
+        if (!File.Exists(xl) || !Version.TryParse(string.Join('.', (FileVersionInfo.GetVersionInfo(xl).FileVersion ?? "").Split('+', '-')[0].Split('.').Take(3)), out var installed)
+            || installed < Version.Parse(ArchiveXlConfiguration.TargetVersion))
+            throw new InvalidOperationException($"This export needs ArchiveXL {ArchiveXlConfiguration.TargetVersion} or later. Install it before testing it: {ArchiveXlConfiguration.ReleasesUrl}");
         var sources = new Dictionary<ulong, SectorSnapshot>();
         foreach (var source in project.Sources.Values) sources.Add(source.Hash, await index.LoadSectorAsync(source.Hash, cancellation));
         var errors = ExportPreparation.Validate(project, sources);
         if (!errors.IsEmpty) throw new InvalidDataException(string.Join(Environment.NewLine, errors));
         foreach (var mesh in manifest.MeshDependencies)
         {
-            var current = await index.LoadMeshAsync(mesh.Reference.Hash, cancellation);
+            var current = await index.LoadMeshAsync(mesh.Reference.Hash, cancellation, allowSkinned: true);
             if (current.SourceHash != mesh.Fingerprint) throw new InvalidDataException("Mesh dependency changed since export: " + mesh.Reference.Path);
         }
         cancellation.ThrowIfCancellationRequested(); RequireGameStopped();
@@ -104,8 +107,9 @@ public static class ModInstallation
     private static void ValidateFileList(Guid project, PackageFile[] files)
     {
         string stem = $"archive/pc/mod/ncwe_{project:N}.archive";
-        if (project == Guid.Empty || files.Length is < 1 or > 2 || files.Select(f => f.RelativePath).Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Length ||
-            !files.Any(f => f.RelativePath == stem + ".xl") || files.Any(f => (f.RelativePath != stem && f.RelativePath != stem + ".xl") || f.Bytes <= 0 || f.Sha256.Length != 64))
+        string nif = $"{NifProjectFormat.ProjectDirectory}/ncwe_{project:N}.json";
+        if (project == Guid.Empty || files.Length is < 1 or > 3 || files.Select(f => f.RelativePath).Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Length ||
+            !files.Any(f => f.RelativePath == stem + ".xl" || f.RelativePath == nif) || files.Any(f => (f.RelativePath != stem && f.RelativePath != stem + ".xl" && f.RelativePath != nif) || f.Bytes <= 0 || f.Sha256.Length != 64))
             throw new InvalidDataException("Package does not contain a valid, isolated NCWE mod file list.");
     }
     private static void VerifyFile(string path, PackageFile expected)

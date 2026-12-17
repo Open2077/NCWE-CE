@@ -20,6 +20,7 @@ public static class ElementNodes
             ElementKind.Door or ElementKind.Entity => new worldEntityNode { IoPriority = Enums.entEntitySpawnPriority.Immediate },
             ElementKind.Occluder => new worldStaticOccluderMeshNode { IsVisibleInGame = true },
             ElementKind.Light => NewLight(),
+            ElementKind.ReflectionProbe => new worldReflectionProbeNode { IsVisibleInGame = true },
             ElementKind.Particle => new worldStaticParticleNode { ForcedAutoHideDistance = -1, ForcedAutoHideRange = -1 },
             ElementKind.Effect => new worldEffectNode(),
             ElementKind.Decal => new worldStaticDecalNode
@@ -33,6 +34,18 @@ public static class ElementNodes
         node.DebugName = element.Name;
         switch (node)
         {
+            case worldReflectionProbeNode probe:
+            {
+                var settings = (p.Probe ?? new ReflectionProbeSettings()).Validated();
+                probe.ProbeDataRef = new CResourceAsyncReference<CReflectionProbeDataResource>(p.Resource);
+                probe.EdgeScale = new Vector3 { X = settings.EdgeScale.X, Y = settings.EdgeScale.Y, Z = settings.EdgeScale.Z };
+                probe.AmbientMode = Enum.Parse<Enums.envUtilsReflectionProbeAmbientContributionMode>(settings.AmbientMode);
+                probe.NeighborMode = Enum.Parse<Enums.envUtilsNeighborMode>(settings.NeighborMode);
+                probe.EmissiveScale = settings.EmissiveScale; probe.StreamingDistance = settings.StreamingDistance;
+                probe.Priority = (byte)settings.Priority; probe.AllInShadow = settings.AllInShadow;
+                probe.LightChannels = (Enums.rendLightChannel)settings.LightChannels; probe.VolumeChannels = (Enums.rendLightChannel)settings.VolumeChannels;
+                break;
+            }
             case worldStaticLightNode light:
                 light.Type = p.LightType switch { LightKind.Spot => Enums.ELightType.LT_Spot, LightKind.Area => Enums.ELightType.LT_Area, _ => Enums.ELightType.LT_Point };
                 light.Color = new CColor { Red = Byte(p.Color.X), Green = Byte(p.Color.Y), Blue = Byte(p.Color.Z), Alpha = 255 };
@@ -52,7 +65,7 @@ public static class ElementNodes
             case worldEntityNode door when p.Kind is ElementKind.Door or ElementKind.Entity:
                 door.EntityTemplate = new CResourceAsyncReference<entEntityTemplate>(p.Resource);
                 door.AppearanceName = p.Appearance.Length > 0 ? p.Appearance : "default";
-                if (p.Door is { Decorative: false } settings) ApplyDoor(door, settings, doorTemplate);
+                if (p.Door is { Decorative: false } doorSettings) ApplyDoor(door, doorSettings, doorTemplate);
                 break;
             case worldStaticOccluderMeshNode occluder:
                 occluder.Mesh = new CResourceAsyncReference<CMesh>(p.Resource);
@@ -141,6 +154,27 @@ public sealed partial class GameArchiveIndex
         return reader.ReadFile(out var file) == EFileReadErrorCodes.NoError ? file?.RootChunk as entEntityTemplate : null;
     }
 
+    // The global reference of a game node ("$/03_night_city/.../#name"), as its sector lists it:
+    // what quests and scripts address it by. Null when the node has none.
+    public string? ReadNodeReference(SourceAnchor anchor)
+    {
+        if (EntryOrNull(anchor.Sector.Hash) is not { } entry) return null;
+        using var data = ExtractEntry(entry, default);
+        using var reader = new CR2WReader(data);
+        reader.ParsingError += SectorReader.TolerateSectorParsingError;
+        if (reader.ReadFile(out var file) != EFileReadErrorCodes.NoError || file is null) return null;
+        using (file)
+        {
+            if (file.RootChunk is not worldStreamingSector sector || sector.NodeData.Buffer.Data is not WolvenKit.RED4.Archive.Buffer.worldNodeDataBuffer setups
+                || setups.Count != anchor.ExpectedNodes || anchor.PlacementIndex >= setups.Count) return null;
+            ulong hash = setups[anchor.PlacementIndex].GlobalRef();
+            if (hash == 0) return null;
+            foreach (var reference in sector.NodeRefs)
+                if ((ulong)reference == hash) return reference.GetResolvedText() is { Length: > 0 } text ? text : null;
+            return null;
+        }
+    }
+
     // A game node read fresh from its sector, to be copied into an authored sector. The
     // anchor guards (node type, placement count) must still match the installed sector.
     public worldNode ReadTemplateNode(SourceAnchor anchor)
@@ -152,11 +186,12 @@ public sealed partial class GameArchiveIndex
         if (reader.ReadFile(out var file) != EFileReadErrorCodes.NoError || file?.RootChunk is not worldStreamingSector sector)
             throw new InvalidDataException("Template sector could not be read: " + anchor.Sector.Path);
         if (sector.NodeData.Buffer.Data is not WolvenKit.RED4.Archive.Buffer.worldNodeDataBuffer setups || setups.Count != anchor.ExpectedNodes
-            || anchor.PlacementIndex >= setups.Count || setups[anchor.PlacementIndex].NodeIndex != anchor.NodeIndex)
+            || anchor.PlacementIndex >= setups.Count || setups[anchor.PlacementIndex].NodeIndex() != anchor.NodeIndex)
             throw new InvalidDataException("Template placement guards changed: " + anchor.ObjectId);
         var node = sector.Nodes[anchor.NodeIndex].Chunk ?? throw new InvalidDataException("Template node is empty: " + anchor.ObjectId);
         if (node.GetType().Name != anchor.NodeType) throw new InvalidDataException("Template node type changed: " + anchor.ObjectId);
-        // The file is not disposed: the node graph (sound settings...) stays owned by it.
-        return node;
+        // The file is not disposed: the node graph (sound settings...) stays owned by it. A placement
+        // of a 2.5 cooked node is copied as the standalone node it stands for.
+        return CookedNodes.Uncook(node, setups[anchor.PlacementIndex]);
     }
 }

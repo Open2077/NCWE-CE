@@ -57,7 +57,7 @@ public sealed partial class EditorDocument
         if (!original.EntityParts.IsDefaultOrEmpty || original.Entity is not null) { reason = "Entities (doors, devices) take their meshes from their template."; return false; }
         if (!original.InstanceOffsets.IsDefaultOrEmpty) { reason = "This node draws its mesh several times: it cannot be copied."; return false; }
         if (original.Source.InstanceIndex >= 0 ? original.Support != PlacementSupport.InstancedMesh
-            : original.Source.NodeType != "worldStaticMeshNode" && !NodeFamilies.WholeNode.Contains(original.Source.NodeType))
+            : !NodeFamilies.IsStaticMesh(original.Source.NodeType) && !NodeFamilies.WholeNode.Contains(original.Source.NodeType))
         { reason = "This node family cannot be copied into the project."; return false; }
         return true;
     }
@@ -130,7 +130,8 @@ public sealed partial class EditorDocument
         if (created.Count == 0) { DropLastStep(depth); return created; }
         // The materials and the objects: one step.
         var objectsStep = _undo.Pop(); var materialsStep = _undo.Pop();
-        _undo.Push(new(name, materialsStep.Before, objectsStep.After, materialsStep.SourcesBefore, objectsStep.SourcesAfter));
+        _undo.Push(new(name, materialsStep.Before, objectsStep.After, materialsStep.SourcesBefore, objectsStep.SourcesAfter)
+        { SelectionBefore = materialsStep.SelectionBefore, SelectionAfter = objectsStep.SelectionAfter });
         return created;
     }
 

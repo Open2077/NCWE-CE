@@ -25,6 +25,9 @@ public sealed partial class GameArchiveIndex
         public string? Slot { get; init; }
         public IReadOnlyDictionary<string, string>? Slots { get; init; }
         public ulong Rig { get; init; }
+        public bool Skinned { get; init; }
+        public bool Enabled { get; init; } = true;
+        public ulong ChunkMask { get; init; } = ulong.MaxValue;
     }
     private readonly ConcurrentDictionary<ulong, Lazy<Dictionary<string, PlacementTransform?>?>> _rigBones = new();
     private sealed record TemplateInfo(string EntityClass, DoorSettings? Door, string DefaultAppearance,
@@ -165,7 +168,10 @@ public sealed partial class GameArchiveIndex
             Slot = slot,
             Slots = value is entSlotComponent slots ? slots.Slots.Where(x => x.BoneName.ToString() is { Length: > 0 } b && b != "None")
                 .GroupBy(x => x.SlotName.ToString() ?? "").ToDictionary(g => g.Key, g => g.First().BoneName.ToString()!, StringComparer.Ordinal) : null,
-            Rig = value is entAnimatedComponent animated ? (ulong)animated.Rig.DepotPath.GetRedHash() : 0
+            Rig = value is entAnimatedComponent animated ? (ulong)animated.Rig.DepotPath.GetRedHash() : 0,
+            Skinned = value is entSkinnedMeshComponent,
+            Enabled = value is not entSkinnedMeshComponent skin || skin.IsEnabled,
+            ChunkMask = value is entSkinnedMeshComponent skinned ? (ulong)skinned.ChunkMask : ulong.MaxValue
         };
     }
 

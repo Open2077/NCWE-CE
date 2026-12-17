@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <EmbeddedResource Include="Puppets/NativeInteractionScenes.json" />
     <ProjectReference Include="../NCWE.Core/NCWE.Core.csproj" />
-    <PackageReference Include="WolvenKit.Modkit" Version="9.0.1" ExcludeAssets="contentFiles" />
+    <PackageReference Include="WolvenKit.Modkit" Version="9.1.1-ncwe25.2" ExcludeAssets="contentFiles" />
     <!-- Custom mesh import: Assimp reads FBX, OBJ, DAE, glTF...; ImageSharp decodes textures;
          BCnEncoder compresses them into game textures (managed, no native tools). -->
     <PackageReference Include="AssimpNet" Version="5.0.0-beta1" />
@@ -16,6 +17,9 @@
          its streamed media are Wwise Vorbis, which WolvenKit.Core's native wwtools turns into
          standard Ogg Vorbis (the package's content files are not copied otherwise). -->
     <PackageReference Include="Concentus" Version="2.2.2" />
-    <Content Include="$(NuGetPackageRoot)wolvenkit.core/9.0.1/content/wwtools.dll" Link="wwtools.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <!-- Navigation: Recast (the generator the game's navigation mesh comes from) in managed code;
+         it rebuilds the mesh from collision inside the zones that ask for it. -->
+    <PackageReference Include="DotRecast.Recast" Version="2026.3.1" />
+    <Content Include="$(NuGetPackageRoot)wolvenkit.core/9.1.1-ncwe25.2/content/wwtools.dll" Link="wwtools.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 </Project>

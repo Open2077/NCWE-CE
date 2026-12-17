@@ -1,1 +1,6 @@
-<Project Sdk="Microsoft.NET.Sdk" />
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <!-- The game's two player rigs (joint names, parents, rest pose) for the animation studio. -->
+    <EmbeddedResource Include="Animation\Rigs\*.rig.json" LogicalName="NCWE.Core.Animation.Rigs.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

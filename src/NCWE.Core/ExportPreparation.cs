@@ -8,13 +8,18 @@ public static class ExportPreparation
     public const string BendedNodeType = "worldBendedMeshNode";
     // Game pieces bent along a curve (road pieces, cables): display-only, but they can be removed,
     // when a project road or cable takes their place.
-    public static bool IsBended(string nodeType) => nodeType is BendedNodeType or CableBending.NodeType;
+    public static bool IsBended(string nodeType) => nodeType is BendedNodeType or CableBending.NodeType or "worldCookedBendedMeshNode" or "worldCookedCableMeshNode";
 
     // Call with freshly resolved source documents, never a saved editor cache alone.
     public static ImmutableArray<string> Validate(ProjectData project, IReadOnlyDictionary<ulong, SectorSnapshot> currentSources)
     {
         EditorDocument.ValidateProject(project);
         var errors = ImmutableArray.CreateBuilder<string>();
+        foreach (var element in project.Changes.Elements.Values.Where(e => e.Properties.Kind == ElementKind.NativeInteraction))
+        {
+            try { _ = element.Properties.Interaction!.Export(element, project); }
+            catch (InvalidDataException ex) { errors.Add(ex.Message); }
+        }
         foreach (var source in project.Sources.Values)
         {
             if (!currentSources.TryGetValue(source.Hash, out var current)) errors.Add($"Missing source sector: {source.Path}");
@@ -23,7 +28,7 @@ public static class ExportPreparation
         foreach (var (id, edit) in project.Changes.Modified)
         {
             if (!currentSources.TryGetValue(edit.Source.Sector.Hash, out var current)) continue;
-            var original = edit.Source.NodeType == "worldCollisionNode" ? current.Find(id) : current.Placements.FirstOrDefault(p => p.Id == id);
+            var original = NodeFamilies.IsCollision(edit.Source.NodeType) ? current.Find(id) : current.Placements.FirstOrDefault(p => p.Id == id);
             if (original is null || original.Source != edit.Source) errors.Add($"Source identity or placement guards changed: {id}");
             // Game road pieces and cables (bended nodes) are display-only, but can be removed.
             else if (!original.CanEdit && !(edit.Deleted && IsBended(original.Source.NodeType))) errors.Add($"Unsupported edit: {id}: {original.Diagnostic}");

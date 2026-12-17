@@ -21,28 +21,28 @@ public sealed partial class GameArchiveIndex
             var setups = (worldNodeDataBuffer)sector.NodeData.Buffer.Data!;
             foreach (var s in setups.Take(100000))
             {
-                if (sector.Nodes[s.NodeIndex].Chunk is worldCableMeshNode cable)
+                if (sector.Nodes[s.NodeIndex()].Chunk is worldCableMeshNode cable)
                 {
                     var path = cable.Mesh.DepotPath.GetResolvedText() ?? cable.Mesh.DepotPath.GetRedHash().ToString();
-                    yield return $"cable {s.NodeIndex} mesh {path} indexed={EntryOrNull(cable.Mesh.DepotPath.GetRedHash()) is not null} frames={cable.DeformationData.Count} len={cable.CableLength}";
+                    yield return $"cable {s.NodeIndex()} mesh {path} indexed={EntryOrNull(cable.Mesh.DepotPath.GetRedHash()) is not null} frames={cable.DeformationData.Count} len={cable.CableLength}";
                     continue;
                 }
-                if (sector.Nodes[s.NodeIndex].Chunk is worldTerrainCollisionNode collision)
+                if (sector.Nodes[s.NodeIndex()].Chunk is worldTerrainCollisionNode collision)
                 {
                     var bytes = collision.HeightfieldGeometry.Buffer.GetBytes();
-                    yield return $"collision {s.NodeIndex} pos ({s.Position.X:F1};{s.Position.Y:F1};{s.Position.Z:F1}) actor ({(float)collision.ActorTransform.Position.X:F1};{(float)collision.ActorTransform.Position.Y:F1};{(float)collision.ActorTransform.Position.Z:F1}) rot ({collision.ActorTransform.Orientation.I:F3};{collision.ActorTransform.Orientation.J:F3};{collision.ActorTransform.Orientation.K:F3};{collision.ActorTransform.Orientation.R:F3}) extents ({collision.Extents.X:F1};{collision.Extents.Y:F1};{collision.Extents.Z:F1};{collision.Extents.W:F1}) rows×{collision.RowScale} cols×{collision.ColumnScale} height×{collision.HeightScale} stream {collision.StreamingDistance} materials [{string.Join(", ", collision.Materials.Select(m => m.ToString()))}] indices [{string.Join(", ", collision.MaterialIndices.Take(16))}] buffer {bytes.Length} bytes: {Convert.ToHexString(bytes.AsSpan(0, Math.Min(96, bytes.Length)))}";
+                    yield return $"collision {s.NodeIndex()} pos ({s.Transform.Position.X:F1};{s.Transform.Position.Y:F1};{s.Transform.Position.Z:F1}) actor ({(float)collision.ActorTransform.Position.X:F1};{(float)collision.ActorTransform.Position.Y:F1};{(float)collision.ActorTransform.Position.Z:F1}) rot ({collision.ActorTransform.Orientation.I:F3};{collision.ActorTransform.Orientation.J:F3};{collision.ActorTransform.Orientation.K:F3};{collision.ActorTransform.Orientation.R:F3}) extents ({collision.Extents.X:F1};{collision.Extents.Y:F1};{collision.Extents.Z:F1};{collision.Extents.W:F1}) rows×{collision.RowScale} cols×{collision.ColumnScale} height×{collision.HeightScale} stream {collision.StreamingDistance} materials [{string.Join(", ", collision.Materials.Select(m => m.ToString()))}] indices [{string.Join(", ", collision.MaterialIndices.Take(16))}] buffer {bytes.Length} bytes: {Convert.ToHexString(bytes.AsSpan(0, Math.Min(96, bytes.Length)))}";
                     continue;
                 }
-                if (sector.Nodes[s.NodeIndex].Chunk is worldTerrainProxyMeshNode proxy)
+                if (sector.Nodes[s.NodeIndex()].Chunk is worldTerrainProxyMeshNode proxy)
                 {
                     var proxyPath = proxy.Mesh.DepotPath.GetResolvedText() ?? proxy.Mesh.DepotPath.GetRedHash().ToString();
-                    yield return $"proxy {s.NodeIndex} pos ({s.Position.X:F1};{s.Position.Y:F1};{s.Position.Z:F1}) rot ({s.Orientation.I:F3};{s.Orientation.J:F3};{s.Orientation.K:F3};{s.Orientation.R:F3}) scale ({s.Scale.X:F2};{s.Scale.Y:F2};{s.Scale.Z:F2}) stream {s.MaxStreamingDistance} nearHide {proxy.NearAutoHideDistance} mesh {proxyPath}";
+                    yield return $"proxy {s.NodeIndex()} pos ({s.Transform.Position.X:F1};{s.Transform.Position.Y:F1};{s.Transform.Position.Z:F1}) rot ({s.Transform.Orientation.I:F3};{s.Transform.Orientation.J:F3};{s.Transform.Orientation.K:F3};{s.Transform.Orientation.R:F3}) scale ({s.Scale.X:F2};{s.Scale.Y:F2};{s.Scale.Z:F2}) stream {s.StreamingDistance} nearHide {proxy.NearAutoHideDistance} mesh {proxyPath}";
                     continue;
                 }
-                if (sector.Nodes[s.NodeIndex].Chunk is not worldTerrainMeshNode node) continue;
+                if (sector.Nodes[s.NodeIndex()].Chunk is not worldTerrainMeshNode node) continue;
                 ulong refHash = (ulong)node.MeshRef.DepotPath.GetRedHash();
                 var refPath = refHash == 0 ? "-" : node.MeshRef.DepotPath.GetResolvedText() ?? refHash.ToString();
-                yield return $"node {s.NodeIndex} pos ({s.Position.X:F0};{s.Position.Y:F0};{s.Position.Z:F0}) rot ({s.Orientation.I:F3};{s.Orientation.J:F3};{s.Orientation.K:F3};{s.Orientation.R:F3}) scale ({s.Scale.X:F2};{s.Scale.Y:F2};{s.Scale.Z:F2}) stream {s.MaxStreamingDistance} bounds ({s.Bounds.Min.X:F0};{s.Bounds.Min.Y:F0};{s.Bounds.Min.Z:F0})-({s.Bounds.Max.X:F0};{s.Bounds.Max.Y:F0};{s.Bounds.Max.Z:F0}) ref {refPath} indexed={EntryOrNull(refHash) is not null} embedded={(node.Mesh?.Chunk is CMesh m ? $"yes blob={m.RenderResourceBlob?.Chunk?.GetType().Name}" : "no")}";
+                yield return $"node {s.NodeIndex()} pos ({s.Transform.Position.X:F0};{s.Transform.Position.Y:F0};{s.Transform.Position.Z:F0}) rot ({s.Transform.Orientation.I:F3};{s.Transform.Orientation.J:F3};{s.Transform.Orientation.K:F3};{s.Transform.Orientation.R:F3}) scale ({s.Scale.X:F2};{s.Scale.Y:F2};{s.Scale.Z:F2}) stream {s.StreamingDistance} bounds ({s.StreamingRefPoint.X:F0};{s.StreamingRefPoint.Y:F0};{s.StreamingRefPoint.Z:F0})-({s.PreboostStreamingRefPoint.X:F0};{s.PreboostStreamingRefPoint.Y:F0};{s.PreboostStreamingRefPoint.Z:F0}) ref {refPath} indexed={EntryOrNull(refHash) is not null} embedded={(node.Mesh?.Chunk is CMesh m ? $"yes blob={m.RenderResourceBlob?.Chunk?.GetType().Name}" : "no")}";
             }
         }
     }

@@ -11,7 +11,11 @@ namespace NCWE.Core;
 // Occluder: a worldStaticOccluderMeshNode (box or plane occluder mesh, scaled by its transform).
 // CustomSound: an audio file of the user's custom sound library, played by Open77 (no game node:
 // only an Open77 export carries it, as resource files and a generated Lua script).
-public enum ElementKind { Light, Particle, Effect, Sound, Decal, Door, Entity, Occluder, CustomSound }
+// Interior: a box the game takes for an interior (InteriorSettings): its sound, its air, its
+// flag. Up to three nodes at export.
+// Zone: a place that changes what the player may do (ZoneSettings): an area with rules, a security
+// area or a police-free area. New kinds go last: the kind is stored as a number.
+public enum ElementKind { Light, Particle, Effect, Sound, Decal, Door, Entity, Occluder, CustomSound, Interior, Zone, NativeInteraction, Workspot, NpcSpawner, Community, CrowdExclusion, ReflectionProbe }
 public enum LightKind { Point, Spot, Area }
 
 // The editable properties, in game units. Everything else comes from the template node (a
@@ -42,6 +46,16 @@ public sealed record ElementProperties(ElementKind Kind)
     // Sound: the game event the emitter plays while it is active (read from the node it copies;
     // "" when it plays none). The editor plays it for listening; the export keeps the template's own.
     public string SoundEvent { get; init; } = "";
+    // Interior: what the zone does (the element's scale is its size in metres).
+    public InteriorSettings? Interior { get; init; }
+    // Zone: what the zone does and its outline (the element's transform is its node's).
+    public ZoneSettings? Zone { get; init; }
+    public NifInteraction? Interaction { get; init; }
+    public WorkspotSettings? Workspot { get; init; }
+    public NpcSpawnSettings? Npc { get; init; }
+    public CommunitySettings? Community { get; init; }
+    public CrowdExclusionSettings? CrowdExclusion { get; init; }
+    public ReflectionProbeSettings? Probe { get; init; }
     public static readonly string BoxOccluder = @"engine\meshes\editor\box_occluder.w2mesh", PlaneOccluder = @"engine\meshes\editor\plane_occluder_twosided.mesh";
 
     public static string NodeType(ElementKind kind) => kind switch
@@ -52,12 +66,21 @@ public sealed record ElementProperties(ElementKind Kind)
         ElementKind.Sound => "worldStaticSoundEmitterNode",
         ElementKind.Door or ElementKind.Entity => "worldEntityNode",
         ElementKind.Occluder => "worldStaticOccluderMeshNode",
-        ElementKind.CustomSound => "",
+        ElementKind.CustomSound or ElementKind.NativeInteraction => "",
+        // Its first node; the others are told by InteriorSettings.Parts.
+        ElementKind.Interior => "worldAmbientAreaNode",
+        // A new rules zone; a security area is a device, and a copied zone keeps its node's type (ZoneSettings.NodeTypes).
+        ElementKind.Zone => "worldInteriorAreaNode",
+        ElementKind.Workspot => "worldAISpotNode",
+        ElementKind.NpcSpawner => "worldPopulationSpawnerNode",
+        ElementKind.Community => "worldCompiledCommunityAreaNode_Streamable",
+        ElementKind.CrowdExclusion => "worldCrowdNullAreaNode",
+        ElementKind.ReflectionProbe => "worldReflectionProbeNode",
         _ => "worldStaticDecalNode"
     };
     public string NodeType() => NodeType(Kind);
 
-    public string ResourceExtension => Kind switch { ElementKind.Particle => ".particle", ElementKind.Effect => ".effect", ElementKind.Decal => ".mi", ElementKind.Door or ElementKind.Entity => ".ent", _ => "" };
+    public string ResourceExtension => Kind switch { ElementKind.Particle => ".particle", ElementKind.Effect => ".effect", ElementKind.Decal => ".mi", ElementKind.Door or ElementKind.Entity => ".ent", ElementKind.Workspot => ".workspot", ElementKind.ReflectionProbe => ".envprobe", _ => "" };
 
     public ElementProperties Validated()
     {
@@ -78,6 +101,14 @@ public sealed record ElementProperties(ElementKind Kind)
         }
         if (Kind == ElementKind.Door) return this with { Door = (Door ?? new DoorSettings()).Validated() };
         if (Kind == ElementKind.CustomSound) return this with { Audio = (Audio ?? throw new InvalidDataException("A custom sound needs a sound of the library.")).Validated(Radius) };
+        if (Kind == ElementKind.Interior) return this with { Interior = (Interior ?? new InteriorSettings()).Validated() };
+        if (Kind == ElementKind.Zone) return this with { Zone = (Zone ?? new ZoneSettings()).Validated() };
+        if (Kind == ElementKind.NativeInteraction) return this with { Interaction = (Interaction ?? throw new InvalidDataException("An NIF interaction needs settings.")).Validated() };
+        if (Kind == ElementKind.Workspot) return this with { Workspot = (Workspot ?? new WorkspotSettings()).Validated() };
+        if (Kind == ElementKind.NpcSpawner) return this with { Npc = (Npc ?? new NpcSpawnSettings()).Validated() };
+        if (Kind == ElementKind.Community) return this with { Community = (Community ?? new CommunitySettings()).Validated() };
+        if (Kind == ElementKind.CrowdExclusion) return this with { CrowdExclusion = (CrowdExclusion ?? new CrowdExclusionSettings()).Validated() };
+        if (Kind == ElementKind.ReflectionProbe) return this with { Probe = (Probe ?? new ReflectionProbeSettings()).Validated() };
         return this;
     }
 
@@ -100,15 +131,28 @@ public sealed record ElementProperties(ElementKind Kind)
         ElementKind.Light => new(kind) { LightType = light, Temperature = 4000, Intensity = light == LightKind.Spot ? 400 : 200, Radius = light == LightKind.Spot ? 10 : 6 },
         ElementKind.Sound => new(kind) { Radius = 5 },
         ElementKind.Occluder => new(kind) { Resource = BoxOccluder },
+        ElementKind.Interior => new(kind) { Interior = new InteriorSettings() },
+        ElementKind.Zone => new(kind) { Zone = new ZoneSettings { Restrictions = ["GameplayRestriction.NoCombat"] } },
+        ElementKind.Workspot => new(kind) { Workspot = new() },
+        ElementKind.NpcSpawner => new(kind) { Npc = new(), Appearance = "default" },
+        ElementKind.Community => new(kind) { Community = new() },
+        ElementKind.CrowdExclusion => new(kind) { CrowdExclusion = new() },
+        ElementKind.ReflectionProbe => new(kind) { Probe = new() },
         _ => new(kind)
     };
 }
 
 public sealed record AuthoredElement(string Id, string Name, ElementProperties Properties, PlacementTransform Transform)
 {
+    public string NodeReference { get; init; } = "";
     // A game node copied at export for every property not modelled here (sound settings,
     // light channels, flicker...). Sounds always need one.
     public SourceAnchor? Template { get; init; }
+    // Identity of a native population template. Only a replacement keeps this identity;
+    // copies get a new reference while retaining the source template's unmodeled settings.
+    public ulong NativePopulationId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ReplacesNativePopulation => NativePopulationId != 0 && Template is { } source && Replaces.Contains(source.ObjectId);
     // Game nodes this element replaces (they are deleted while it exists).
     public ImmutableArray<string> Replaces { get; init; } = [];
 
@@ -116,12 +160,43 @@ public sealed record AuthoredElement(string Id, string Name, ElementProperties P
 
     public AuthoredElement Validated()
     {
+        if (NativePopulationId != 0 && (Template is null || !PopulationRules.IsPopulation(Properties.Kind)))
+            throw new InvalidDataException("A native population identity needs a population source template.");
         if (!Id.StartsWith("e:", StringComparison.Ordinal) || Id.Length < 4) throw new InvalidDataException("An element needs an e: identity.");
         if (string.IsNullOrWhiteSpace(Name)) throw new InvalidDataException("An element needs a name.");
         var properties = Properties.Validated();
+        if (properties.Kind == ElementKind.ReflectionProbe && (Transform.Scale.X <= 0 || Transform.Scale.Y <= 0 || Transform.Scale.Z <= 0))
+            throw new InvalidDataException("A reflection probe needs positive box extents.");
+        NodeReferences.Validate(NodeReference);
+        if (properties.Kind == ElementKind.NativeInteraction && (Template is not null || NodeReference.Length > 0 || Transform.Scale != Vector3.One))
+            throw new InvalidDataException("An NIF interaction is an unscaled workspot marker, without a game-node template or NodeRef of its own.");
+        if (PopulationRules.Unscaled(properties.Kind) && NativePopulationId == 0 && Transform.Scale != Vector3.One)
+            throw new InvalidDataException("NPCs, workspots and communities can be moved and rotated, but cannot be scaled.");
+        if (properties.Kind == ElementKind.CrowdExclusion)
+        {
+            var size = properties.CrowdExclusion!.Shape().Size(Transform.Scale);
+            if (size.X < ZoneSettings.MinSize || size.Y < ZoneSettings.MinSize || size.Z < ZoneSettings.MinSize || size.X > ZoneSettings.MaxSize || size.Y > ZoneSettings.MaxSize || size.Z > ZoneSettings.MaxSize)
+                throw new InvalidDataException("A crowd exclusion area is between 0.2 and 4,000 m a side.");
+        }
         if (properties.Kind == ElementKind.Sound && Template is null) throw new InvalidDataException("A sound emitter is created from an existing one (its audio settings are copied).");
         if (properties.Kind == ElementKind.CustomSound && Template is not null) throw new InvalidDataException("A custom sound is not a copy of a game node.");
-        if (Template is { } template && template.NodeType != properties.NodeType() && !(properties.Kind is ElementKind.Door or ElementKind.Entity && template.NodeType == "worldDeviceNode"))
+        if (properties.Kind == ElementKind.Interior)
+        {
+            if (Template is not null) throw new InvalidDataException("An interior zone is not a copy of a game node.");
+            var size = Transform.Scale;
+            if (!(size.X >= InteriorSettings.MinSize && size.Y >= InteriorSettings.MinSize && size.Z >= InteriorSettings.MinSize) || size.X > InteriorSettings.MaxSize || size.Y > InteriorSettings.MaxSize || size.Z > InteriorSettings.MaxSize)
+                throw new InvalidDataException("An interior zone is a box between 0.2 and 2,000 m a side.");
+        }
+        if (properties.Kind == ElementKind.Zone)
+        {
+            var zone = properties.Zone!; var size = zone.Size(Transform.Scale);
+            if (!(size.X >= ZoneSettings.MinSize && size.Y >= ZoneSettings.MinSize && size.Z >= ZoneSettings.MinSize) || size.X > ZoneSettings.MaxSize || size.Y > ZoneSettings.MaxSize || size.Z > ZoneSettings.MaxSize)
+                throw new InvalidDataException("A zone is between 0.2 and 4,000 m a side.");
+            if (Template is { } copied && !ZoneSettings.NodeTypes.Contains(copied.NodeType)) throw new InvalidDataException("The template node is not a zone.");
+            if (Template is { } node && (zone.Kind == ZoneKind.Security) != (node.NodeType is "worldDeviceNode" or "worldEntityNode")) throw new InvalidDataException("A copied zone keeps its kind: a security area stays one, an area node stays one.");
+        }
+        else if (Template is { } template && template.NodeType != properties.NodeType() && !(properties.Kind is ElementKind.Door or ElementKind.Entity && template.NodeType == "worldDeviceNode")
+            && !(properties.Kind == ElementKind.Community && template.NodeType == "worldCompiledCommunityAreaNode"))
             throw new InvalidDataException("The template node is not of the element's type.");
         return this with { Properties = properties, Transform = Transform.Validated(), Replaces = Replaces.IsDefault ? [] : Replaces };
     }

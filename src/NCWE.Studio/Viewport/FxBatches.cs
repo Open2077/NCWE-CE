@@ -39,6 +39,7 @@ internal static class FxBatches
     private static void Fill(ParticleBatch batch, FxEmitterInstance emitter, in Matrix4x4 toWorld, Vector3 centre)
     {
         int count = emitter.Count; var definition = emitter.Emitter;
+        if (definition.Ribbon) { FillRibbon(batch, emitter, toWorld, centre); return; }
         if (batch.Instances.Length < count) batch.Instances = new ParticleInstance[Math.Max(count, Math.Min(definition.MaxParticles, 4096))];
         batch.Count = count; batch.Center = centre;
         bool stretched = definition.Drawer == FxDrawer.MotionBlur;
@@ -65,6 +66,41 @@ internal static class FxBatches
             else { o.Axis = default; o.Stretch = 1; }
         }
     }
+
+    // A trail: one ribbon through the particles in the order they were born, newest first, a quad
+    // per stretch between two of them. Each quad holds where it starts (Position), the way to where
+    // it ends (Axis), its half widths there (Size), its picture's length coordinates there (Frame,
+    // Stretch: metres times the drawer's repeats per metre) and its colour, with the end's opacity
+    // in Rotation.
+    private static void FillRibbon(ParticleBatch batch, FxEmitterInstance emitter, in Matrix4x4 toWorld, Vector3 centre)
+    {
+        int count = emitter.Count; var definition = emitter.Emitter;
+        batch.Center = centre; batch.Count = 0;
+        if (count < 2) return;
+        if (_order is null || _order.Length < count) { _order = new int[Math.Max(count, 256)]; _birth = new uint[_order.Length]; }
+        var order = _order; var birth = _birth!;
+        var particles = emitter.Particles;
+        for (int i = 0; i < count; i++) { order[i] = i; birth[i] = uint.MaxValue - particles[i].Order; }
+        Array.Sort(birth, order, 0, count);
+        if (batch.Instances.Length < count) batch.Instances = new ParticleInstance[Math.Max(count, Math.Min(definition.MaxParticles, 4096))];
+        float along = 0, repeats = definition.TexturesPerUnit;
+        var start = Coordinates.GameToView(emitter.WorldPosition(particles[order[0]], toWorld));
+        for (int k = 1; k < count; k++)
+        {
+            ref var a = ref particles[order[k - 1]]; ref var b = ref particles[order[k]];
+            var end = Coordinates.GameToView(emitter.WorldPosition(b, toWorld));
+            float length = Vector3.Distance(start, end);
+            ref var o = ref batch.Instances[batch.Count++];
+            o.Position = start; o.Axis = end - start; o.Pivot = 0;
+            o.Size = new(MathF.Abs(a.Size.X), MathF.Abs(b.Size.X));
+            o.Frame = along * repeats; along += length; o.Stretch = along * repeats;
+            o.Color = new(a.Color, a.Alpha); o.Rotation = b.Alpha;
+            start = end;
+        }
+    }
+    // Sorting room for FillRibbon (the 3D view and the effect viewers fill on their own threads).
+    [ThreadStatic] private static int[]? _order;
+    [ThreadStatic] private static uint[]? _birth;
 
     // Mesh particles of one of the emitter's meshes: place, scale on the mesh's axes, orientation.
     private static void FillMeshes(ParticleBatch batch, FxEmitterInstance emitter, int mesh, in Matrix4x4 toWorld, Vector3 centre)

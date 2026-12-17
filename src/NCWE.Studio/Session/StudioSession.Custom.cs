@@ -14,6 +14,13 @@ internal sealed partial class StudioSession
     public void CustomMeshChanged(ulong hash)
     {
         _streamer?.Invalidate(hash);
+        // Its edited copies are read again from the new version.
+        if (_editSources.Remove(hash))
+        {
+            _customLooks.TryRemove(hash, out _);
+            foreach (var state in _edited.Values) if (state.SourceHash == hash) { state.Asset = null; state.Committed = null; }
+            _editedAdded = null;
+        }
         _sceneDirty = true; _nextPlan = 0;
     }
 

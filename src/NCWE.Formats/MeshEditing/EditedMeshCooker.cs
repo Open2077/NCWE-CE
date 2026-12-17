@@ -31,7 +31,7 @@ public static class EditedMeshCooker
     {
         var parts = edited.Parts.Where(p => p.TriangleCount > 0).Select(Compact).ToList();
         if (parts.Count == 0) throw new InvalidDataException("Every face of the mesh was deleted: delete the object instead.");
-        using var file = index.ReadFile(sourcePath) ?? throw new FileNotFoundException("The edited mesh's original is not in the game's archives.", sourcePath);
+        using var file = index.ReadMeshFile(sourcePath) ?? throw new FileNotFoundException("The edited mesh's original is neither in the game's archives nor in the custom mesh library.", sourcePath);
         if (file.RootChunk is not CMesh { RenderResourceBlob.Chunk: rendRenderMeshBlob blob } mesh) throw new InvalidDataException("The edited mesh's original has no render data.");
         int chunks = blob.Header.RenderChunkInfos.Count;
 

@@ -35,7 +35,7 @@ internal sealed class MaterialPreviews : IDisposable
     private readonly List<Request> _queue = [];
     private IMaterialSource? _source;
     private readonly Dictionary<(string Key, int Size), WriteableBitmap> _kept = [];
-    private readonly string _folder = Path.Combine(Session.StudioSettings.StateDirectory, "Cache", "Spheres-v1");
+    private readonly string _folder = CacheFolder.Current("Spheres-v2");
 
     public MaterialPreviews(DispatcherQueue queue)
     {

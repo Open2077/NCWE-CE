@@ -24,16 +24,20 @@ public sealed partial class MainWindow
     private List<EntityItem> _entityItems = [];
     private ArchiveResource? _selectedAsset;
 
-    // --- Property tabs: Inspector, Add, World, Project, Live -------------------------------------
+    // --- Property panel selector: Inspector, Add, NIF, Population, World, Project, Live ---------
 
     private string _tab = "Inspector";
 
-    private void OnSidebarTab(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    private void OnSidebarTab(object sender, SelectionChangedEventArgs args)
     {
-        string tag = (sender.SelectedItem?.Tag as string) ?? "Inspector";
+        // The initial selection can fire while the remaining XAML panels are still being built.
+        if (Session is null || sender is not ComboBox { SelectedItem: FrameworkElement { Tag: string tag } }) return;
         _tab = tag; _settings.SidebarTab = tag;
         InspectorPanel.Visibility = tag == "Inspector" ? Visibility.Visible : Visibility.Collapsed;
         AddPanel.Visibility = tag == "Add" ? Visibility.Visible : Visibility.Collapsed;
+        NifPanel.Visibility = tag == "NIF" ? Visibility.Visible : Visibility.Collapsed;
+        PopulationPanel.Visibility = tag == "Population" ? Visibility.Visible : Visibility.Collapsed;
+        if (Session is { } population) { population.PopulationMode = tag == "Population"; population.NifMode = tag == "NIF"; }
         WorldPanel.Visibility = tag == "World" ? Visibility.Visible : Visibility.Collapsed;
         ProjectPanel.Visibility = tag == "Project" ? Visibility.Visible : Visibility.Collapsed;
         LivePanel.Visibility = tag == "Live" ? Visibility.Visible : Visibility.Collapsed;
@@ -42,6 +46,8 @@ public sealed partial class MainWindow
         if (tag == "Project") UpdateProjectPanel();
         if (tag == "Live") UpdateLivePanel(force: true);
         if (tag == "Inspector") _inspected = null;
+        if (tag == "Population") { EnterPopulationViewport(); RefreshPopulationLibrary(); }
+        if (tag == "NIF") EnterPopulationViewport();
     }
 
     // Tabs by name; the names of the former tabs (automation, MCP) map to their new places.
@@ -59,7 +65,7 @@ public sealed partial class MainWindow
             case "Prefabs": ShowAddCategory("Prefabs"); return;
             case "Add": ShowAddCategory(_addCategory); return;
         }
-        SidebarTabs.SelectedItem = tag switch { "World" => WorldTab, "Project" => ProjectTab, "Live" or "Session" => LiveTab, _ => InspectorTab };
+        SidebarTabs.SelectedItem = tag switch { "NIF" => NifTab, "Population" => PopulationTab, "World" => WorldTab, "Project" => ProjectTab, "Live" or "Session" => LiveTab, _ => InspectorTab };
     }
 
     // --- World scope of the outliner: everything loaded around the camera --------------------------

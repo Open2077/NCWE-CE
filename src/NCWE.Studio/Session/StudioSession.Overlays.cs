@@ -37,7 +37,29 @@ internal sealed partial class StudioSession
         // Collision and Occlusion layers: the shape under the cursor, named next to it (an
         // occluder before the meshes behind it, which the Occlusion layer also edits).
         if (Layer == EditLayer.Scene) { _hoverShape = null; HoverLabel = null; }
+        else if (Layer == EditLayer.Navigation) { _hoverShape = null; UpdateNavigationHover(pixel, viewport); return; }
+        else if (Layer == EditLayer.Interior)
+        {
+            // Interiors layer: the zone under the cursor, with what it does.
+            _hoverShape = pixel is { } at ? PickInterior(at, viewport) : null;
+            HoverLabel = _hoverShape is { } zone && Elements.TryGetValue(zone, out var element) && element.Properties.Interior is { } interior
+                ? element.Name + "\n" + DescribeInterior(interior, element.Transform.Scale) : null;
+            return;
+        }
+        else if (Layer == EditLayer.Zone)
+        {
+            // Zones layer: the zone under the cursor, with what it does.
+            _hoverShape = pixel is { } at ? PickZone(at, viewport) : null;
+            HoverLabel = _hoverShape is { } zone ? ZoneLabel(zone) : null;
+            return;
+        }
         else UpdateLayerHover(pixel, viewport);
+        if (PopulationMode && Layer == EditLayer.Scene)
+        {
+            HoverId = pixel is { } at ? IconAt(at)?.Id : null;
+            HoverLabel = HoverId is { } id && Document.TryGetObject(id) is { } item ? item.Name : null;
+            return;
+        }
         if (Layer == EditLayer.Collision || _hoverShape is not null || pixel is not { } p || _renderer.RenderedWorldCamera is not { } frame) return;
         var ray = ScenePicking.ViewRay(p, viewport, frame.View, frame.Projection);
         if (NearestDrawn(ray, frame) is { } hit) { HoverId = hit.Item.Id; _hover = (hit.Item.MeshHash, frame.Absolute(hit.Item.RelativeModel)); }
@@ -78,6 +100,9 @@ internal sealed partial class StudioSession
         }
         BuildCollisionOverlay();
         BuildOccluderOverlay();
+        BuildNavigationOverlay();
+        BuildInteriorOverlay();
+        BuildZoneOverlay();
         // Lights, sounds, effects and decals are icons (ViewportController); a selected one
         // also shows its radius.
         if (_selection.Count is > 0 and <= 64)
@@ -88,9 +113,12 @@ internal sealed partial class StudioSession
         BuildRoadOverlay();
         BuildTrafficOverlay();
         BuildElementOverlay();
+        BuildPuppetOverlay();
         BuildDoorOverlay();
         BuildElevatorOverlay();
+        long meshOverlay = System.Diagnostics.Stopwatch.GetTimestamp();
         BuildMeshEditOverlay();
+        if (MeshEditing) FrameProfile.Record("meshedit.overlay", System.Diagnostics.Stopwatch.GetElapsedTime(meshOverlay).TotalMilliseconds);
         if (ShowSectorBounds && Catalog is not null)
         {
             _sectorBounds ??= Catalog.Descriptors.Where(d => d.HasValidBounds).GroupBy(d => d.Sector.Hash).ToDictionary(g => g.Key, g => (g.First().GameBounds, g.First().Level));

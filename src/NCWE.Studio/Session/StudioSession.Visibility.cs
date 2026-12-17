@@ -8,7 +8,7 @@ namespace NCWE.Studio.Session;
 // chosen objects until it is left; it is not saved.
 internal sealed partial class StudioSession
 {
-    private (long Revision, IReadOnlySet<string> Hidden, IReadOnlySet<string> Locked)? _flags;
+    private (ProjectOutliner Source, IReadOnlySet<string> Hidden, IReadOnlySet<string> Locked)? _flags;
     private HashSet<string>? _isolated;
 
     // Objects hidden by their own flag or a hidden folder.
@@ -18,11 +18,12 @@ internal sealed partial class StudioSession
     public IReadOnlySet<string>? Isolated => _isolated;
     public long VisibilityVersion { get; private set; }
 
-    private (long Revision, IReadOnlySet<string> Hidden, IReadOnlySet<string> Locked) Flags()
+    // They follow the outliner alone (it is replaced whole when it changes): not every sector that comes or goes.
+    private (ProjectOutliner Source, IReadOnlySet<string> Hidden, IReadOnlySet<string> Locked) Flags()
     {
-        if (_flags is { } cached && cached.Revision == Document.Revision) return cached;
         var outliner = Outliner;
-        var flags = (Document.Revision, outliner.Flagged(locked: false), outliner.Flagged(locked: true));
+        if (_flags is { } cached && ReferenceEquals(cached.Source, outliner)) return cached;
+        var flags = (outliner, outliner.Flagged(locked: false), outliner.Flagged(locked: true));
         _flags = flags;
         return flags;
     }
@@ -64,7 +65,7 @@ internal sealed partial class StudioSession
         {
             if (SelectedRoadId is not null) SelectRoad(null);
             if (SelectedLane is not null) SelectLane(null);
-            Select(null);
+            Select(null, recordHistory: false);
             Status = Loc.F("{0} object{1} hidden · Alt+H shows everything again.", ids.Length, (ids.Length == 1 ? "" : "s"));
         }
     }
@@ -77,7 +78,7 @@ internal sealed partial class StudioSession
         if (hidden)
         {
             var gone = HiddenIds;
-            if (_selection.Any(gone.Contains)) SelectMany(_selection.Where(id => !gone.Contains(id)).ToArray());
+            if (_selection.Any(gone.Contains)) SelectMany(_selection.Where(id => !gone.Contains(id)).ToArray(), recordHistory: false);
             if (SelectedLane is { } lane && gone.Contains(LaneEntryId(lane))) SelectLane(null);
         }
         return true;

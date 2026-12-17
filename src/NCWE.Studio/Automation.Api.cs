@@ -27,6 +27,9 @@ internal sealed partial class Automation
     private async Task<object> ExecuteApi(string op, JsonElement c, ViewportController v)
     {
         var s = v.Session;
+        if (op == "api.puppet.preview") return ExecutePuppet(c, s);
+        if (op.StartsWith("api.population.", StringComparison.Ordinal)) return ExecutePopulation(op, c, s);
+        if (op.StartsWith("api.nif.", StringComparison.Ordinal) || op == "api.node_ref") return ExecuteNif(op, c, s);
         switch (op)
         {
             case "api.status": return Status(s, v);
@@ -56,6 +59,17 @@ internal sealed partial class Automation
             case "api.measure.space": return MeasureSpace(s, v, c);
             case "api.annotate": return Annotate(s, v, c);
             case "api.control": return Control(v, c);
+            case "api.text.create":
+            {
+                var at = c.TryGetProperty("position", out var pos) ? V3(pos) : Coordinates.ViewToGame(s.Camera.Eye + s.Camera.Forward * 6);
+                var origin = new PlacementTransform(at, Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitZ, (OptFloat(c, "yaw") ?? 0) * MathF.PI / 180), System.Numerics.Vector3.One);
+                var ids = await s.CreateTextAsync(new(c.GetProperty("text").GetString()!)
+                {
+                    Height = OptFloat(c, "height") ?? 1, Spacing = OptFloat(c, "spacing") ?? .1f, LineSpacing = OptFloat(c, "line_spacing") ?? 1.4f,
+                    Alignment = Enum.Parse<LetterTextAlignment>(Str(c, "alignment") ?? "Left", true), Appearance = Str(c, "appearance") ?? "default"
+                }, origin) ?? throw new InvalidOperationException(s.Error);
+                return new { ok = true, ids };
+            }
             case "api.say": return Say(c);
             case "api.query":
             {
@@ -78,6 +92,9 @@ internal sealed partial class Automation
                 return new { ok = true, selection = s.SelectedIds };
             }
             case "api.selection": return new { ok = true, selection = s.SelectedObjects().Select(o => Info(s, o, false)).ToArray() };
+            case "api.restore":
+                s.RestoreOriginal(Ids(c, "ids"));
+                return new { ok = s.Error.Length == 0, error = s.Error, selection = s.SelectedIds };
             case "api.undo": case "api.redo":
             {
                 int steps = Math.Clamp(Int(c, "steps", 1), 1, 100), done = 0;
@@ -340,7 +357,15 @@ internal sealed partial class Automation
             // --- View and project ------------------------------------------------------------------
             case "api.view":
             {
-                if (Str(c, "layer") is { } layer) _window.SetLayer(Enum.Parse<StudioSession.EditLayer>(layer, true));
+                if (Str(c, "layer") is { } layer) _window.SetLayer(Enum.Parse<StudioSession.EditLayer>(layer.Equals("interiors", StringComparison.OrdinalIgnoreCase) ? "Interior" : layer.Equals("zones", StringComparison.OrdinalIgnoreCase) ? "Zone" : layer, true));
+                // Gameplay zones drawn outside their layer too, and which of the game's are shown ("rules", "security", "other").
+                if (c.TryGetProperty("zones", out var showZones)) s.ShowZones = showZones.GetBoolean();
+                if (c.TryGetProperty("game_zones", out var gameZones) && gameZones.ValueKind == JsonValueKind.Array)
+                {
+                    var shown = gameZones.EnumerateArray().Select(x => (x.GetString() ?? "").ToLowerInvariant()).ToHashSet();
+                    s.ShowGameRuleZones = shown.Contains("rules"); s.ShowGameSecurityZones = shown.Contains("security"); s.ShowGameOtherZones = shown.Contains("other");
+                }
+                if (OptFloat(c, "zone_range") is { } zoneRange) s.ZoneRange = Math.Clamp(zoneRange, 20, 2000);
                 if (c.TryGetProperty("collision_range", out var range)) _window.SetCollisionRange(range.GetSingle());
                 if (c.TryGetProperty("show_collision", out var showCollision)) s.ShowCollision = showCollision.GetBoolean();
                 if (c.TryGetProperty("show_occluders", out var showOccluders)) s.ShowOccluders = showOccluders.GetBoolean();
@@ -389,16 +414,37 @@ internal sealed partial class Automation
             case var sound when sound.StartsWith("api.sounds.", StringComparison.Ordinal): return await Sounds(s, sound, c);
             case var gameSound when gameSound.StartsWith("api.gamesounds.", StringComparison.Ordinal): return await GameSoundsApi(s, gameSound, c);
             case var fx when fx.StartsWith("api.fx.", StringComparison.Ordinal): return await FxApi(s, fx, c);
+            case var vfx when vfx.StartsWith("api.vfx.", StringComparison.Ordinal): return await VfxApi(s, vfx, c);
+            case var anim when anim.StartsWith("api.anim.", StringComparison.Ordinal): return await AnimApi(s, anim, c);
             case var decal when decal.StartsWith("api.decals.", StringComparison.Ordinal): return await Decals(s, decal, c);
             case var traffic when traffic.StartsWith("api.traffic.", StringComparison.Ordinal): return await TrafficOp(s, traffic, c);
             case var terrain when terrain.StartsWith("api.terrain.", StringComparison.Ordinal): return await TerrainOp(s, v, terrain, c);
+            case var navigation when navigation.StartsWith("api.nav.", StringComparison.Ordinal): return await NavigationOp(s, navigation, c);
             case var material when material.StartsWith("api.materials.", StringComparison.Ordinal): return await Materials(s, material, c);
             case var note when note.StartsWith("api.notes.", StringComparison.Ordinal): return Notes(s, note, c);
             case var meshEdit when meshEdit.StartsWith("api.meshedit.", StringComparison.Ordinal): return await MeshEdit(s, v, meshEdit, c);
+            case var uvEdit when uvEdit.StartsWith("api.uv.", StringComparison.Ordinal): return await Uv(s, v, uvEdit, c);
             case "api.project.rename":
                 s.Document.Rename(c.GetProperty("name").GetString()!);
                 return new { ok = true, project = Summary(s, 0) };
             case "api.project.validate": { var errors = await s.ValidateAsync(); return new { ok = true, valid = errors.Count == 0, errors }; }
+            case "api.project.import":
+            {
+                // Another tool's world brought into the project: a World Builder group, project or export, an AMM
+                // preset, an ArchiveXL mod (.archive, .xl, .zip or its folder), a sector file. One undo step.
+                string source = c.GetProperty("path").GetString()!;
+                var report = await s.ImportWorldAsync(source, !c.TryGetProperty("select", out var pick) || pick.GetBoolean())
+                    ?? throw new InvalidOperationException(s.Error.Length > 0 ? s.Error : "Import failed.");
+                return new
+                {
+                    ok = true, format = report.Format, name = report.Name, added = report.Added,
+                    objects = new { meshes = report.Meshes, entities = report.Entities, lights = report.Lights, decals = report.Decals, effects = report.Effects, collisions = report.Collisions, occluders = report.Occluders },
+                    game_nodes = new { deleted = report.Deleted, moved = report.Moved, left_out = report.EditsLeftOut },
+                    missing_resources = report.MissingResources.Select(m => new { resource = m.Key, objects = m.Value }).Take(60).ToArray(), left_out_objects = report.LeftOut,
+                    skipped = report.Skipped.Select(k => new { kind = k.Key, count = k.Value }).ToArray(), notes = report.Notes.ToArray(),
+                    centre = report.Centre is { } at ? A(at) : null, ids = report.Created.Take(Int(c, "limit", 200)).ToArray(), undo = s.Document.UndoName
+                };
+            }
             case "api.project.export":
             {
                 string format = (Str(c, "format") ?? "archivexl").ToLowerInvariant(); string path = c.GetProperty("path").GetString()!;
@@ -407,7 +453,7 @@ internal sealed partial class Automation
                     case "archivexl":
                     {
                         var result = await s.ExportAsync(path) ?? throw new InvalidOperationException(s.Error.Length > 0 ? s.Error : "Export failed.");
-                        return new { ok = true, format, directory = result.Directory, manifest = result.ManifestPath, install = "Copy the archive/pc/mod folder of the export into the game folder (ArchiveXL 1.27.1 required)." };
+                        return new { ok = true, format, directory = result.Directory, manifest = result.ManifestPath, install = "Copy the exported archive and bin folders, when present, into the game folder. The Open77 build of ArchiveXL 1.28.0 (v1.28.0-open77.1 or later, https://github.com/Open2077/archive-xl/releases) is required; NIF interactions also require Native Interactions Framework and its dependencies." };
                     }
                     case "open77":
                     {
@@ -505,8 +551,27 @@ internal sealed partial class Automation
         audio = p.Audio is { } a ? new { sound = a.Sound, volume = a.Volume, min_distance = a.MinDistance, playback = a.Playback.ToString().ToLowerInvariant(), pause = new[] { a.IntervalMin, a.IntervalMax }, synced = a.Synced } : null,
         inner_angle = p.Kind == ElementKind.Light && p.LightType == LightKind.Spot ? p.InnerAngle : (float?)null, outer_angle = p.Kind == ElementKind.Light && p.LightType == LightKind.Spot ? p.OuterAngle : (float?)null,
         shadows = p.Kind == ElementKind.Light ? p.Shadows : (bool?)null, resource = p.Resource.Length > 0 ? p.Resource : null, appearance = p.Appearance.Length > 0 ? p.Appearance : null,
+        npc = p.Npc, workspot = p.Workspot, community = p.Community, crowdExclusion = p.CrowdExclusion,
+        probe = p.Probe is { } probe ? new { edge_scale = new[] { probe.EdgeScale.X, probe.EdgeScale.Y, probe.EdgeScale.Z }, ambient_mode = probe.AmbientMode, neighbor_mode = probe.NeighborMode, emissive_scale = probe.EmissiveScale, streaming_distance = probe.StreamingDistance, priority = probe.Priority, all_in_shadow = probe.AllInShadow, light_channels = probe.LightChannels, volume_channels = probe.VolumeChannels } : null,
         alpha = p.Kind == ElementKind.Decal ? p.Alpha : (float?)null, occluder_type = p.Kind == ElementKind.Occluder ? p.OccluderType : null, autohide = p.Kind == ElementKind.Occluder ? p.AutohideScale : (int?)null,
-        door = p.Door is { } d ? new { type = d.DoorType, state = d.InitialState, opening = d.Opening, close_delay = d.CloseDelay, auto_close = d.ClosesAutomatically, speed = d.OpeningSpeed, player_can_toggle_lock = d.PlayerCanToggleLock } : null
+        door = p.Door is { } d ? new { type = d.DoorType, state = d.InitialState, opening = d.Opening, close_delay = d.CloseDelay, auto_close = d.ClosesAutomatically, speed = d.OpeningSpeed, player_can_toggle_lock = d.PlayerCanToggleLock } : null,
+        // An interior zone: what it is set to, and what it is heard with once its preset has filled the blanks.
+        interior = p.Interior is { } z ? new
+        {
+            sound = z.Sound, preset = z.Preset, room_tone = z.RoomTone, reverb = z.Reverb, isolation = z.Isolation, priority = z.Priority, air = z.Air, fog_density = z.FogDensity, interior = z.Interior,
+            heard = z.Sound ? new { room_tone = InteriorNodes.Heard(z).RoomTone, reverb = InteriorNodes.Heard(z).Reverb } : null
+        } : null,
+        // A gameplay zone: what it is and does, and its outline in its own axes.
+        zone = p.Zone is { } g ? new
+        {
+            kind = g.Kind == ZoneKind.PoliceFree ? "police_free" : g.Kind.ToString().ToLowerInvariant(),
+            restrictions = g.Kind == ZoneKind.Rules ? g.Restrictions.ToArray() : null, force_walk = g.Kind == ZoneKind.Rules ? g.ForceWalk : (bool?)null, interior = g.Kind == ZoneKind.Rules ? g.Interior : (bool?)null,
+            vehicles = g.Vehicles is { } gv ? new { speed_limit = gv.SpeedLimit, dismount = gv.Dismount, summoning = gv.Summoning, no_traffic = gv.NoTraffic } : null,
+            police = g.Kind == ZoneKind.Rules ? g.Police.ToString().ToLowerInvariant() : null, police_when = g.Police != ZonePolice.None ? g.PoliceWhen switch { ZonePoliceWhen.OnFoot => "on_foot", ZonePoliceWhen.InVehicle => "in_vehicle", _ => "always" } : null,
+            security = g.Kind == ZoneKind.Security ? g.Security.ToString().ToLowerInvariant() : null, access_level = g.Kind == ZoneKind.Security ? ZoneSettings.AccessLevels[g.AccessLevel] : null,
+            enabled = g.Enabled, box = g.IsBox, outline = g.IsBox ? null : g.Outline.Select(o => new[] { R(o.X), R(o.Y), R(o.Z) }).ToArray(), height = g.IsBox ? (float?)null : R(g.Height),
+            restricts_player = StudioSession.RestrictsPlayer(g)
+        } : null
     };
 
     private static object ShapeJson(CollisionShape x, int index, ImmutableArray<int>? disabled) => new
@@ -632,7 +697,7 @@ internal sealed partial class Automation
             folders = outliner.Folders.Values.OrderBy(x => outliner.PathOf(x.Id), StringComparer.OrdinalIgnoreCase)
                 .Select(x => new { id = x.Id, name = x.Name, path = outliner.PathOf(x.Id), parent = x.Parent, color = x.Color, objects = s.ObjectsIn(x.Id).Count }).ToArray(),
             total = items.Count,
-            objects = items.Take(limit).Select(i => new { id = i.Id, name = i.Name, kind = i.Kind.ToString(), folder = outliner.FolderOf(i.Id), color = outliner.EntryOf(i.Id).Color }).ToArray()
+            objects = items.Take(limit).Select(i => new { id = i.Id, name = i.Name, kind = i.Kind.ToString(), folder = outliner.FolderOf(i.Id), color = outliner.EntryOf(i.Id).Color, hidden = outliner.EntryOf(i.Id).Hidden ? true : (bool?)null }).ToArray()
         };
     }
 
@@ -795,6 +860,9 @@ internal sealed partial class Automation
         var viewport = v.ViewportPixels;
         var scaled = new Vector2(pixel.X * viewport.X / image.X, pixel.Y * viewport.Y / image.Y);
         var ray = ScenePicking.ViewRay(scaled, viewport, frame.View, frame.Projection);
+        if (v.Renderer.EditDistantProxies)
+            return s.NearestDrawn(ray, frame) is { } lod
+                ? (lod.Item.Id, Coordinates.ViewToGame(ray.Origin + frame.Origin + ray.Direction * lod.Distance)) : null;
         var origin = Coordinates.ViewToGame(ray.Origin + frame.Origin);
         var direction = Coordinates.ViewToGame(ray.Direction);
         // Distant proxies hidden near the camera are not what the pixel shows: look through them.
@@ -851,7 +919,7 @@ internal sealed partial class Automation
         int limit = Math.Clamp(Int(c, "limit", 30), 1, 300);
         string? folder = Str(c, "folder")?.Replace('/', '\\');
         string? category = Str(c, "category");
-        string? extension = kind switch { "particle" => ".particle", "effect" => ".effect", "decal" or "material" => ".mi", "mlsetup" => ".mlsetup", _ => null };
+        string? extension = kind switch { "particle" => ".particle", "effect" => ".effect", "decal" or "material" => ".mi", "mlsetup" => ".mlsetup", "probe" or "envprobe" or "reflectionprobe" => ".envprobe", _ => null };
         if (extension is not null)
         {
             if (!_resourcesByExtension.TryGetValue(extension, out var resources))
@@ -1020,15 +1088,52 @@ internal sealed partial class Automation
             var rotation = Rotation(item) ?? (kind == ElementKind.Light && properties.LightType == LightKind.Spot ? Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2) : Quaternion.Identity);
             // A decal of the bank comes at its own size (its picture's proportions).
             var scale = Scale(item) ?? (kind == ElementKind.Decal ? s.CustomDecals.ByMaterialPath(properties.Resource)?.PlacedScale ?? new Vector3(1, 1, .2f) : Vector3.One);
-            string name = Str(item, "name") ?? (kind == ElementKind.Light ? $"{properties.LightType} light" : kind.ToString());
+            if (kind == ElementKind.ReflectionProbe) scale = Scale(item) ?? new Vector3(5);
+            // An interior zone is a box: "size" [width, depth, height] in metres, standing on "position" (the centre of its base).
+            if (kind == ElementKind.Interior) scale = item.TryGetProperty("size", out var zoneSize) ? V3(zoneSize) : Scale(item) ?? StudioSession.DefaultInteriorSize;
+            // A gameplay zone: a box of "size" standing on "position", or an "outline" in metres around it (then its scale is one).
+            if (kind == ElementKind.Zone) scale = properties.Zone is { IsBox: false } ? Scale(item) ?? Vector3.One : item.TryGetProperty("size", out var areaSize) ? V3(areaSize) : Scale(item) ?? StudioSession.DefaultZoneSize;
+            string name = Str(item, "name") ?? (kind == ElementKind.Light ? $"{properties.LightType} light" : kind == ElementKind.Interior ? "Interior zone"
+                : kind == ElementKind.Zone ? properties.Zone?.Kind switch { ZoneKind.Security => "Security area", ZoneKind.PoliceFree => "Police-free area", _ => "Zone" } : kind.ToString());
             elements.Add(new AuthoredElement(AuthoredElement.NewId(), name, properties, new(position, rotation, scale)) { Template = template });
         }
         return elements;
     }
 
+    // A preset by its game name, or by a short word: room, small room, office, corridor, staircase, elevator, none.
+    private static string InteriorPresetId(string text)
+    {
+        string t = text.Trim().ToLowerInvariant().Replace(' ', '_');
+        if (t is "" or "none") return "";
+        if (InteriorSettings.Presets.Any(p => p.Id == t)) return t;
+        string? found = InteriorSettings.Presets.Select(p => p.Id).FirstOrDefault(id => id == "amb_area_int_default_" + t)
+            ?? t switch
+            {
+                "room" => "amb_area_int_default_room_medium", "office" => "amb_area_int_default_office_medium", "corridor" => "amb_area_int_default_corridors",
+                "stairs" or "stairwell" => "amb_area_int_default_staircase", "lift" => "amb_area_int_default_elevator", _ => null
+            };
+        return found ?? t;
+    }
+
     // Element properties from JSON (snake_case keys), on top of a base.
     private static ElementProperties ElementFromJson(JsonElement j, ElementProperties p)
     {
+        if (PopulationRules.IsPopulation(p.Kind)) p = PopulationFromJson(j, p);
+        if (p.Kind == ElementKind.ReflectionProbe)
+        {
+            var q = j.TryGetProperty("probe", out var nestedProbe) ? nestedProbe : j;
+            var probe = p.Probe ?? new ReflectionProbeSettings();
+            if (q.TryGetProperty("edge_scale", out var edge)) probe = probe with { EdgeScale = V3(edge) };
+            if (Str(q, "ambient_mode") is { } ambient) probe = probe with { AmbientMode = ambient };
+            if (Str(q, "neighbor_mode") is { } neighbor) probe = probe with { NeighborMode = neighbor };
+            if (OptFloat(q, "emissive_scale") is { } emissive) probe = probe with { EmissiveScale = emissive };
+            if (OptFloat(q, "streaming_distance") is { } distance) probe = probe with { StreamingDistance = distance };
+            if (q.TryGetProperty("priority", out var priority)) probe = probe with { Priority = priority.GetInt32() };
+            if (q.TryGetProperty("all_in_shadow", out var shadow)) probe = probe with { AllInShadow = shadow.GetBoolean() };
+            if (q.TryGetProperty("light_channels", out var lightMask)) probe = probe with { LightChannels = lightMask.GetUInt32() };
+            if (q.TryGetProperty("volume_channels", out var volumeMask)) probe = probe with { VolumeChannels = volumeMask.GetUInt32() };
+            p = p with { Probe = probe };
+        }
         if (Str(j, "light_type") is { } lt) p = p with { LightType = Enum.Parse<LightKind>(lt, true) };
         if (j.TryGetProperty("color", out var col) && col.ValueKind == JsonValueKind.Array) p = p with { Color = V3(col), Temperature = j.TryGetProperty("temperature", out _) ? p.Temperature : -1 };
         if (OptFloat(j, "temperature") is { } k) p = p with { Temperature = k };
@@ -1054,6 +1159,26 @@ internal sealed partial class Automation
             if (d.TryGetProperty("player_can_toggle_lock", out var toggle) && toggle.ValueKind is JsonValueKind.True or JsonValueKind.False) door = door with { PlayerCanToggleLock = toggle.GetBoolean() };
             p = p with { Door = door };
         }
+        if (p.Kind == ElementKind.Interior)
+        {
+            // Flat keys or an "interior" object: sound, preset, room_tone, reverb, isolation, priority, air, fog_density, interior.
+            var z = p.Interior ?? new InteriorSettings();
+            var zj = j.TryGetProperty("interior", out var nestedZone) && nestedZone.ValueKind == JsonValueKind.Object ? nestedZone : j;
+            static bool? Flag(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
+            if (Flag(zj, "sound") is { } zoneSound) z = z with { Sound = zoneSound };
+            if (Str(zj, "preset") is { } preset) z = z with { Preset = InteriorPresetId(preset) };
+            if (Str(zj, "room_tone") is { } roomTone) z = z with { RoomTone = roomTone.Trim() };
+            if (Str(zj, "reverb") is { } reverb) z = z with { Reverb = reverb.Trim() };
+            if (OptFloat(zj, "isolation") is { } isolation) z = z with { Isolation = isolation };
+            if (zj.TryGetProperty("priority", out var zonePriority) && zonePriority.ValueKind == JsonValueKind.Number) z = z with { Priority = zonePriority.GetInt32() };
+            if (Flag(zj, "air") is { } zoneAir) z = z with { Air = zoneAir };
+            if (OptFloat(zj, "fog_density") is { } fog) z = z with { FogDensity = fog };
+            // ("interior": true or false is the flag; "interior": {…} holds the settings.)
+            if (Flag(zj, "interior") is { } zoneFlag) z = z with { Interior = zoneFlag };
+            else if (Flag(zj, "interior_flag") is { } named) z = z with { Interior = named };
+            p = p with { Interior = z };
+        }
+        if (p.Kind == ElementKind.Zone) p = p with { Zone = ZoneFromJson(j.TryGetProperty("zone", out var nestedArea) && nestedArea.ValueKind == JsonValueKind.Object ? nestedArea : j, p.Zone ?? new ZoneSettings()) };
         if (p.Audio is { } audio)
         {
             if (OptFloat(j, "volume") is { } volume) audio = audio with { Volume = volume };
@@ -1067,13 +1192,59 @@ internal sealed partial class Automation
         return p;
     }
 
+    // A gameplay zone from JSON, on top of a base: kind (rules, security, police_free), restrictions
+    // (game records; short names as "NoCombat" are completed), force_walk, interior, vehicles (false,
+    // true or {speed_limit, dismount, summoning, no_traffic}), police (none, deescalate, clear) and
+    // police_when (always, on_foot, in_vehicle), security (safe, restricted, dangerous, disabled),
+    // access_level (0..6 or ESL_*), enabled, outline ([[x, y] or [x, y, z]…], metres) and height, box (true: the unit box again).
+    private static ZoneSettings ZoneFromJson(JsonElement j, ZoneSettings z)
+    {
+        static bool? Flag(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
+        // ("kind" is the element's own at the top level: the zone's is "zone_kind" there, "kind" inside "zone".)
+        string? kind = Str(j, "zone_kind") ?? (Str(j, "kind") is { } k && !k.Equals("zone", StringComparison.OrdinalIgnoreCase) ? k : null);
+        if (kind is not null) z = z with { Kind = kind.ToLowerInvariant().Replace("-", "_") switch { "security" => ZoneKind.Security, "police_free" or "policefree" => ZoneKind.PoliceFree, "rules" => ZoneKind.Rules, _ => throw new InvalidDataException("A zone's kind is rules, security or police_free.") } };
+        if (j.TryGetProperty("restrictions", out var list) && list.ValueKind == JsonValueKind.Array)
+            z = z with { Restrictions = [.. list.EnumerateArray().Select(x => ZoneSettings.RestrictionId(x.GetString() ?? "")).Where(x => x.Length > "GameplayRestriction.".Length || x.Contains('.'))] };
+        if (Flag(j, "force_walk") is { } walk) z = z with { ForceWalk = walk };
+        if (Flag(j, "interior") is { } inside) z = z with { Interior = inside };
+        if (j.TryGetProperty("vehicles", out var vehicles))
+        {
+            if (vehicles.ValueKind is JsonValueKind.False or JsonValueKind.Null) z = z with { Vehicles = null };
+            else
+            {
+                var v = z.Vehicles ?? new ZoneVehicles();
+                if (vehicles.ValueKind == JsonValueKind.Object)
+                {
+                    if (OptFloat(vehicles, "speed_limit") is { } limit) v = v with { SpeedLimit = limit };
+                    if (Flag(vehicles, "dismount") is { } off) v = v with { Dismount = off };
+                    if (Flag(vehicles, "summoning") is { } call) v = v with { Summoning = call };
+                    if (Flag(vehicles, "no_traffic") is { } traffic) v = v with { NoTraffic = traffic };
+                }
+                z = z with { Vehicles = v };
+            }
+        }
+        if (Str(j, "police") is { } police) z = z with { Police = police.ToLowerInvariant() switch { "clear" or "forget" => ZonePolice.Clear, "deescalate" or "deescalation" or "calm" => ZonePolice.Deescalate, "none" or "" => ZonePolice.None, _ => throw new InvalidDataException("police is none, deescalate or clear.") } };
+        if (Str(j, "police_when") is { } when) z = z with { PoliceWhen = when.ToLowerInvariant() switch { "on_foot" or "onfoot" => ZonePoliceWhen.OnFoot, "in_vehicle" or "invehicle" => ZonePoliceWhen.InVehicle, _ => ZonePoliceWhen.Always } };
+        if (Str(j, "security") is { } security) z = z with { Security = Enum.Parse<SecurityAreaKind>(security, true) };
+        if (j.TryGetProperty("access_level", out var level))
+            z = z with { AccessLevel = level.ValueKind == JsonValueKind.Number ? level.GetInt32() : Math.Max(0, ZoneSettings.AccessLevels.IndexOf((level.GetString() ?? "").ToUpperInvariant())) };
+        if (Flag(j, "enabled") is { } enabled) z = z with { Enabled = enabled };
+        if (j.TryGetProperty("outline", out var outline) && outline.ValueKind == JsonValueKind.Array)
+            z = z with { Outline = [.. outline.EnumerateArray().Select(pt => new Vector3(pt[0].GetSingle(), pt[1].GetSingle(), pt.GetArrayLength() > 2 ? pt[2].GetSingle() : 0))], Height = OptFloat(j, "height") ?? (z.IsBox ? 4 : z.Height) };
+        else if (OptFloat(j, "height") is { } height && !z.IsBox) z = z with { Height = height };
+        if (Flag(j, "box") == true) z = z with { Outline = ZoneSettings.Box, Height = 1 };
+        return z;
+    }
+
     // Collision shapes from JSON: box size (full, metres), sphere radius, capsule radius + length
     // (its straight part) along axis z (default), x or y.
-    private static CollisionShape ShapeFromJson(JsonElement j, string preset, string material)
+    // turned: false for a collision given as one shape, whose rotation is its actor's (read there):
+    // the shape itself is not turned again.
+    private static CollisionShape ShapeFromJson(JsonElement j, string preset, string material, bool turned = true)
     {
         var kind = Enum.Parse<CollisionShapeKind>(j.GetProperty("kind").GetString()!, true);
         var offset = OptV3(j, "offset") ?? Vector3.Zero;
-        var rotation = Rotation(j) ?? Quaternion.Identity;
+        var rotation = turned ? Rotation(j) ?? Quaternion.Identity : Quaternion.Identity;
         var shape = kind switch
         {
             CollisionShapeKind.Box => new CollisionShape(kind, offset, rotation, (OptV3(j, "size") ?? Vector3.One) / 2),
@@ -1103,7 +1274,7 @@ internal sealed partial class Automation
         foreach (var item in items)
         {
             string preset = Str(item, "preset") ?? CollisionPresets.Default, material = Str(item, "material") ?? "concrete.physmat";
-            var shapes = item.TryGetProperty("shapes", out var list) ? list.EnumerateArray().Select(x => ShapeFromJson(x, preset, material)).ToImmutableArray() : [ShapeFromJson(item, preset, material)];
+            var shapes = item.TryGetProperty("shapes", out var list) ? list.EnumerateArray().Select(x => ShapeFromJson(x, preset, material)).ToImmutableArray() : [ShapeFromJson(item, preset, material, turned: false)];
             var transform = new PlacementTransform(V3(item.GetProperty("position")), Rotation(item) ?? Quaternion.Identity, Scale(item) ?? Vector3.One);
             collisions.Add(new AuthoredCollision(AuthoredCollision.NewId(), Str(item, "name") ?? "Collision", transform, shapes) { AttachedTo = Str(item, "attach_to") });
         }

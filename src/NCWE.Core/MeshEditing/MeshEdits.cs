@@ -56,9 +56,29 @@ public static class MeshEdits
                     indices += Count(m.Vertices);
                     if (!float.IsFinite(m.Delta.X + m.Delta.Y) || m.Channel is < 0 or > 1) throw new InvalidDataException("A UV move must be finite.");
                     break;
+                case UvCornersOp u:
+                    if (u.Channel is < 0 or > 1 || u.Parts.IsDefault) throw new InvalidDataException("A UV edit names channel 0 or 1 and its faces.");
+                    foreach (var part in u.Parts)
+                    {
+                        int faces = part.Faces.IsDefault ? 0 : part.Faces.Length;
+                        if (part.Uvs.IsDefault || part.Uvs.Length != faces * 3) throw new InvalidDataException("A UV edit gives three UVs per face.");
+                        foreach (var uv in part.Uvs) if (!float.IsFinite(uv.X) || !float.IsFinite(uv.Y) || MathF.Abs(uv.X) > 1e6f || MathF.Abs(uv.Y) > 1e6f) throw new InvalidDataException("UVs must be finite.");
+                        indices += faces * 4;
+                    }
+                    break;
+                case UvSeamsOp s:
+                    if (s.Edges.IsDefault || s.Edges.Any(e => !Finite(e.A) || !Finite(e.B))) throw new InvalidDataException("Seams need finite ends.");
+                    indices += s.Edges.Length * 2;
+                    break;
+                case UvPinsOp p:
+                    if (p.Positions.IsDefault || p.Positions.Any(x => !Finite(x))) throw new InvalidDataException("Pins need finite positions.");
+                    indices += p.Positions.Length;
+                    break;
                 case MoveFacesToPartOp m: indices += Count(m.Faces); break;
                 case TwoSidedOp t: indices += Count(t.Faces); break;
                 case AddTrianglesOp a:
+                    if (a.Part < 0 || a.Corners.IsDefaultOrEmpty || a.Corners.Length % 3 != 0 || a.Facing is { } facing && (!Finite(facing) || facing.LengthSquared() < 1e-12f))
+                        throw new InvalidDataException("Added faces need a part and three finite corners per triangle.");
                     indices += a.Corners.IsDefault ? 0 : a.Corners.Length;
                     if (!a.Corners.IsDefault && a.Corners.Any(c => !Finite(c))) throw new InvalidDataException("Added faces need finite corners.");
                     break;

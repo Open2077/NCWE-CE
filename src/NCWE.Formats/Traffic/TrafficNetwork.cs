@@ -113,6 +113,7 @@ public sealed class TrafficNetwork
             var connection = links[i];
             states[i] = new TrafficLaneState([.. outline], (float)lane.Width, (byte)lane.MaxSpeed, (TrafficLaneFlags)(ushort)lane.Flags)
             {
+                Crowd = CrowdLanes.Read(lane),
                 Out = connection is null ? [] : [.. connection.Outlanes.Select(l => new TrafficLink(TrafficKeys.Game((ushort)l.LaneIndex))
                 {
                     ExitPosition = l.ThisLaneExitPosition, EntryPosition = l.NextLaneEntryPosition, Probability = l.ExitProbabilityCompressed, Sharp = l.IsSharpAngle

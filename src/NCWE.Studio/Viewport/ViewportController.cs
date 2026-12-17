@@ -116,14 +116,98 @@ internal sealed partial class ViewportController : IDisposable
         TranslateSnap = settings.TranslateSnap; RotateSnap = settings.RotateSnap;
         _panel.SizeChanged += (_, _) => UpdateSize();
         _panel.CompositionScaleChanged += (_, _) => UpdateSize();
-        _panel.PointerPressed += OnPointerPressed;
-        _panel.PointerMoved += OnPointerMoved;
-        _panel.PointerReleased += OnPointerReleased;
-        _panel.PointerCaptureLost += (_, _) => EndInteractions();
-        _panel.PointerWheelChanged += OnPointerWheel;
+        _moved = (sender, e) => { HoldKeeper(); try { OnPointerMoved(sender, e); } finally { ReleaseKeeper(); } };
+        _panel.PointerPressed += (sender, e) => { HoldKeeper(); try { OnPointerPressed(sender, e); } finally { ReleaseKeeper(); } };
+        _panel.PointerMoved += _moved;
+        _panel.PointerReleased += (sender, e) => { HoldKeeper(); try { OnPointerReleased(sender, e); } finally { ReleaseKeeper(); } };
+        _panel.PointerCaptureLost += (_, _) => { HoldKeeper(); try { EndInteractions(); } finally { ReleaseKeeper(); } };
+        _panel.PointerWheelChanged += (sender, e) => { HoldKeeper(); try { OnPointerWheel(sender, e); } finally { ReleaseKeeper(); } };
         _panel.PointerEntered += (_, _) => PointerOverViewport = true;
         _panel.PointerExited += (_, _) => PointerOverViewport = false;
-        CompositionTarget.Rendering += OnRendering;
+        // Frames are asked of the thread's dispatcher, not of XAML's rendering event: while a
+        // background collection of the oldest generation runs, XAML makes every call that hands
+        // one of its objects to managed code wait (its rendering event does, on each frame), and
+        // the view froze for as long as the collection lasted. See StartFrames.
+        _queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        if (PerfSwitches.On("frame-loop")) StartFrames(); else CompositionTarget.Rendering += OnRendering;
+        QuietInput.Install();
+        StartKeeper();
+    }
+
+    // --- Frame loop -------------------------------------------------------------------
+    // One frame after the other, each asked at low priority once the last one is shown: input
+    // and the interface's own work go first, and Present waits for the display. A frame that
+    // waited for nothing (the window is hidden: Present returns at once) is followed after a
+    // pause instead, so that a hidden editor does not turn a core at full speed.
+    private readonly Microsoft.UI.Dispatching.DispatcherQueue _queue;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _pace;
+    private bool _frames, _frameAsked;
+
+    private void StartFrames()
+    {
+        _frames = true;
+        _pace = _queue.CreateTimer(); _pace.IsRepeating = false;
+        _pace.Tick += (_, _) => AskFrame();
+        AskFrame();
+    }
+
+    private void AskFrame()
+    {
+        if (!_frames || _frameAsked) return;
+        _frameAsked = _queue.TryEnqueue(FramePriority, Frame);
+    }
+
+    // The frame runs once nothing else waits on the interface thread (the lowest priority): the pointer and the keys
+    // are handed to XAML below the normal priority, and a frame that asks for the next one at that priority is always
+    // ahead of them. Tried on 2026-10-12: the view no longer got any input at all. The price is the frame rate while
+    // the mouse moves over a light scene (a 6 ms scene shown every 15 ms); NCWE_FRAME_PRIORITY=normal is only there to
+    // measure it again.
+    private static readonly Microsoft.UI.Dispatching.DispatcherQueuePriority FramePriority =
+        Environment.GetEnvironmentVariable("NCWE_FRAME_PRIORITY") == "normal" ? Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal : Microsoft.UI.Dispatching.DispatcherQueuePriority.Low;
+
+    private void Frame()
+    {
+        _frameAsked = false;
+        if (!_frames) return;
+        long started = Stopwatch.GetTimestamp();
+        OnRendering(null, null!);
+        double took = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        // Shown and paced by the display: the next one at once. Otherwise a pause (longer when nothing can be drawn).
+        int rest = Rest(took);
+        if (rest <= 0 || _pace is null) AskFrame();
+        else { _pace.Interval = TimeSpan.FromMilliseconds(rest); _pace.Start(); }
+    }
+
+    // How long to wait before the next frame (milliseconds; 0: none). The editor steps back while
+    // it cannot be seen (minimized) and while the game itself has the keyboard: both share one
+    // graphics card and one memory, and a world left drawing at full rate behind the game took
+    // from it what it needs. Loading goes on at the slower pace.
+    private int Rest(double took)
+    {
+        if (Suspended) return 100;
+        if (_overlay is null || DeviceLost is not null || _pixelWidth < 1 || _pixelHeight < 1) return 50;
+        if (!App.Background && PerfSwitches.On("background-rest"))
+        {
+            if (NativeInput.IsMinimized(_window)) return 100;
+            if (GameInFront()) return 66;
+        }
+        return took >= 2.5 ? 0 : 4;
+    }
+
+    // The game's window has the keyboard (looked up once a second).
+    private bool _gameInFront;
+    private double _gameChecked = double.NegativeInfinity;
+    private bool GameInFront()
+    {
+        double now = _clock.Elapsed.TotalSeconds;
+        if (now - _gameChecked < 1) return _gameInFront;
+        _gameChecked = now; _gameInFront = false;
+        if (NativeInput.IsForeground(_window)) return false;
+        int front = NativeInput.ForegroundProcess();
+        if (front == 0 || front == Environment.ProcessId) return false;
+        try { using var process = Process.GetProcessById(front); _gameInFront = process.ProcessName.Equals("Cyberpunk2077", StringComparison.OrdinalIgnoreCase); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        return _gameInFront;
     }
 
     private void AttachSwapChain()
@@ -147,13 +231,20 @@ internal sealed partial class ViewportController : IDisposable
 
     // --- Frame ---------------------------------------------------------------------
 
+    // Another workspace covers the view (the VFX editor): no frame is drawn until it is back.
+    public bool Suspended { get; set; }
+
     private void OnRendering(object? sender, object e)
     {
-        if (_overlay is null || DeviceLost is not null || _pixelWidth < 1 || _pixelHeight < 1) return;
+        if (Suspended || _overlay is null || DeviceLost is not null || _pixelWidth < 1 || _pixelHeight < 1) return;
+        StallDump.FrameStarted();
         double now = _clock.Elapsed.TotalSeconds;
         float dt = (float)Math.Clamp(now - _last, 0, .1); _last = now;
         var started = Stopwatch.GetTimestamp();
         var pauseBefore = GC.GetTotalPauseDuration();
+        // The interval that just ended, with what was recorded during it (a long one is kept with its causes).
+        if (_previousFrame > 0) FrameProfile.CloseFrame(now, (now - _previousFrame) * 1000, Coordinates.ViewToGame(Session.Camera.Eye), _frameNote ??= FrameNote);
+        Monitor.Enter(_frameGate);
         try
         {
             long stage = Stopwatch.GetTimestamp();
@@ -191,6 +282,10 @@ internal sealed partial class ViewportController : IDisposable
             Renderer.RenderScene(Session.Camera, 1, []);
             Renderer.PresentSceneAsBackground(); SceneMilliseconds = Stage(); FrameProfile.Record("scene", SceneMilliseconds);
             Renderer.MarkGpuSceneDone();
+            FrameProfile.Record("slots.mb", Renderer.InstanceUploadBytes / 1048576.0);
+            if (Renderer.Repacks != _repacksSeen) { FrameProfile.Record("slots.repack", Renderer.Repacks - _repacksSeen); _repacksSeen = Renderer.Repacks; }
+            if (Renderer.MeshesGone != _goneSeen) { FrameProfile.Record("world.n.gone", Renderer.MeshesGone - _goneSeen); _goneSeen = Renderer.MeshesGone; }
+            if (Renderer.FreshInstances != _freshSeen) { FrameProfile.Record("slots.fresh.k", (Renderer.FreshInstances - _freshSeen) / 1000.0); _freshSeen = Renderer.FreshInstances; }
             FrameProfile.Record("cull", Renderer.WorldCullMilliseconds); FrameProfile.Record("cullpar", Renderer.WorldParallelCullMilliseconds); FrameProfile.Record("submit", Renderer.WorldSubmitMilliseconds);
             DrawGizmo(dt); OverlayMilliseconds = Stage(); FrameProfile.Record("overlay", OverlayMilliseconds);
             Renderer.EndGpuFrame();
@@ -203,6 +298,13 @@ internal sealed partial class ViewportController : IDisposable
             // Keep the editor alive; the project and autosave stay usable.
             Session.Error = Loc.F("Viewport: {0}", ex.Message);
             App.WriteCrash(ex);
+        }
+        finally
+        {
+            PresentLog.Mark();
+            _keepEligible = _keeper is not null && KeepEligible();
+            Volatile.Write(ref _frameEndedTicks, Stopwatch.GetTimestamp());
+            Monitor.Exit(_frameGate);
         }
         FrameMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         FrameProfile.Record("frame", FrameMilliseconds); FrameProfile.Record("gcPause", (GC.GetTotalPauseDuration() - pauseBefore).TotalMilliseconds);
@@ -220,9 +322,52 @@ internal sealed partial class ViewportController : IDisposable
         FrameProfile.Record("shell", Stopwatch.GetElapsedTime(shell).TotalMilliseconds);
         if (Route is { Done: false } active) active.Record(FrameMilliseconds, Renderer, Session);
         RecordFrameStats(now);
+        ServeCollections(now);
+        StallDump.FrameEnded();
+    }
+
+    // XAML's requests for a collection wait for the view to rest: two seconds without a move of the
+    // camera, nothing held, nothing streaming in (see XamlCollections).
+    private int _repacksSeen;
+    private long _freshSeen, _goneSeen;
+    private readonly bool _restCollect = PerfSwitches.On("rest-collection");
+    private int _restOldest = -1;
+    private long _restAllocated;
+    private double _nextRestCollection;
+    private Vector3 _restEye;
+    private float _restYaw, _restPitch;
+    private double _restSince;
+    private void ServeCollections(double now)
+    {
+        var camera = Session.Camera;
+        if (camera.Eye != _restEye || camera.Yaw != _restYaw || camera.Pitch != _restPitch || IsLooking || _gizmoDragging || Route is { Done: false })
+        {
+            _restEye = camera.Eye; _restYaw = camera.Yaw; _restPitch = camera.Pitch; _restSince = now;
+        }
+        var metrics = Session.StreamMetrics;
+        bool calm = now - _restSince >= 2 && (metrics is null || metrics is { PendingSectors: 0, PendingMeshes: 0, ActiveWorkers: 0 });
+        XamlCollections.Serve(calm);
+        // And the oldest generation is collected now rather than in the middle of the next move, once
+        // a good deal has been allocated since its last collection: a background collection stops the
+        // interface thread whenever XAML works meanwhile (see the view keeper).
+        if (calm && _restCollect && now >= _nextRestCollection)
+        {
+            int oldest = GC.CollectionCount(2); long allocated = GC.GetTotalAllocatedBytes(false);
+            if (oldest != _restOldest) { _restOldest = oldest; _restAllocated = allocated; }
+            else if (allocated - _restAllocated > 1500L << 20)
+            {
+                _restAllocated = allocated; _nextRestCollection = now + 10;
+                GC.Collect(2, GCCollectionMode.Forced, blocking: false);
+            }
+        }
     }
 
     private long _allocatedBefore, _uiAllocatedBefore;
+
+    // What was going on when a frame ran long: what the streaming and the uploads still had to do.
+    private Func<string>? _frameNote;
+    private string FrameNote() => Session.StreamMetrics is { } m
+        ? $"sectors {m.ResidentSectors}+{m.PendingSectors} meshes {m.PendingMeshes} workers {m.ActiveWorkers} uploads {Renderer.PendingWorldUploads}" : "";
 
     private void RecordFrameStats(double now)
     {
@@ -307,6 +452,22 @@ internal sealed partial class ViewportController : IDisposable
             _elevatorDragging = usingGizmo;
         }
         else if (_elevatorDragging) { Session.CommitElevatorPreview(); _elevatorDragging = false; }
+        // Navigation layer: the selected zone's box moves, turns about the vertical and resizes.
+        NavZoneGizmoActive = Session.Layer == StudioSession.EditLayer.Navigation && Tool is EditorTool.Move or EditorTool.Rotate or EditorTool.Scale && !IsLooking && Modal is null
+            && Session.NavZoneGizmo() is not null;
+        if (NavZoneGizmoActive)
+        {
+            var frame = Session.Camera.GetFrame((float)_pixelWidth / _pixelHeight, Renderer.CameraRelative);
+            var matrix = frame.Relative(Session.NavZoneGizmo()!.Value);
+            int operation = Tool switch { EditorTool.Rotate => 1, EditorTool.Scale => 2, _ => 0 };
+            float? snap = !Snap ? null : Tool switch { EditorTool.Rotate => RotateSnap, EditorTool.Scale => .1f, _ => TranslateSnap };
+            Gizmo.Manipulate(frame.View, frame.Projection, ref matrix, 0, 0, _pixelWidth, _pixelHeight, operation, Tool == EditorTool.Move, snap, .14f);
+            bool usingGizmo = Gizmo.IsUsing() != 0;
+            if (usingGizmo) Session.PreviewNavZoneGizmo(frame.Absolute(matrix));
+            if (_navZoneDragging && !usingGizmo) Session.CommitNavZonePreview();
+            _navZoneDragging = usingGizmo;
+        }
+        else if (_navZoneDragging) { Session.CommitNavZonePreview(); _navZoneDragging = false; }
         DrawElevatorLabels(draw);
         if (active && !_vertexDrag)
         {
@@ -447,6 +608,8 @@ internal sealed partial class ViewportController : IDisposable
     public bool RoadGizmoActive { get; private set; }
     public bool TrafficGizmoActive { get; private set; }
     public bool ElevatorGizmoActive { get; private set; }
+    public bool NavZoneGizmoActive { get; private set; }
+    private bool _navZoneDragging;
 
     // The selected elevator's floors (name and height at their plate) and, with the Elevators tool,
     // the other elevators' names; clicking one selects it (Session.ElevatorFloorAt).
@@ -628,7 +791,10 @@ internal sealed partial class ViewportController : IDisposable
             camera.SetEye(camera.Eye with { Y = ground + (_settleWalk ? EyeHeight : 35) });
             _settleUntil = 0;
         }
+        LookFromCursor();
         bool keys = KeysActive && !NativeInput.IsVirtualKeyDown(NativeInput.VkControl) && Modal is null;
+        // The keys that move the view are read here: their repeats need not go through XAML (QuietInput).
+        QuietInput.Moving = keys;
         float Key(uint scan) => keys && NativeInput.IsScanDown(scan) ? 1 : 0;
         bool sprint = keys && NativeInput.IsVirtualKeyDown(NativeInput.VkShift);
         bool slow = keys && NativeInput.IsVirtualKeyDown(NativeInput.VkMenu);
@@ -637,9 +803,11 @@ internal sealed partial class ViewportController : IDisposable
         {
             float up = Math.Max(Key(NativeInput.ScanUp), Key(NativeInput.ScanSpace)) - Math.Max(Key(NativeInput.ScanDown), Key(NativeInput.ScanC));
             float speed = FlySpeed * (sprint ? 4 : 1) * (slow ? .2f : 1);
-            if (right != 0 || forward != 0 || up != 0) camera.Move(new(right, up, forward), dt, speed);
+            _keysMoving = right != 0 || forward != 0 || up != 0;
+            if (_keysMoving) camera.Move(new(right, up, forward), dt, speed);
             return;
         }
+        _keysMoving = false;
         // Walk: on-foot movement with gravity over loaded geometry; hover until it streams in.
         var flat = camera.Forward with { Y = 0 };
         flat = flat.LengthSquared() < 1e-6f ? -Vector3.UnitZ : Vector3.Normalize(flat);
@@ -669,6 +837,147 @@ internal sealed partial class ViewportController : IDisposable
     }
 
     public void SettleOnGround(bool walk) { _settleUntil = _clock.Elapsed.TotalSeconds + 12; _settleWalk = walk; }
+
+    // Right button held: the view turns with the mouse, read from the system on each frame (the
+    // cursor is hidden and brought back to where it was pressed). The pointer's own events are not
+    // listened to meanwhile (LookChanged lets the window do the same for its own): each one handed
+    // to managed code waits for as long as a background collection runs, and the view with it.
+    private bool _lookPolled;
+    private int _lookButton;
+    public event Action<bool>? LookChanged;
+
+    private void LookFromCursor()
+    {
+        if (!_looking || !_lookPolled) return;
+        // The button released while its event waits (or was missed): the look ends here.
+        if ((_lookButton != 0 && !NativeInput.IsVirtualKeyDown(_lookButton)) || !NativeInput.IsForeground(_window)) { StopLook(); return; }
+        if (Ai.Locked || Modal is not null) return;
+        var cursor = NativeInput.Cursor();
+        float dx = cursor.X - _lookAnchor.X, dy = cursor.Y - _lookAnchor.Y;
+        if (dx != 0 || dy != 0) { Session.Camera.Orbit(-dx * .0035f, dy * .0035f); NativeInput.MoveCursor(_lookAnchor); }
+    }
+
+    private void StartLook()
+    {
+        _looking = true; _lookAnchor = NativeInput.Cursor(); NativeInput.SetCursorVisible(false);
+        _lookPolled = PerfSwitches.On("look-poll");
+        // The button as the system reports it (the buttons may be swapped; a pen has none: its release event ends the look).
+        _lookButton = NativeInput.IsVirtualKeyDown(NativeInput.VkRightButton) ? NativeInput.VkRightButton : NativeInput.IsVirtualKeyDown(NativeInput.VkLeftButton) ? NativeInput.VkLeftButton : 0;
+        if (_lookPolled) { _panel.PointerMoved -= _moved; LookChanged?.Invoke(true); }
+    }
+
+    // --- The view kept moving while the interface thread waits ---------------------------------
+    // (NCWE_PERF_OFF=view-keeper leaves the interface thread alone, as before)
+    //
+    // A background collection of the oldest generation holds XAML's lock on its tracked references
+    // from its start to its end (ReferenceTrackingStarted to ReferenceTrackingCompleted). Whatever
+    // XAML does with them on the interface thread meanwhile waits for the end: a move of the pointer
+    // (CRoutedEventArgs::put_Source pegs the peer of the element under it), the releases its tick
+    // works through (UIAffinityReleaseQueue). The frame is drawn by that thread, so the view stopped
+    // with it, 200 to 800 ms at each collection while the mouse turned the view (seen in dumps taken
+    // during the stops, with a real mouse on a visible window).
+    //
+    // While it waits, this thread draws the scene with the camera turned and moved from the system's
+    // mouse and keys, as Navigate does. Only when the view is being turned or moved, a collection
+    // runs and the frame is late; under the gate that the frame holds while it draws, so the two
+    // never draw at once. The world is not advanced meanwhile (no streaming step, no gizmo).
+    private readonly object _frameGate = new();
+    private PointerEventHandler _moved = null!;
+    // Managed code of the interface thread that touches the view or the renderer outside the frame (the
+    // pointer's and the keys' handlers, an automation command) keeps the view keeper out while it runs:
+    // it waits for the picture being drawn, if any, and no other is started until it is done.
+    private int _keeperHolds;
+    public void HoldKeeper() { if (_keeper is null) return; lock (_frameGate) Interlocked.Increment(ref _keeperHolds); }
+    public void ReleaseKeeper() { if (_keeper is not null) Interlocked.Decrement(ref _keeperHolds); }
+    private Thread? _keeper;
+    private volatile bool _keeperRun, _keepEligible;
+    private long _frameEndedTicks = Stopwatch.GetTimestamp();
+    private bool _keysMoving;
+    private long _keptFrames, _keptSpells;
+    public long KeptFrames => Interlocked.Read(ref _keptFrames);
+    public long KeptSpells => Interlocked.Read(ref _keptSpells);
+    public bool KeeperOn => _keeper is not null;
+
+    private void StartKeeper()
+    {
+        if (_keeper is not null || !PerfSwitches.On("view-keeper") || !PerfSwitches.On("frame-loop") || !PerfSwitches.On("look-poll")) return;
+        _keeperRun = true;
+        _keeper = new Thread(Keep) { IsBackground = true, Name = "NCWE view keeper" };
+        _keeper.Start();
+    }
+
+    // Only while a button holds the view: nothing of the interface can be clicked meanwhile.
+    private bool KeepEligible() => DeviceLost is null && Modal is null && !Ai.Locked && Route is not { Done: false } && _looking && _lookPolled;
+
+    private void Keep()
+    {
+        int oldest = GC.CollectionCount(2);
+        long background = GC.GetGCMemoryInfo(GCKind.Background).Index, blocking = GC.GetGCMemoryInfo(GCKind.FullBlocking).Index;
+        bool collecting = false, spell = false; long collectingSince = 0;
+        while (_keeperRun)
+        {
+            Thread.Sleep(3);
+            // A background collection is running: the count of collections moved, and neither a background
+            // nor a blocking one has published its figures since.
+            int count = GC.CollectionCount(2);
+            if (!collecting)
+            {
+                if (count == oldest) { spell = false; continue; }
+                oldest = count;
+                long b = GC.GetGCMemoryInfo(GCKind.Background).Index, f = GC.GetGCMemoryInfo(GCKind.FullBlocking).Index;
+                if (b != background || f != blocking) { background = b; blocking = f; continue; }
+                collecting = true; collectingSince = Environment.TickCount64;
+            }
+            else if (GC.GetGCMemoryInfo(GCKind.Background).Index is var index && (index != background || Environment.TickCount64 - collectingSince > 5000))
+            {
+                background = index; blocking = GC.GetGCMemoryInfo(GCKind.FullBlocking).Index; collecting = false; spell = false;
+                continue;
+            }
+            if (!_keepEligible || Stopwatch.GetElapsedTime(Volatile.Read(ref _frameEndedTicks)).TotalMilliseconds < 30) continue;
+            if (!Monitor.TryEnter(_frameGate)) continue;   // the frame is being drawn (a long one): not this thread's business
+            try
+            {
+                if (Volatile.Read(ref _keeperHolds) != 0 || Stopwatch.GetElapsedTime(Volatile.Read(ref _frameEndedTicks)).TotalMilliseconds < 30) continue;
+                KeepView();
+                Interlocked.Increment(ref _keptFrames);
+                if (!spell) { spell = true; Interlocked.Increment(ref _keptSpells); }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // Never twice: the interface thread goes on alone, as without this.
+                _keeperRun = false;
+                App.TraceLine("The view keeper stopped: " + ex);
+            }
+            finally { Monitor.Exit(_frameGate); }
+        }
+    }
+
+    // One frame of the scene from the camera as the system's mouse and keys move it (under the gate).
+    private void KeepView()
+    {
+        double now = _clock.Elapsed.TotalSeconds;
+        float dt = (float)Math.Clamp(now - _last, 0, .05); _last = now;
+        var camera = Session.Camera;
+        bool front = NativeInput.IsForeground(_window);
+        if (_looking && _lookPolled && front && (_lookButton == 0 || NativeInput.IsVirtualKeyDown(_lookButton)))
+        {
+            var cursor = NativeInput.Cursor();
+            float dx = cursor.X - _lookAnchor.X, dy = cursor.Y - _lookAnchor.Y;
+            if (dx != 0 || dy != 0) { camera.Orbit(-dx * .0035f, dy * .0035f); NativeInput.MoveCursor(_lookAnchor); }
+        }
+        if (Navigation == NavigationMode.Fly && front && KeyboardEnabled && (PointerOverViewport || _looking) && !NativeInput.IsVirtualKeyDown(NativeInput.VkControl))
+        {
+            static float Key(uint scan) => NativeInput.IsScanDown(scan) ? 1 : 0;
+            float right = Key(NativeInput.ScanRight) - Key(NativeInput.ScanLeft), forward = Key(NativeInput.ScanForward) - Key(NativeInput.ScanBack);
+            float up = Math.Max(Key(NativeInput.ScanUp), Key(NativeInput.ScanSpace)) - Math.Max(Key(NativeInput.ScanDown), Key(NativeInput.ScanC));
+            float speed = FlySpeed * (NativeInput.IsVirtualKeyDown(NativeInput.VkShift) ? 4 : 1) * (NativeInput.IsVirtualKeyDown(NativeInput.VkMenu) ? .2f : 1);
+            if (right != 0 || forward != 0 || up != 0) camera.Move(new(right, up, forward), dt, speed);
+        }
+        Renderer.RenderScene(camera, 1, []);
+        Renderer.PresentSceneAsBackground();
+        Renderer.Present();
+        PresentLog.Mark();
+    }
 
     // --- Pointer input ---------------------------------------------------------------
 
@@ -708,10 +1017,7 @@ internal sealed partial class ViewportController : IDisposable
             return;
         }
         _panel.CapturePointer(e.Pointer);
-        if (point.Properties.IsRightButtonPressed && !_looking)
-        {
-            _looking = true; _lookAnchor = NativeInput.Cursor(); NativeInput.SetCursorVisible(false);
-        }
+        if (point.Properties.IsRightButtonPressed && !_looking) StartLook();
         else if (point.Properties.IsLeftButtonPressed && VertexSnapHeld && Tool is not (EditorTool.Place or EditorTool.Road or EditorTool.Traffic or EditorTool.Elevator or EditorTool.Terrain)
                  && Session.Selected is { CanEdit: true, Deleted: false } lead && !Session.IsLocked(lead.Id))
         {
@@ -929,6 +1235,7 @@ internal sealed partial class ViewportController : IDisposable
     {
         if (!_looking) return;
         _looking = false; NativeInput.SetCursorVisible(true);
+        if (_lookPolled) { _lookPolled = false; _panel.PointerMoved -= _moved; _panel.PointerMoved += _moved; LookChanged?.Invoke(false); }
     }
 
     public void EndInteractions()
@@ -946,8 +1253,11 @@ internal sealed partial class ViewportController : IDisposable
 
     public void Dispose()
     {
+        _frames = false; _pace?.Stop();
+        _keeperRun = false; _keeper?.Join(500);
         CompositionTarget.Rendering -= OnRendering;
         StopLook();
+        QuietInput.Uninstall();
         SwapChainPanels.Detach(_panel);
         _overlay?.Dispose(); _overlay = null;
         Session.Dispose();

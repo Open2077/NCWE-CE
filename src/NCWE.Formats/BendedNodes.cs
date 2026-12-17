@@ -27,9 +27,9 @@ public sealed partial class GameArchiveIndex
             var setups = (worldNodeDataBuffer)sector.NodeData.Buffer.Data!;
             foreach (var s in setups)
             {
-                if (sector.Nodes[s.NodeIndex].Chunk is not worldBendedMeshNode node) continue;
+                if (sector.Nodes[s.NodeIndex()].Chunk is not worldBendedMeshNode node) continue;
                 var matrices = node.DeformationData.Select(m => new Matrix4x4(m.X.X, m.X.Y, m.X.Z, m.X.W, m.Y.X, m.Y.Y, m.Y.Z, m.Y.W, m.Z.X, m.Z.Y, m.Z.Z, m.Z.W, m.W.X, m.W.Y, m.W.Z, m.W.W)).ToArray();
-                result.Add(new(s.NodeIndex, new(s.Position.X, s.Position.Y, s.Position.Z), new(s.Orientation.I, s.Orientation.J, s.Orientation.K, s.Orientation.R),
+                result.Add(new(s.NodeIndex(), new(s.Transform.Position.X, s.Transform.Position.Y, s.Transform.Position.Z), new(s.Transform.Orientation.I, s.Transform.Orientation.J, s.Transform.Orientation.K, s.Transform.Orientation.R),
                     new(s.Scale.X, s.Scale.Y, s.Scale.Z), node.Mesh.DepotPath.GetResolvedText() ?? "", node.Mesh.DepotPath.GetRedHash(), matrices,
                     new(node.DeformedBox.Min.X, node.DeformedBox.Min.Y, node.DeformedBox.Min.Z), new(node.DeformedBox.Max.X, node.DeformedBox.Max.Y, node.DeformedBox.Max.Z), node.IsBendedRoad));
             }
