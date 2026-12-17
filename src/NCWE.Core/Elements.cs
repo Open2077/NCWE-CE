@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using System.Collections.Immutable;
 using System.Numerics;
+using System.Text.Json.Serialization;
 
 namespace NCWE.Core;
 
@@ -32,6 +33,9 @@ public sealed record ElementProperties(ElementKind Kind)
     public float InnerAngle { get; init; } = 30;   // spot cone, degrees
     public float OuterAngle { get; init; } = 45;
     public bool Shadows { get; init; }
+    // Light node settings beyond the ones above; null keeps the node's own (LightSettings). Not
+    // written when unset, so projects that do not use it stay as they were.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public LightSettings? Light { get; init; }
     // .particle (Particle), .effect (Effect), decal material .mi (Decal) or entity template .ent (Door).
     public string Resource { get; init; } = "";
     // Door: the template appearance and the door behaviour.
@@ -99,6 +103,7 @@ public sealed record ElementProperties(ElementKind Kind)
             if (!Resource.EndsWith(".mesh", StringComparison.OrdinalIgnoreCase) && !Resource.EndsWith(".w2mesh", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("An occluder needs an occluder mesh.");
             _ = new MeshOccluder(OccluderType, AutohideScale).Validated();
         }
+        if (Kind == ElementKind.Light) return Light is null || Light.IsEmpty ? this with { Light = null } : this with { Light = Light.Validated() };
         if (Kind == ElementKind.Door) return this with { Door = (Door ?? new DoorSettings()).Validated() };
         if (Kind == ElementKind.CustomSound) return this with { Audio = (Audio ?? throw new InvalidDataException("A custom sound needs a sound of the library.")).Validated(Radius) };
         if (Kind == ElementKind.Interior) return this with { Interior = (Interior ?? new InteriorSettings()).Validated() };
@@ -111,6 +116,9 @@ public sealed record ElementProperties(ElementKind Kind)
         if (Kind == ElementKind.ReflectionProbe) return this with { Probe = (Probe ?? new ReflectionProbeSettings()).Validated() };
         return this;
     }
+
+    // Whether the light lights a cone: a spot, or an area light set as a spot capsule.
+    [JsonIgnore] public bool UsesCone => Kind == ElementKind.Light && (LightType == LightKind.Spot || LightType == LightKind.Area && Light?.SpotCapsule == true);
 
     // Color the game uses: the temperature when positive, otherwise the color.
     public Vector3 DisplayColor => Kind == ElementKind.Light && Temperature > 0 ? Kelvin(Temperature) : Color;

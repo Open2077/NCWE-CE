@@ -317,8 +317,14 @@ public sealed partial class MainWindow
             LightColorSwatch.Background = Brush(p.Temperature > 0 ? KelvinColor(p.Temperature) : p.Color); LightColorPicker.Color = ColorOf(p.Color);
             LightTemperatureBox.Value = p.Temperature > 0 ? p.Temperature : 0;
             LightIntensityBox.Value = p.Intensity; LightRadiusBox.Value = p.Radius;
-            SpotAngles.Visibility = p.LightType == LightKind.Spot ? Visibility.Visible : Visibility.Collapsed;
+            SpotAngles.Visibility = p.UsesCone ? Visibility.Visible : Visibility.Collapsed;
             LightInnerBox.Value = p.InnerAngle; LightOuterBox.Value = p.OuterAngle; LightShadowsBox.IsChecked = p.Shadows;
+            // The light node settings: unset (indeterminate, empty) keeps the light's own.
+            LightCapsuleConeBox.Visibility = p.LightType == LightKind.Area ? Visibility.Visible : Visibility.Collapsed;
+            LightCapsuleConeBox.IsChecked = p.Light?.SpotCapsule; LightDistantBox.IsChecked = p.Light?.AllowDistantLight;
+            LightUnitBox.SelectedIndex = p.Light?.Unit is { } unit ? LightSettings.Units.IndexOf(unit) + 1 : 0;
+            LightGIBox.Value = p.Light?.ScaleGI ?? double.NaN;
+            LightIntensityLabel.Text = p.Light?.Unit is { } shown && shown != "LU_Lumen" ? Loc.F("Intensity ({0})", shown[3..]) : Loc.T("Intensity (lm)");
             if (FocusManager.GetFocusedElement(Root.XamlRoot) != ElementResourceBox) ElementResourceBox.Text = p.Resource;
             ElementResourceNote.Text = CustomDecalNote(s, p) ?? ""; ElementResourceNote.Visibility = ElementResourceNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             bool listed = ChosenResource() is { } chosen && (chosen.Kind == p.Kind || (p.Kind is ElementKind.Particle or ElementKind.Effect && chosen.Kind is ElementKind.Particle or ElementKind.Effect));

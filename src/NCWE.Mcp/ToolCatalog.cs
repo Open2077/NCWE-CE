@@ -133,6 +133,12 @@ internal sealed partial class ToolCatalog
           "light_type":{"type":"string","enum":["point","spot","area"]},"temperature":{"type":"number","description":"Kelvin (2700 warm … 6500 white); overrides color"},
           "color":{"type":"array","items":{"type":"number"},"description":"[r, g, b] 0..1 (lights without temperature, decal tint)"},"intensity":{"type":"number","description":"Lumen"},
           "radius":{"type":"number","description":"Light or sound reach, metres"},"inner_angle":{"type":"number"},"outer_angle":{"type":"number"},"shadows":{"type":"boolean"},
+          "light":{"type":"object","description":"light node settings the fields above do not cover; a key left out keeps the light's own value (a copied game light's, or a new light's default), null puts it back","properties":{
+            "unit":{"type":["string","null"],"enum":["LU_Lumen","LU_Watt","LU_Lux","LU_Nit","LU_EV100",null],"description":"how the game reads intensity (new lights: LU_Lumen)"},
+            "spot_capsule":{"type":["boolean","null"],"description":"area capsule light: light a cone (inner_angle / outer_angle, e.g. 1 / 135 down from a ceiling) instead of all around"},
+            "channels":{"type":["integer","null"],"minimum":1,"maximum":34815,"description":"rendLightChannel mask (34815 = 0x87FF, all: the default). LC_Channel1 alone no longer lights added meshes"},
+            "scale_gi":{"type":["integer","null"],"minimum":0,"maximum":255,"description":"share of global illumination (100 = as the game)"},
+            "allow_distant_light":{"type":["boolean","null"],"description":"drawn as a distant light far from the camera (new lights: true)"}}},
           "resource":{"type":"string","description":".particle / .effect / decal .mi / .ent path"},"appearance":{"type":"string"},"alpha":{"type":"number","description":"Decal opacity 0..1"},
           "decal":{"type":"string","description":"decal: id or name of a decal of the user's bank (custom_decals), instead of resource; its scale defaults to its own size"},
           "sound":{"type":"string","description":"sound: name of a loaded game emitter to copy (list_sounds). customsound: id or name of a sound of the custom sound library (custom_sounds)"},

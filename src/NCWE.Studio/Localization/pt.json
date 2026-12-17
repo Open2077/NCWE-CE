@@ -4530,5 +4530,17 @@
   "Closest probe": "Sonda mais próxima",
   "Global probe only": "Apenas sonda global",
   "This probe only": "Apenas esta sonda",
-  "Fill surrounding probes": "Preencher sondas vizinhas"
+  "Fill surrounding probes": "Preencher sondas vizinhas",
+  "Capsule lights a cone": "Cápsula ilumina um cone",
+  "Area capsule: light the cone above (e.g. 1° / 135° from a ceiling) instead of all around. Filled: as the light (a new light: all around)": "Cápsula de área: ilumina o cone acima (ex.: 1° / 135° a partir do teto) em vez de todo o redor. Preenchido: como a luz (luz nova: todo o redor)",
+  "Unit": "Unidade",
+  "How the game reads the intensity": "Como o jogo lê a intensidade",
+  "As the light": "Como a luz",
+  "GI (%)": "GI (%)",
+  "Share of global illumination (100 = as the game); empty: as the light": "Parcela da iluminação global (100 = como o jogo); vazio: como a luz",
+  "Seen from afar": "Vista de longe",
+  "Drawn as a distant light far from the camera. Filled: as the light (a new light: yes)": "Desenhada como luz distante longe da câmera. Preenchido: como a luz (luz nova: sim)",
+  "Intensity ({0})": "Intensidade ({0})",
+  "Change light unit": "Mudar unidade da luz",
+  "Edit GI share": "Editar parcela de GI"
 }

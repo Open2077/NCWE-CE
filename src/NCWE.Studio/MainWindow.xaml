@@ -1329,7 +1329,7 @@
                                         </Grid>
                                         <Grid ColumnSpacing="8">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="86" /><ColumnDefinition /></Grid.ColumnDefinitions>
-                                            <TextBlock Text="Intensity (lm)" Style="{StaticResource PropLabelStyle}" />
+                                            <TextBlock x:Name="LightIntensityLabel" Text="Intensity (lm)" Style="{StaticResource PropLabelStyle}" />
                                             <NumberBox x:Name="LightIntensityBox" Grid.Column="1" SpinButtonPlacementMode="Compact" Minimum="0" Maximum="1000000" SmallChange="10" LargeChange="100" ValueChanged="OnElementNumberChanged" />
                                         </Grid>
                                         <Grid ColumnSpacing="8">
@@ -1343,7 +1343,29 @@
                                             <NumberBox x:Name="LightInnerBox" Grid.Column="1" SpinButtonPlacementMode="Hidden" Minimum="0" Maximum="179" SmallChange="1" LargeChange="10" ValueChanged="OnElementNumberChanged" PlaceholderText="Inner" ToolTipService.ToolTip="Inner angle" />
                                             <NumberBox x:Name="LightOuterBox" Grid.Column="2" SpinButtonPlacementMode="Hidden" Minimum="0" Maximum="179" SmallChange="1" LargeChange="10" ValueChanged="OnElementNumberChanged" PlaceholderText="Outer" ToolTipService.ToolTip="Outer angle" />
                                         </Grid>
+                                        <CheckBox x:Name="LightCapsuleConeBox" Content="Capsule lights a cone" IsThreeState="True" Click="OnElementPropertyChanged" Margin="94,0,0,0"
+                                                  ToolTipService.ToolTip="Area capsule: light the cone above (e.g. 1° / 135° from a ceiling) instead of all around. Filled: as the light (a new light: all around)" />
                                         <CheckBox x:Name="LightShadowsBox" Content="Casts shadows" Click="OnElementPropertyChanged" Margin="94,0,0,0" />
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="86" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Unit" Style="{StaticResource PropLabelStyle}" />
+                                            <ComboBox x:Name="LightUnitBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="OnLightUnitChanged" ToolTipService.ToolTip="How the game reads the intensity">
+                                                <x:String>As the light</x:String>
+                                                <x:String>Lumen</x:String>
+                                                <x:String>Watt</x:String>
+                                                <x:String>Lux</x:String>
+                                                <x:String>Nit</x:String>
+                                                <x:String>EV100</x:String>
+                                            </ComboBox>
+                                        </Grid>
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="86" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="GI (%)" Style="{StaticResource PropLabelStyle}" />
+                                            <NumberBox x:Name="LightGIBox" Grid.Column="1" SpinButtonPlacementMode="Compact" Minimum="0" Maximum="255" SmallChange="10" LargeChange="25" ValueChanged="OnElementNumberChanged"
+                                                       PlaceholderText="As the light" ToolTipService.ToolTip="Share of global illumination (100 = as the game); empty: as the light" />
+                                        </Grid>
+                                        <CheckBox x:Name="LightDistantBox" Content="Seen from afar" IsThreeState="True" Click="OnElementPropertyChanged" Margin="94,0,0,0"
+                                                  ToolTipService.ToolTip="Drawn as a distant light far from the camera. Filled: as the light (a new light: yes)" />
                                     </StackPanel>
                                 </local:PanelSection>
 
