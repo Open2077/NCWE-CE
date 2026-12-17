@@ -2652,5 +2652,11 @@
                 </Grid>
             </Border>
         </Grid>
+        <InfoBar x:Name="ConnectionWarning" Grid.Row="1" VerticalAlignment="Top" HorizontalAlignment="Center"
+                 MaxWidth="720" Margin="8" Severity="Warning">
+            <InfoBar.ActionButton>
+                <Button Content="Save project as…" Click="OnSaveProjectAs" />
+            </InfoBar.ActionButton>
+        </InfoBar>
     </Grid>
 </Window>

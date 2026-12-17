@@ -126,6 +126,35 @@ public sealed partial class MainWindow
 
     // --- Save -------------------------------------------------------------------------------------
 
+    private readonly EditSafety _editSafety = new();
+
+    private async Task<SaveChoice> AskCloudConflict(SaveRisk risk, CloudProjectInfo cloud)
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot, Title = Loc.F("Check “{0}” before saving", cloud.Name),
+            Content = new TextBlock
+            {
+                MaxWidth = 460, TextWrapping = TextWrapping.Wrap,
+                Text = risk switch
+                {
+                    SaveRisk.Live => Loc.T("People are editing this world live. Save a file before opening the shared world to join them."),
+                    SaveRisk.Stale => Loc.F("The cloud version has changed. Saving this copy would replace version {0} as the latest without merging its changes.", cloud.LatestVersion),
+                    _ => Loc.F("This copy has no known cloud version. Saving it could replace changes in version {0}.", cloud.LatestVersion)
+                }
+            },
+            PrimaryButtonText = Loc.T("Save as file"),
+            SecondaryButtonText = risk == SaveRisk.Live ? "" : Loc.T("Save to cloud anyway"),
+            CloseButtonText = Loc.T("Cancel"), DefaultButton = ContentDialogButton.Close
+        };
+        return (await dialog.ShowAsync()) switch
+        {
+            ContentDialogResult.Primary => SaveChoice.Local,
+            ContentDialogResult.Secondary => SaveChoice.Upload,
+            _ => SaveChoice.Cancel
+        };
+    }
+
     private async void OnSaveToCloud(object sender, RoutedEventArgs e)
     {
         if (InWorld) await SaveWorldAsync(automatic: false);   // a shared world: its session goes into it
@@ -136,12 +165,15 @@ public sealed partial class MainWindow
     internal async Task<CloudVersionInfo?> SaveToCloudAsync(string? note, bool interactive)
     {
         if (Session is not { } s || _cloudBusy) return null;
-        if (!await RequireAccountAsync(Loc.T("Saving to the cloud")) || Collab() is not { } client) return null;
+        var document = s.Document;
+        if (!await RequireAccountAsync(Loc.T("Saving to the cloud")) || _cloudBusy || Collab() is not { } client) return null;
         _cloudBusy = true;
         try
         {
             var me = await MeAsync(client);
-            var project = s.Document.Project;
+            bool Current() => Session == s && s.Document == document && client == _collab;
+            if (!Current()) return null;
+            var project = document.Project;
             string key = CloudKey(me, project);
             Guid? target = _settings.CloudProjects.TryGetValue(key, out var known) ? known : null;
             string cloudName = project.Name;
@@ -152,8 +184,23 @@ public sealed partial class MainWindow
             }
             s.Status = Loc.T("Packing the world for the cloud…");
             byte[] content = await Task.Run(() => Packager.Pack(project));
+            if (!Current()) return null;
+            if (target is { } id)
+            {
+                var choice = await _editSafety.CheckAsync(client, document, key, id, interactive ? AskCloudConflict : null);
+                if (!Current()) return null;
+                if (choice == SaveChoice.Create) target = null;
+                else if (choice != SaveChoice.Upload)
+                {
+                    s.Status = Loc.T("Not saved to the cloud.");
+                    if (!interactive) s.Error = Loc.T("Check the cloud version with File > Save to the cloud before saving.");
+                    if (choice == SaveChoice.Local) await SaveAs();
+                    return null;
+                }
+            }
             s.Status = Loc.F("Uploading {0} to your cloud…", Size(content.Length));
             target ??= (await client.CreateProjectAsync(cloudName)).Id;
+            if (!Current()) return null;
             CloudVersionInfo version;
             try { version = await client.UploadVersionAsync(target.Value, content, note, ProjectPackage.ContentType); }
             catch (CollabApiException missing) when (missing.Status == 404)
@@ -162,6 +209,8 @@ public sealed partial class MainWindow
                 target = (await client.CreateProjectAsync(cloudName)).Id;
                 version = await client.UploadVersionAsync(target.Value, content, note, ProjectPackage.ContentType);
             }
+            if (!Current()) return null;
+            _editSafety.Remember(document, key, target.Value, version.Version);
             _settings.CloudProjects[key] = target.Value; _settings.Save();
             _me = null;   // the usage changed
             _cloudProjectOf = project.Id;
@@ -236,8 +285,9 @@ public sealed partial class MainWindow
             s.Status = Loc.F("Downloading “{0}”…", info.Name);
             var (downloaded, content) = await client.DownloadVersionAsync(info.Id, version);
             var project = await Task.Run(() => Packager.Unpack(content));
-            if (!await s.OpenProjectDataAsync(project, Loc.F("Opened “{0}” from your cloud (version {1}).", info.Name, downloaded.Version))) return false;
             var me = await MeAsync(client);
+            if (!await s.OpenProjectDataAsync(project, Loc.F("Opened “{0}” from your cloud (version {1}).", info.Name, downloaded.Version))) return false;
+            _editSafety.Remember(s.Document, CloudKey(me, project), info.Id, downloaded.Version);
             _settings.CloudProjects[CloudKey(me, project)] = info.Id; _settings.Save();
             _cloudProjectOf = project.Id;
             UpdateProjectPanel(); _entitiesDirty = true;

@@ -194,9 +194,12 @@ Both require an **Open//77 account**. Editing never does: without an account the
 **Cloud saves**
 - **File ▸ Save to the cloud** (Ctrl+Shift+S) saves the world as a new version of a project in your cloud. The first save asks for its name.
 - A world opened from the cloud has no file on your PC. **Ctrl+S** then saves a new version to the cloud. **Save project as…** still writes a local file.
+- Before saving to an existing cloud project, Studio checks its latest version. If it changed or you reopened a local file whose cloud version is unknown, choose **Save as file**, **Cancel**, or **Save to cloud anyway**. Saving anyway makes your copy the latest without merging changes. If people are editing the world live, save a file and open the shared world to join them.
 - **File ▸ Open from the cloud…** lists your worlds, your usage and each world's versions. You can rename and delete worlds there.
 - Each account has 10 MB and up to 20 worlds. Each world keeps its last 10 versions: saving an eleventh drops the oldest, and that version does not count against the space.
 - The custom meshes and sounds a world uses are saved with it. Opening the world on a PC that lacks them adds them to that PC's library.
+
+If a live connection drops, Studio warns you while it retries. The warning clears when you reconnect. If the session ends unexpectedly, save a local file before rejoining so you keep edits that may never have reached the session.
 
 **Shared worlds** (the **Collaborate** menu, the **Live** tab)
 - **Share this world…** puts the world you are editing in your cloud and gives you an invite code. People who enter it with **Join a shared world…** find the world among theirs, whenever they like.
