@@ -29,6 +29,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
+        CollabService = CloudServer.Resolve(_collabOverride, _settings.CollabUrl);
         InitializeComponent();
         // XAML's own requests for a full collection no longer stop the view (see XamlCollections).
         XamlCollections.Install(Root);
