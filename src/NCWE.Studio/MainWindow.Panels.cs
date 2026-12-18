@@ -146,7 +146,7 @@ public sealed partial class MainWindow
         NoBookmarks.Visibility = _settings.Bookmarks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void OnAddBookmark(object sender, RoutedEventArgs e)
+    internal void OnAddBookmark(object sender, RoutedEventArgs e)
     {
         if (Session is not { } s) return;
         string name = BookmarkName.Text.Trim();

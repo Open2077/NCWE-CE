@@ -18,7 +18,7 @@ public sealed partial class MainWindow
         catch (Exception ex) when (PickerFailed(ex)) { return await TypePath(Loc.T("Choose a folder"), ex); }
     }
 
-    private async Task<string?> PickFile(PickerLocationId start, IEnumerable<string> types)
+    internal async Task<string?> PickFile(PickerLocationId start, IEnumerable<string> types)
     {
         try
         {

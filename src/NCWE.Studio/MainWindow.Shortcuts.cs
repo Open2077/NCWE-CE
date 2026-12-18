@@ -19,30 +19,30 @@ public sealed partial class MainWindow
     private async void OnShortcuts(object sender, RoutedEventArgs e) => await ShowShortcutsAsync(null);
 
     // A fixed shortcut: its keys (a token is a key cap; "+" and "/" join them) and what it does.
-    private sealed record FixedShortcut(string Glyph, string Label, params string[] Keys);
-    private sealed record ShortcutSection(string Title, string Glyph, string[] Actions, FixedShortcut[] Fixed);
+    internal sealed record FixedShortcut(string Glyph, string Label, params string[] Keys);
+    internal sealed record ShortcutSection(string Title, string Glyph, string[] Actions, FixedShortcut[] Fixed);
 
-    private static readonly Dictionary<string, string> ActionGlyphs = new()
+    internal static readonly Dictionary<string, string> ActionGlyphs = new()
     {
         ["Select"] = "", ["Move"] = "", ["Rotate"] = "", ["Scale"] = "", ["Place"] = "", ["Road"] = "",
         ["Element"] = "", ["Traffic"] = "", ["Elevator"] = "", ["Terrain"] = "", ["Focus"] = "", ["Delete"] = "",
         ["Drop"] = "", ["ToggleWalk"] = "", ["Deselect"] = "", ["Finish"] = "", ["Hide"] = "", ["Lock"] = "", ["Radial"] = "", ["MeshEdit"] = "\uE70F"
     };
 
-    private ShortcutSection[] ShortcutSections()
+    internal ShortcutSection[] ShortcutSections()
     {
         string Scan(uint scan) => NativeInput.ScanChar(scan) is var c and not '\0' ? c.ToString() : "?";
         string Bracket(int vk, string fallback) => NativeInput.VirtualKeyChar(vk) is var c and not '\0' ? c.ToString() : fallback;
         string ctrl = "Ctrl", shift = "Shift", alt = "Alt";
         return
         [
-            new(Loc.T("Tools"), "", ["Select", "Move", "Rotate", "Scale", "Place", "Road", "Element", "Traffic", "Elevator", "Terrain", "MeshEdit"],
+            new(Loc.T("Tools"), "", ["Select", "Move", "Rotate", "Scale", "Place", "Road", "Element", "Traffic", "Elevator", "Terrain", "Note", "MeshEdit"],
             [
                 new("\uE70F", Loc.T("Mesh edit: vertices, faces, opening"), "V", "/", "B", "/", "C"),
                 new("\uE70F", Loc.T("Mesh edit: delete the selected faces"), Loc.T("Delete")),
                 new("\uE70F", Loc.T("Mesh edit: cancel, then leave the mode"), "Esc")
             ]),
-            new(Loc.T("Selection"), "", ["Focus", "Deselect", "Delete", "Drop", "Hide", "Lock", "Finish"],
+            new(Loc.T("Selection"), "", ["Focus", "Deselect", "Delete", "Drop", "Hide", "Lock", "Finish", "Isolate", "MoveToFolder"],
             [
                 new("", Loc.T("Rename in the outliner"), "F2"),
                 new("", Loc.T("Isolate selection (on / off)"), shift, "+", KeyText(_settings.KeyFor("Hide"))),
@@ -118,7 +118,7 @@ public sealed partial class MainWindow
 
     private static string DefaultKey(string action) => StudioSettings.DefaultShortcuts.First(d => d.Action == action).Key;
     // What an action does, as the window shows it (literal texts: the interface translation test sees them).
-    private static string ActionLabel(string action) => action switch
+    internal static string ActionLabel(string action) => action switch
     {
         "Select" => Loc.T("Select tool"), "Move" => Loc.T("Move tool"), "Rotate" => Loc.T("Rotate tool"), "Scale" => Loc.T("Scale tool"),
         "Place" => Loc.T("Place tool"), "Road" => Loc.T("Roads tool"), "Element" => Loc.T("Elements tool (lights, effects, sounds, decals)"),

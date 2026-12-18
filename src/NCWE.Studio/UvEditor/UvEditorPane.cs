@@ -317,7 +317,7 @@ public sealed partial class UvEditorPane : Grid
         _syncing = true;
         _material.Items.Clear();
         _material.Items.Add(new ComboBoxItem { Content = Loc.F("All materials ({0})", materials.Count), Tag = null });
-        foreach (var m in materials) _material.Items.Add(new ComboBoxItem { Content = Loc.F("{0} · {1} faces", m.Name, m.Faces), Tag = m.Name });
+        foreach (var m in materials) _material.Items.Add(new ComboBoxItem { Content = Loc.F("{0} · {1} faces", MaterialNames.UvLabel(m.Name, s), m.Faces), Tag = m.Name });
         int at = s?.UvMaterial is { } name ? materials.ToList().FindIndex(m => m.Name == name) + 1 : 0;
         _material.SelectedIndex = Math.Max(0, at);
         _material.Visibility = materials.Count > 1 ? Visibility.Visible : Visibility.Collapsed;

@@ -99,9 +99,9 @@ public sealed partial class D3DRenderer
     {
         if (Marshal.SizeOf<DecalGpu>() != DecalStride) throw new InvalidOperationException("Invalid decal instance layout.");
         string source = (SampleCount > 1 ? "#define DECAL_MSAA 1\n" : "") + MaterialShader + DecalShader;
-        var vs = Compiler.Compile(source, "DecalVS", "NCWE.Decal", "vs_5_0");
+        var vs = ShaderCache.Compile(source, "DecalVS", "NCWE.Decal", "vs_5_0");
         _decalVs = Device.CreateVertexShader(vs.Span);
-        _decalBoxPs = Device.CreatePixelShader(Compiler.Compile(source, "DecalBoxPS", "NCWE.Decal", "ps_5_0").Span);
+        _decalBoxPs = Device.CreatePixelShader(ShaderCache.Compile(source, "DecalBoxPS", "NCWE.Decal", "ps_5_0").Span);
         var elements = new InputElementDescription[10];
         for (int i = 0; i < elements.Length; i++) elements[i] = new("DEC", (uint)i, Format.R32G32B32A32_Float, (uint)(i * 16), 0, InputClassification.PerInstanceData, 1);
         _decalLayout = Device.CreateInputLayout(elements, vs.Span);
@@ -125,6 +125,7 @@ public sealed partial class D3DRenderer
     // The decals of the world, by group. A group already given keeps its preparation.
     public void SetDecals(IReadOnlyList<RenderDecalGroup> groups)
     {
+        groups = FilterDecals(groups);
         var prepared = new PreparedDecals[groups.Count]; int count = 0;
         for (int i = 0; i < prepared.Length; i++)
         {

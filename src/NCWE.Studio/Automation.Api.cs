@@ -26,6 +26,8 @@ internal sealed partial class Automation
 
     private async Task<object> ExecuteApi(string op, JsonElement c, ViewportController v)
     {
+        // The Assets mode's scratch document refuses the project operations.
+        RenderMenu.AssetsCheckAutomation(op);
         var s = v.Session;
         if (op == "api.puppet.preview") return ExecutePuppet(c, s);
         if (op.StartsWith("api.population.", StringComparison.Ordinal)) return ExecutePopulation(op, c, s);

@@ -19,7 +19,7 @@ internal sealed partial class StudioSession
         public Vector3? Scale { get; init; }
     }
     public ElementStamp? ArmedElement { get; private set; }
-    public long ElementVersion { get; private set; }
+    public long ElementVersion { get; internal set; }
 
     public void ArmElement(ElementStamp? stamp)
     {
@@ -94,7 +94,7 @@ internal sealed partial class StudioSession
 
     // The surface under a pixel: its point and the normal facing the camera (game space), from
     // the pixel's ray and two neighbours'. Null on an edge, or where there is nothing.
-    private (Vector3 Point, Vector3 Normal)? SurfaceUnder(Vector2 pixel, Vector2 viewport)
+    internal (Vector3 Point, Vector3 Normal)? SurfaceUnder(Vector2 pixel, Vector2 viewport)
     {
         if (_renderer.RenderedWorldCamera is not { } frame) return null;
         (Vector3 Point, float Distance)? Cast(Vector2 at)
@@ -215,7 +215,7 @@ internal sealed partial class StudioSession
         if (_selection.Count is 0 or > 64) return;
         foreach (var item in CachedSelection())
         {
-            if (item.ElementProperties is not { } p || item.Deleted) continue;
+            if (LightDraft.PropertiesOf(item) is not { } p || item.Deleted) continue;
             var t = _previews is not null && _previews.TryGetValue(item.Id, out var preview) ? preview : item.Transform;
             var position = Coordinates.GameToView(t.Position);
             var color = new Vector4(p.DisplayColor, .8f);
@@ -278,7 +278,7 @@ internal sealed partial class StudioSession
 
     private readonly Dictionary<(string Template, string Appearance), Task<EntityVisual?>> _doorVisuals = [];
     private long _doorVisualsVersion;
-    private int _doorVisualsPending;
+    internal int _doorVisualsPending;
 
     // The look of a door template + appearance, resolved on the thread pool (null until ready).
     public EntityVisual? DoorVisual(string template, string appearance)
@@ -303,7 +303,7 @@ internal sealed partial class StudioSession
         _doorVisualsPending = pending; _doorVisualsVersion++; _sceneDirty = true; ElementVersion++;
     }
 
-    private System.Collections.Immutable.ImmutableArray<EntityPart> ElementParts(AuthoredElement element)
+    internal System.Collections.Immutable.ImmutableArray<EntityPart> ElementParts(AuthoredElement element)
     {
         var p = element.Properties;
         string? template = p.Kind is ElementKind.Door or ElementKind.Entity ? p.Resource
@@ -326,7 +326,7 @@ internal sealed partial class StudioSession
     // Textured doors: the meshes of doors near the camera (and of project doors) are loaded a
     // second time with UVs and baked material surfaces, and drawn under their own key.
     // Keyed by the part's mesh and appearance (door looks pick material variants).
-    private readonly Dictionary<(ulong Hash, string Appearance), Task<MeshAsset?>> _doorSurfaces = [];
+    internal readonly Dictionary<(ulong Hash, string Appearance), Task<MeshAsset?>> _doorSurfaces = [];
     private readonly HashSet<(ulong, string)> _doorSurfacesReady = [];
     // Those that became ready since the sectors were last built (PublishInstances rebuilds the sectors that draw them).
     private readonly HashSet<(ulong, string)> _doorSurfacesFresh = [];
@@ -468,8 +468,14 @@ internal sealed partial class StudioSession
     // lights not replaced or deleted), at their edited or dragged positions.
     public void UpdatePreviewLights()
     {
-        if (!_renderer.NightPreview) return;
+        // The game's fog volumes, then the polling gate: an unchanged frame keeps the lights it uploaded.
+        FogFeed.Update(this);
+        if (PollingGates.SkipLights(this)) return;
+        // The lights are gathered for the lights-only view and for the game render by day too.
+        if (!_renderer.GatherLights) return;
         _lightScratch.Clear();
+        // Advertisement and emissive lights enter the distance sort and the light cap.
+        AdLights.Append(_lightScratch);
         var eye = Camera.Eye;
         void Add(Vector3 gamePosition, Quaternion rotation, ElementProperties p)
         {
@@ -485,9 +491,10 @@ internal sealed partial class StudioSession
         }
         foreach (var element in Elements.Values)
         {
-            if (element.Properties.Kind != ElementKind.Light) continue;
+            // A light being dragged in the light settings draws from its draft properties.
+            if (LightDraft.PropertiesOf(element).Kind != ElementKind.Light) continue;
             var t = _previews is not null && _previews.TryGetValue(element.Id, out var moved) ? moved : element.Transform;
-            Add(t.Position, t.Rotation, element.Properties);
+            Add(t.Position, t.Rotation, LightDraft.PropertiesOf(element));
         }
         foreach (var entry in _sectorRender.Values)
             foreach (var m in entry.Markers)
@@ -509,6 +516,7 @@ internal sealed partial class StudioSession
                 _lightScratch.Add((distance, new D3DRenderer.PreviewLight { Position = position, Radius = light.Radius, Color = light.Color * (light.Intensity / 45f), Direction = Vector3.UnitY, CosOuter = -1, CosInner = 1 }));
             }
         }
+        PollingGates.HideFar(_lightScratch);
         _lightScratch.Sort((a, b) => a.Distance.CompareTo(b.Distance));
         _renderer.SetPreviewLights(_lightScratch.Take(D3DRenderer.MaximumPreviewLights).Select(l => l.Light).ToArray());
     }

@@ -40,7 +40,7 @@ public sealed partial class MainWindow
     // Spheres are drawn once at this size for every place showing them (rows, picker, cards).
     private const int SphereSize = 160;
 
-    private static IReadOnlyList<string> ApplyChoice(StudioSession s, IReadOnlyList<string> ids, string? slot, MaterialChoice choice) => choice switch
+    internal static IReadOnlyList<string> ApplyChoice(StudioSession s, IReadOnlyList<string> ids, string? slot, MaterialChoice choice) => choice switch
     {
         { ProjectId: { } project } => s.ApplyMaterial(ids, slot, project),
         { BankId: { } bank } => s.ApplyBankMaterial(ids, slot, bank),
@@ -49,7 +49,7 @@ public sealed partial class MainWindow
         _ => s.ApplyMaterial(ids, slot, null)
     };
 
-    private static StudioSession.MaterialTrial Trying(IReadOnlyList<string> ids, string? slot, SurfaceMaterial? surface) =>
+    internal static StudioSession.MaterialTrial Trying(IReadOnlyList<string> ids, string? slot, SurfaceMaterial? surface) =>
         new(ids, slot is null ? null : [slot], surface, surface is null ? "" : "surface:" + surface.Key);
 
     // --- Rows -----------------------------------------------------------------------------------------
@@ -167,7 +167,7 @@ public sealed partial class MainWindow
     // While the pointer is on Inspector ▸ Materials, the selected meshes show their materials as
     // they are: no selection tint (the selection box stays), as engines outline a selection. Meshes
     // that have just been given a material stay so until the selection changes: the result shows.
-    private readonly object _materialSectionOwner = new();
+    internal readonly object _materialSectionOwner = new();
     private IReadOnlyList<string> _materialResult = [];
     private bool _materialSectionHooked;
 
@@ -183,7 +183,7 @@ public sealed partial class MainWindow
     }
 
     // The meshes a material was just put on, shown untinted while they stay selected.
-    private IReadOnlyList<string> Applied(StudioSession s, IReadOnlyList<string> done)
+    internal IReadOnlyList<string> Applied(StudioSession s, IReadOnlyList<string> done)
     {
         _materialResult = done;
         if (s.Trial is null || s.TrialIs(_materialSectionOwner)) ShowMaterialResult(s);
@@ -220,8 +220,8 @@ public sealed partial class MainWindow
 
     // --- Picker ---------------------------------------------------------------------------------------
 
-    private enum PickerFilter { All, Project, Bank, Mesh, Game }
-    private PickerFilter _pickerFilter = PickerFilter.All;
+    internal enum PickerFilter { All, Project, Bank, Mesh, Game }
+    internal PickerFilter _pickerFilter = PickerFilter.All;
 
     private void ShowMaterialPicker(StudioSession s, FrameworkElement anchor, IReadOnlyList<string> ids, string slot, MeshReference mesh, IReadOnlyList<MeshMaterialInfo> own, SlotView current)
     {
@@ -334,7 +334,7 @@ public sealed partial class MainWindow
 
     // The picker's sections, in order: the project's materials, the bank's (by category), this
     // mesh's own, the game's (searched by name).
-    private List<(string Section, List<MaterialChoice> Items)> PickerSections(StudioSession s, MeshReference mesh, IReadOnlyList<MeshMaterialInfo> own, string query, PickerFilter filter)
+    internal List<(string Section, List<MaterialChoice> Items)> PickerSections(StudioSession s, MeshReference mesh, IReadOnlyList<MeshMaterialInfo> own, string query, PickerFilter filter)
     {
         var terms = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         bool Match(params string?[] texts) => terms.All(t => texts.Any(x => x?.Contains(t, StringComparison.CurrentCultureIgnoreCase) == true));
@@ -366,7 +366,7 @@ public sealed partial class MainWindow
     }
 
     // The game's material files whose path holds the text (worn as they are once chosen).
-    private static List<MaterialChoice> GameChoices(StudioSession s, string query) => s.Index is not { } index ? []
+    internal static List<MaterialChoice> GameChoices(StudioSession s, string query) => s.Index is not { } index ? []
         : [.. index.MaterialFiles(query, 48).Select(path => new MaterialChoice(Path.GetFileNameWithoutExtension(path), path,
             () => s.DefinitionSurface(new CustomMaterial(Path.GetFileNameWithoutExtension(path)) { Kind = CustomMaterialKind.Game, GameMaterial = path })) { GamePath = path })];
 
@@ -411,7 +411,7 @@ public sealed partial class MainWindow
     }
 
     // A new material made for this slot: into the bank, then put on the slot.
-    private async Task NewMaterialForSlotAsync(StudioSession s, IReadOnlyList<string> ids, string slot)
+    internal async Task NewMaterialForSlotAsync(StudioSession s, IReadOnlyList<string> ids, string slot)
     {
         string name = Loc.T("New material");
         var start = new CustomMaterial(name) { BaseColor = new System.Numerics.Vector4(.75f, .75f, .75f, 1), Roughness = .5f };
@@ -421,9 +421,9 @@ public sealed partial class MainWindow
 
     // --- Dragging a material --------------------------------------------------------------------------
 
-    private sealed record MaterialDrag(MaterialChoice Choice, SurfaceMaterial? Surface);
-    private MaterialDrag? _draggedMaterial;
-    private readonly object _materialDragOwner = new();
+    internal sealed record MaterialDrag(MaterialChoice Choice, SurfaceMaterial? Surface);
+    internal MaterialDrag? _draggedMaterial;
+    internal readonly object _materialDragOwner = new();
 
     // Makes a card draggable: onto a slot row, or onto a mesh in the 3D view.
     private void DragMaterialFrom(UIElement card, StudioSession s, MaterialChoice choice, Func<SurfaceMaterial?> surface)

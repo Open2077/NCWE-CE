@@ -48,9 +48,11 @@ internal sealed partial class StudioSession
     // mesh's folder. Its key follows its content, so an edit is drawn anew.
     public SurfaceMaterial? DefinitionSurface(CustomMaterial material, string? textureFolder = null)
     {
+        // An instance whose base is a project instance is drawn resolved.
+        material = MaterialBases.Resolve(Document, material);
         if (Index is not { } index || _projectMaterials is not { } source) return null;
         var own = MaterialInstances.OwnTextures(material).GroupBy(t => t.Channel).ToDictionary(g => g.Key, g => g.First());
-        return index.MaterialSurface(material, "def:" + MaterialDefinitions.Fingerprint(material) + (textureFolder is null ? "" : ":" + textureFolder.GetHashCode().ToString("x8")), (channel, file) =>
+        return index.MaterialSurface(material, "def:" + MaterialBases.Fingerprint(material) + (textureFolder is null ? "" : ":" + textureFolder.GetHashCode().ToString("x8")), (channel, file) =>
         {
             string path = textureFolder is not null ? Path.Combine(textureFolder, file) : MaterialBank.TexturePath(file) ?? Path.Combine(MaterialBank.TexturesFolder, file);
             var texture = own.GetValueOrDefault(channel);
@@ -73,6 +75,8 @@ internal sealed partial class StudioSession
 
     public MaterialAsset? SaveBankMaterial(MaterialAsset asset)
     {
+        // The bank stores a flattened copy.
+        asset = MaterialBases.ForBank(asset);
         try { var saved = MaterialBank.Save(asset); Error = ""; return saved; }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { Error = ex.Message; return null; }
     }
@@ -261,7 +265,7 @@ internal sealed partial class StudioSession
 
     // A definition as a trial's surface and signature.
     public MaterialTrial? TrialOf(IReadOnlyList<string> ids, IReadOnlyCollection<string>? slots, CustomMaterial material) =>
-        DefinitionSurface(material) is { } surface ? new(ids, slots, surface, "def:" + MaterialDefinitions.Fingerprint(material)) : null;
+        DefinitionSurface(material) is { } surface ? new(ids, slots, surface, "def:" + MaterialBases.Fingerprint(material)) : null;
 
     // The highlight a slot takes while the pointer is on its row (Inspector ▸ Materials).
     private static readonly CustomMaterial Highlight = new("highlight") { BaseColor = new(1f, .52f, .06f, 1), Roughness = .45f };
@@ -334,7 +338,7 @@ internal sealed partial class StudioSession
             if (item.Materials.IsDefaultOrEmpty) continue;
             var slots = new SortedDictionary<string, (string, Func<SurfaceMaterial?>)>(StringComparer.Ordinal);
             foreach (var s in item.Materials)
-                if (materials.TryGetValue(s.Material, out var m)) slots[s.Slot] = (MaterialDefinitions.Fingerprint(m.Material), () => DefinitionSurface(m.Material));
+                if (materials.TryGetValue(s.Material, out var m)) slots[s.Slot] = (MaterialBases.Fingerprint(m.Material), () => DefinitionSurface(m.Material));
             if (slots.Count > 0) dressed[item.Id] = (item.Mesh, slots);
         }
         if (trial is { Surface: { } tried })

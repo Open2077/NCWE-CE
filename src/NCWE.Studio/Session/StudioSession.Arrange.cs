@@ -36,7 +36,10 @@ internal sealed partial class StudioSession
 
     // Where the gizmo sits (view space): the active object, or the selection's centre with the
     // active object's rotation (local) or none (world).
-    public Matrix4x4? GizmoPivot(bool local)
+    // Every answer goes through PivotPoint.Adjust (median point, a single object's bounds centre).
+    public Matrix4x4? GizmoPivot(bool local) => PivotPoint.Adjust(StudioGizmoPivot(local), this, local);
+
+    private Matrix4x4? StudioGizmoPivot(bool local)
     {
         if (Selected is not { } lead) return null;
         var leadMatrix = (Preview ?? lead.Transform).ViewMatrix;
@@ -50,12 +53,18 @@ internal sealed partial class StudioSession
     // (Individual: rotations and scales about each object's own origin).
     public void PreviewPivot(Matrix4x4 start, Matrix4x4 now)
     {
+        // A move held on an axis or a plane stays on it after any snap.
+        now = GizmoAxes.Constrain(start, now);
         try { _previews = PivotTransforms(start, now, Pivot == PivotMode.Individual); }
         catch (InvalidDataException ex) { Error = ex.Message; }
     }
 
     private Dictionary<string, PlacementTransform> PivotTransforms(Matrix4x4 start, Matrix4x4 now, bool individual)
     {
+        // A selection of whole linked groups turns and scales about one pivot.
+        individual = LinkedGroups.Individual(this, individual);
+        // A pure translation held on its axes answers its own transforms.
+        if (GizmoAxes.Translated(this, start, now) is Dictionary<string, PlacementTransform> translated) return translated;
         var result = new Dictionary<string, PlacementTransform>();
         if (!Matrix4x4.Invert(start, out var inverse)) return result;
         var delta = inverse * now;
@@ -93,7 +102,15 @@ internal sealed partial class StudioSession
 
     // Moves the selected objects so their boxes line up with the active object's on one game axis
     // (0 east X, 1 north Y, 2 up Z).
+    // Align and distribute work in the lead's frame while the space switch is on Local (SpaceMode).
     public void AlignSelection(int axis, AlignEdge edge)
+    {
+        SpaceMode.Enter(this);
+        StudioAlignSelection(axis, edge);
+        SpaceMode.Exit();
+    }
+
+    private void StudioAlignSelection(int axis, AlignEdge edge)
     {
         if (Selected is not { } lead || GameBounds(lead) is not { } target) { Status = Loc.T("Select the objects, the one to align to last."); return; }
         var others = EditableSelection(Loc.T("aligned")).Where(o => o.Id != lead.Id).ToArray();
@@ -115,6 +132,13 @@ internal sealed partial class StudioSession
     // Equal gaps between the boxes along one axis; the first and last objects stay.
     public void DistributeSelection(int axis)
     {
+        SpaceMode.Enter(this);
+        StudioDistributeSelection(axis);
+        SpaceMode.Exit();
+    }
+
+    private void StudioDistributeSelection(int axis)
+    {
         var items = EditableSelection(Loc.T("distributed")).Select(o => (Object: o, Box: GameBounds(o))).Where(x => x.Box is not null)
             .Select(x => (x.Object, Box: x.Box!.Value)).OrderBy(x => Get(x.Box.Center, axis)).ToArray();
         if (items.Length < 3) { Status = Loc.T("Select at least three objects to distribute."); return; }
@@ -135,7 +159,7 @@ internal sealed partial class StudioSession
     }
 
     private static float Get(Vector3 v, int axis) => axis switch { 0 => v.X, 1 => v.Y, _ => v.Z };
-    private static Vector3 Axis(int axis) => axis switch { 0 => Vector3.UnitX, 1 => Vector3.UnitY, _ => Vector3.UnitZ };
+    private static Vector3 Axis(int axis) => SpaceMode.Axis(axis switch { 0 => Vector3.UnitX, 1 => Vector3.UnitY, _ => Vector3.UnitZ });
 
     // --- Duplicate in series -------------------------------------------------------------------------------
 
@@ -143,6 +167,8 @@ internal sealed partial class StudioSession
     // around the selection's pivot) from the previous; one undo step, next to the originals in the outliner.
     public IReadOnlyList<string>? DuplicateSeries(int count, Vector3 offset, float yawStep)
     {
+        // In Local, the offset is in the lead's frame.
+        offset = SpaceMode.SeriesOffset(this, offset);
         var items = EditableSelection(Loc.T("copied")).ToArray();
         if (items.Length == 0) { Status = Loc.T("Select what to repeat first."); return null; }
         if (count is < 1 or > 500) { Error = Loc.T("Between 1 and 500 copies."); return null; }
@@ -175,6 +201,8 @@ internal sealed partial class StudioSession
     // At the start of a gizmo move: the boxes of the drawn objects around the selection (view space).
     public void BeginObjectSnap()
     {
+        // Object snap with turned boxes takes over when it can.
+        if (BoxSnap.Begin(this)) return;
         _snapTargets = null; _snapStart = SelectionViewBounds();
         if (_snapStart is not { } start || _renderer.RenderedWorldCamera is not { } frame) return;
         float reach = start.Radius + 15;
@@ -191,12 +219,13 @@ internal sealed partial class StudioSession
         _snapTargets = targets;
     }
 
-    public void EndObjectSnap() { _snapTargets = null; _snapStart = null; }
+    public void EndObjectSnap() { BoxSnap.End(); _snapTargets = null; _snapStart = null; }
 
     // Adjusts a gizmo move (view space) so the selection's box touches or lines up with a
     // neighbour's faces on the axes being moved, within threshold metres.
     public Vector3 SnapMove(Vector3 move, float threshold)
     {
+        if (BoxSnap.Active()) return BoxSnap.Move(move, threshold);
         if (_snapTargets is not { Count: > 0 } targets || _snapStart is not { } start) return move;
         var result = move;
         for (int axis = 0; axis < 3; axis++)

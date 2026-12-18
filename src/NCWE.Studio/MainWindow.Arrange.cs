@@ -59,7 +59,7 @@ public sealed partial class MainWindow
 
     // --- Pivot and snapping -------------------------------------------------------------------------------------
 
-    private void OnPivotMode(object sender, RoutedEventArgs e)
+    internal void OnPivotMode(object sender, RoutedEventArgs e)
     {
         if (Session is not { } s || sender is not FrameworkElement { Tag: string tag } || !Enum.TryParse<PivotMode>(tag, out var mode)) return;
         s.Pivot = mode; _settings.Pivot = mode;
@@ -140,8 +140,10 @@ public sealed partial class MainWindow
 
     private void OnDistributeMenu(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { Tag: string tag }) Session?.DistributeSelection(int.Parse(tag)); }
 
-    private void OnShowArrange(object sender, RoutedEventArgs e)
+    internal void OnShowArrange(object sender, RoutedEventArgs e)
     {
+        // The Edit menu item and the radial entry open Repeat instead of Arrange.
+        if (RepeatHooks.Show(this)) return;
         ShowTab("Inspector");
         ArrangeSection.IsExpanded = true;
         if (Session is { Selected: null } s) s.Status = Loc.T("Select what to repeat; Inspector ▸ Arrange ▸ Duplicate in series.");
@@ -165,8 +167,10 @@ public sealed partial class MainWindow
     private PrefabCard? _prefabChosen;
     private (StudioSession.Prefab Prefab, string Name)? _armedPrefab;
 
-    private void RefreshPrefabs()
+    internal void RefreshPrefabs()
     {
+        // The prefab folders read the search box and refresh the panel through this window.
+        PrefabFolders.Bind(this);
         var terms = AddSearch.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var all = PrefabLibrary.List();
         var shown = all.Where(p => terms.All(t => p.Name.Contains(t, StringComparison.OrdinalIgnoreCase) || p.Description.Contains(t, StringComparison.OrdinalIgnoreCase)))
@@ -206,8 +210,10 @@ public sealed partial class MainWindow
         e.Handled = true;
     }
 
-    private void PlacePrefabCard(PrefabCard card, bool inFront)
+    internal void PlacePrefabCard(PrefabCard card, bool inFront)
     {
+        // A folder tile opens its folder instead of placing anything.
+        if (PrefabFolders.Open(card, this)) return;
         if (Session is not { } s) return;
         StudioSession.Prefab prefab;
         try { prefab = PrefabLibrary.Load(card.Entry.Path); }

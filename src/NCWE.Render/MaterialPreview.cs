@@ -49,7 +49,7 @@ public sealed partial class D3DRenderer
         Context.VSSetShader(_materialVs); Context.VSSetConstantBuffer(0, _instanceFrame); Context.VSSetShaderResource(0, _ballInstanceView);
         _partColor ??= Device.CreateBuffer(16, BindFlags.ConstantBuffer);
         Context.UpdateSubresource(new Vector4(.35f, .35f, .35f, 1), _partColor); Context.VSSetConstantBuffer(2, _partColor);
-        Context.PSSetConstantBuffer(0, _instanceFrame); Context.PSSetConstantBuffer(1, _lighting); Context.PSSetShaderResource(3, _previewLightView);
+        Context.PSSetConstantBuffer(0, _instanceFrame); Context.PSSetConstantBuffer(1, _lighting); Context.PSSetShaderResource(3, _previewLightView); BindStudioResources(Context);
         Context.PSSetSampler(0, _materialSampler);
         var gpu = _gpuMaterials.TryGetValue(material.Key, out var shared) ? shared : _gpuMaterials[material.Key] = new GpuMaterial(material);
         if (material.Kind != SurfaceKind.Hidden)

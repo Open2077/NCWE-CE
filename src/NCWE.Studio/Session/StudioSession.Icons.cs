@@ -113,7 +113,11 @@ internal sealed partial class StudioSession
     // metre in front of it. Read-only objects (proxies, terrain, foliage) are skipped.
     private const float MarqueeRange = 300;
 
+    // The rectangle also takes the decals in it when “Decals” is on or Alt is held (SelectionTools).
     public int SelectInRectangle(Vector2 a, Vector2 b, Vector2 viewport, bool additive)
+        => SelectionTools.AfterRectangle(StudioSelectInRectangle(a, b, viewport, additive), this, a, b, viewport, additive);
+
+    private int StudioSelectInRectangle(Vector2 a, Vector2 b, Vector2 viewport, bool additive)
     {
         if (_renderer.RenderedWorldCamera is not { } frame) return 0;
         var min = Vector2.Min(a, b); var max = Vector2.Max(a, b);
@@ -272,13 +276,15 @@ internal sealed partial class StudioSession
         }
 
         // An icon (a point) is visible when nothing stands more than `tolerance` in front of it.
+        // “X-ray” takes everything in the rectangle, visible or not.
         public bool PointVisible(Vector2 pixel, float distance, float tolerance)
-            => Nearest(Ray(pixel), pixel, null, distance - tolerance).Id is null;
+            => SelectionTools.XRay || Nearest(Ray(pixel), pixel, null, distance - tolerance).Id is null;
 
         // A placement is visible when, at one of its test points, the ray reaches it (its own
         // surface, or its box when the ray passes through a gap) before anything else.
         public bool PlacementVisible(int index, Vector2 min, Vector2 max)
         {
+            if (SelectionTools.XRay) return true;
             var item = _items[index]; var mesh = _meshes[index]!; var rect = _rects[index];
             var lo = Vector2.Max(rect.Min, min); var hi = Vector2.Min(rect.Max, max);
             var center = Vector3.Transform(mesh.Bounds.Center, item.RelativeModel);

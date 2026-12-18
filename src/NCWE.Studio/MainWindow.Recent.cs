@@ -137,6 +137,8 @@ public sealed partial class MainWindow
 
     internal async void OpenRecent(string path)
     {
+        // The Assets mode's scratch document refuses project actions.
+        if (!RenderMenu.AssetsAllowsProjectAction(nameof(OpenRecent))) return;
         if (Session is not { } s) return;
         if (!File.Exists(path))
         {

@@ -30,6 +30,8 @@ public sealed partial class MainWindow
 
     private async void OnJoinSharedWorld(object sender, RoutedEventArgs e)
     {
+        // The Assets mode's scratch document refuses project actions.
+        if (!RenderMenu.AssetsAllowsProjectAction(nameof(OnJoinSharedWorld))) return;
         if (Session is null || !await RequireAccountAsync(Loc.T("Shared worlds")) || Collab() is not { } client) return;
         var code = new TextBox { Header = Loc.T("Invite code"), PlaceholderText = "ABCD-EFGH", MaxLength = 12, CharacterCasing = CharacterCasing.Upper, FontFamily = (FontFamily)Application.Current.Resources["MonoFont"] };
         var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = (Brush)Application.Current.Resources["DangerBrush"], Visibility = Visibility.Collapsed };
@@ -175,6 +177,8 @@ public sealed partial class MainWindow
     // code is made, and the owner can start working on it live.
     private async void OnShareWorld(object sender, RoutedEventArgs e)
     {
+        // The Assets mode's scratch document refuses project actions.
+        if (!RenderMenu.AssetsAllowsProjectAction(nameof(OnShareWorld))) return;
         if (Session is not { } s || !await RequireAccountAsync(Loc.T("Shared worlds")) || Collab() is not { } client) return;
         try
         {

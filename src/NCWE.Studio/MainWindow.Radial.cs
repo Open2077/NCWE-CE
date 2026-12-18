@@ -19,7 +19,7 @@ public sealed partial class MainWindow
 {
     private RadialMenu? _radial;
     private DispatcherQueueTimer? _radialKeyWatch;
-    private Point _lastViewportPoint;
+    internal Point _lastViewportPoint;
     private int _radialKey;
 
     private void InitializeRadial()

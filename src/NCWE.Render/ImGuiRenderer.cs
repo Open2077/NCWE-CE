@@ -44,7 +44,7 @@ public sealed unsafe class ImGuiRenderer : IDisposable
         style.Colors[(int)ImGuiCol.Button]=new(.10f,.27f,.31f,1);
         style.Colors[(int)ImGuiCol.ButtonHovered]=new(.13f,.39f,.43f,1);
         style.Colors[(int)ImGuiCol.CheckMark]=new(.28f,.86f,.77f,1);
-        var vs=Compiler.Compile(Shader,"VS","NCWE.ImGui","vs_5_0"); var ps=Compiler.Compile(Shader,"PS","NCWE.ImGui","ps_5_0");
+        var vs=ShaderCache.Compile(Shader,"VS","NCWE.ImGui","vs_5_0"); var ps=ShaderCache.Compile(Shader,"PS","NCWE.ImGui","ps_5_0");
         _vs=device.CreateVertexShader(vs.Span); _ps=device.CreatePixelShader(ps.Span);
         _layout=device.CreateInputLayout([new("POSITION",0,Format.R32G32_Float,0,0),new("TEXCOORD",0,Format.R32G32_Float,8,0),new("COLOR",0,Format.R8G8B8A8_UNorm,16,0)],vs.Span);
         _projection=device.CreateBuffer(64,BindFlags.ConstantBuffer);

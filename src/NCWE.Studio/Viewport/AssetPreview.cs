@@ -22,7 +22,21 @@ internal sealed class AssetPreview : IDisposable
     private Windows.Foundation.Point _last;
     private double _lastTime;
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
-    public bool Active { get; set; }
+    // The preview draws on the frame clock only while it is active.
+    private bool _active;
+    public bool Active
+    {
+        get => _active;
+        set
+        {
+            if (_active != value)
+            {
+                if (value) CompositionTarget.Rendering += OnRendering;
+                else CompositionTarget.Rendering -= OnRendering;
+            }
+            _active = value;
+        }
+    }
     // Road types: pieces cooked for bending are shown with their baked material surfaces.
     public bool Surfaces { get; set; }
     public string Info { get; private set; } = "";
@@ -44,7 +58,6 @@ internal sealed class AssetPreview : IDisposable
         };
         _panel.PointerReleased += (_, e) => { _dragging = false; _panel.ReleasePointerCapture(e.Pointer); };
         _panel.PointerWheelChanged += (_, e) => _camera.Zoom(e.GetCurrentPoint(_panel).Properties.MouseWheelDelta / 120f);
-        CompositionTarget.Rendering += OnRendering;
     }
 
     private void Attach() => SwapChainPanels.Set(_panel, _renderer.SwapChain.NativePointer);
@@ -102,7 +115,7 @@ internal sealed class AssetPreview : IDisposable
 
     public void Clear() { _loading?.Cancel(); _mesh = null; _renderer.SetMesh(null); Info = ""; InfoChanged?.Invoke(); }
 
-    private void Present(MeshAsset mesh, bool keepCamera, bool textured)
+    internal void Present(MeshAsset mesh, bool keepCamera, bool textured)
     {
         _mesh = mesh; _renderer.SetMesh(mesh);
         if (!keepCamera) { _camera.Pitch = _nextPitch; _camera.Fit(mesh.Bounds, (float)Math.Max(.2, _panel.ActualWidth / Math.Max(1, _panel.ActualHeight)), anyYaw: true, margin: 1.06f); }

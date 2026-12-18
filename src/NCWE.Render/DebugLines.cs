@@ -59,8 +59,8 @@ public sealed partial class D3DRenderer
 
     private void CreateLinePipeline()
     {
-        var vs = Compiler.Compile(LineShader, "VS", "NCWE.Lines", "vs_5_0");
-        var ps = Compiler.Compile(LineShader, "PS", "NCWE.Lines", "ps_5_0");
+        var vs = ShaderCache.Compile(LineShader, "VS", "NCWE.Lines", "vs_5_0");
+        var ps = ShaderCache.Compile(LineShader, "PS", "NCWE.Lines", "ps_5_0");
         _lineVs = Device.CreateVertexShader(vs.Span); _linePs = Device.CreatePixelShader(ps.Span);
         _lineLayout = Device.CreateInputLayout([new("POSITION", 0, Format.R32G32B32_Float, 0, 0), new("COLOR", 0, Format.R32G32B32A32_Float, 12, 0)], vs.Span);
         _lineDepth = Device.CreateDepthStencilState(new DepthStencilDescription { DepthEnable = true, DepthWriteMask = DepthWriteMask.Zero, DepthFunc = ComparisonFunction.GreaterEqual });

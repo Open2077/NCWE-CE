@@ -16,9 +16,9 @@ public sealed partial class PanelSection : StackPanel
     internal static ICollection<string>? Collapsed { get; set; }
     internal static Action? CollapsedChanged { get; set; }
 
-    private readonly Grid _header = new() { Height = 32, Padding = new Thickness(10, 0, 8, 0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), ColumnSpacing = 8 };
+    internal readonly Grid _header = new() { Height = 32, Padding = new Thickness(10, 0, 8, 0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), ColumnSpacing = 8 };
     private readonly FontIcon _chevron = new() { Glyph = "", FontSize = 9, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _title = new() { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    internal readonly TextBlock _title = new() { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
     private readonly ContentPresenter _actions = new() { VerticalAlignment = VerticalAlignment.Center };
     private bool _expanded = true, _restored;
 

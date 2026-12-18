@@ -97,7 +97,8 @@ public sealed partial class MainWindow
             // Parts: each with the slot it wears in the default appearance.
             if (mesh is not null)
             {
-                var slots = item?.Mesh is { } reference ? s.Index?.PartSlots(reference.Hash) : null;
+                // The part list is labelled with the real material names.
+                var slots = item?.Mesh is { } reference && s.Index is { } partIndex ? MaterialNames.PartSlotsShown(partIndex, reference.Hash) : null;
                 var first = slots?.GetValueOrDefault("default") ?? slots?.Values.FirstOrDefault();
                 var names = mesh.Parts.Select((p, i) => source is not null && first is not null && p.Chunk < source.SurfaceParts.Length && source.SurfaceParts[p.Chunk] is int sp && sp >= 0 && sp < first.Length
                     ? Loc.F("Part {0}: {1}", i, first[sp]) : Loc.F("Part {0}", i)).ToList();

@@ -42,7 +42,8 @@ public sealed partial class GameArchiveIndex
         using (file)
         {
             if (file.RootChunk is not worldStreamingSector sector) throw new InvalidDataException("Resource is not a streaming sector.");
-            return SectorReader.Convert(sector, new(hash, entry.FileName, fingerprint), Find, cancellation, foliage: FoliageOf(file), template: BendedTemplate, entity: ResolveEntity, population: PopulationOf);
+            return SectorReader.Convert(sector, new(hash, entry.FileName, fingerprint), Find, cancellation, foliage: FoliageOf(file), template: BendedTemplate, entity: ResolveEntity, population: PopulationOf,
+                appearanceOf: MeshAppearanceName);
         }
     }
 }
@@ -54,6 +55,7 @@ public static class SectorReader
     // drops that reference: placement conversion never reads widget resources.
     internal static bool TolerateSectorParsingError(ParsingErrorEventArgs e)
     {
+        if (SectorReading.TolerateSector(e)) return true;
         if (e is InvalidDefaultValueEventArgs) return true;
         static bool Reference(string type) => type.StartsWith("rRef:", StringComparison.Ordinal) || type.StartsWith("raRef:", StringComparison.Ordinal);
         if (e is InvalidRTTIEventArgs rtti && Reference(rtti.ExpectedType) && Reference(rtti.ActualType)) { rtti.Value = null; return true; }
@@ -66,8 +68,9 @@ public static class SectorReader
     public static SectorSnapshot Convert(worldStreamingSector sector, ResourceIdentity source,
         Func<ulong, ArchiveResource?> resolve, CancellationToken cancellation = default, int maximumPlacements = 100_000,
         Func<ulong, FoliageStance[]?>? foliage = null, Func<string, ArchiveResource?>? template = null, Func<ulong, string, EntityVisual?>? entity = null,
-        Func<worldNode, ulong, ElementProperties?>? population = null)
+        Func<worldNode, ulong, ElementProperties?>? population = null, Func<ulong, ulong, string?>? appearanceOf = null)
     {
+        MeshShadowCapture.Capture(sector, source);
         if (sector.NodeData.Buffer.Data is not worldNodeDataBuffer setups)
             throw new NotSupportedException("WolvenKit did not decode this sector's node placement buffer.");
         if (maximumPlacements <= 0 || setups.Count > maximumPlacements) throw new NotSupportedException("Sector exceeds the placement expansion limit.");
@@ -111,7 +114,7 @@ public static class SectorReader
                 // several placements of one mesh sharing an entry. Placements stay separate targets.
                 if (CookedNodes.Entry(cookedStatic.Buffer.Data is worldCookedStaticMeshNode_Buffer b ? b.Unknown1 : null, setup) is not { } entry)
                 { Add(anchor, name, null, transform, PlacementSupport.Unsupported, "Cooked static mesh without its entry; not displayed."); continue; }
-                mesh = Mesh(entry.Unknown1, CookedNodes.Appearance(entry.Unknown2), resolve);
+                mesh = Mesh(entry.Unknown1, Cooked(entry.Unknown1, entry.Unknown2), resolve);
                 support = PlacementSupport.StaticMesh;
             }
             else if (node is worldInstancedMeshNode instanced)
@@ -121,7 +124,7 @@ public static class SectorReader
                 // instance by instance within that range (ArchiveXL 1.28 and later).
                 if (CookedNodes.Instances(instanced, setup) is not var (entry, transforms))
                 { Add(anchor, name, null, transform, PlacementSupport.Unsupported, "Instanced mesh has an unsupported or invalid transform range."); continue; }
-                mesh = Mesh(entry.Unknown2, CookedNodes.Appearance(entry.Unknown3), resolve);
+                mesh = Mesh(entry.Unknown2, Cooked(entry.Unknown2, entry.Unknown3), resolve);
                 int count = transforms.Count;
                 // These are already world-space transforms. Applying setup again doubles the placement.
                 for (int instance = 0; instance < count; instance++)
@@ -158,7 +161,7 @@ public static class SectorReader
                 if (CookedNodes.Entry(cookedProxy.Buffer.Data is worldCookedGenericProxyMeshNode_Buffer b ? b.Unknown1 : null, setup) is not { } entry)
                 { Add(anchor, name, null, transform, PlacementSupport.Unsupported, "Cooked proxy without its entry; not displayed."); continue; }
                 float near = entry.Unknown15;
-                Add(anchor, name, Mesh(entry.Unknown1, CookedNodes.Appearance(entry.Unknown2), resolve), transform,
+                Add(anchor, name, Mesh(entry.Unknown1, Cooked(entry.Unknown1, entry.Unknown2), resolve), transform,
                     restriction is null ? PlacementSupport.NodeTransform : PlacementSupport.Unsupported, restriction, float.IsFinite(near) && near > 0 ? near : 0);
                 continue;
             }
@@ -172,7 +175,7 @@ public static class SectorReader
                 { Add(anchor, name, null, transform, PlacementSupport.Unsupported, "Cooked bended mesh without its entry; not displayed."); continue; }
                 var entry = data.Unknown1[at];
                 var frames = data.Unknown2.Skip((int)(uint)entry.Unknown3).Take((int)(uint)entry.Unknown4).Select(CookedNodes.Frame).ToImmutableArray();
-                BendedPlacement(anchor, name, entry.Unknown1, CookedNodes.Appearance(entry.Unknown2), frames, node is worldCookedCableMeshNode, transform);
+                BendedPlacement(anchor, name, entry.Unknown1, Cooked(entry.Unknown1, entry.Unknown2), frames, node is worldCookedCableMeshNode, transform);
                 continue;
             }
             else if (node is worldBendedMeshNode bended)
@@ -327,6 +330,17 @@ public static class SectorReader
             { RangeStarts = ranges, PersistentRangeIndex = sector.PersisentNodeIndex, CollisionActors = actors.ToImmutable() };
 
         // streaming: the distance beyond which the game no longer streams it, when its node says so itself (0: its setup's).
+        // A cooked entry keeps its appearance as a name hash, which reads back as text only once this process has
+        // read a file naming it. A sector converted before that would keep "default" in the snapshot cache for good,
+        // and draw the mesh's default appearance: an unread name is looked up among the mesh's own appearances.
+        string Cooked(CResourceAsyncReference<CMesh> meshReference, CName appearance)
+        {
+            string text = CookedNodes.Appearance(appearance);
+            ulong hash = appearance.GetRedHash();
+            if (hash == 0 || appearance.IsResolvable || appearanceOf is null) return text;
+            return appearanceOf(meshReference.DepotPath.GetRedHash(), hash) ?? text;
+        }
+
         // A bended mesh (road piece, cable) and its deformation frames.
         void BendedPlacement(SourceAnchor anchor, string name, CResourceAsyncReference<CMesh> meshReference, string appearance, ImmutableArray<Matrix4x4> frames, bool cable, PlacementTransform transform)
         {
@@ -477,7 +491,9 @@ public static class SectorReader
         return "";
     }
 
-    private static DebugMarker? Marker(worldNode node) => node switch
+    private static DebugMarker? Marker(worldNode node) => GameVolumeEdit.Marker(StudioMarker(node), node);
+
+    private static DebugMarker? StudioMarker(worldNode node) => node switch
     {
         worldReflectionProbeNode => new("ENV probe", new(.35f, .85f, 1f, 1), 0),
         worldStaticLightNode light => new("Light", new(Element(light)!.DisplayColor, 1), light.Radius),

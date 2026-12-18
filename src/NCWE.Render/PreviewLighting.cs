@@ -32,19 +32,41 @@ public sealed partial class D3DRenderer
 
     public void SetPreviewLights(IReadOnlyList<PreviewLight> lights)
     {
-        _previewCount = Math.Min(lights.Count, MaximumPreviewLights);
-        for (int i = 0; i < _previewCount; i++) _previewLights[i] = lights[i];
+        lights = FilterLights(lights);
+        StorePreviewLights(lights);
     }
 
     private unsafe void UploadPreviewLights(CameraFrame frame)
     {
-        if (!NightPreview || _previewCount == 0) return;
+        if (!GatherLights || _previewCount == 0) return;
+        UploadChannelVolumes(frame);
+        BeginShadowSlots();
+        BeginLightUnits();
         var mapped = Context.Map(_previewLightBuffer, 0, MapMode.WriteDiscard);
         try
         {
             var target = (PreviewLight*)mapped.DataPointer;
-            for (int i = 0; i < _previewCount; i++) { var l = _previewLights[i]; l.Position -= frame.Origin; target[i] = l; }
+            for (int i = 0; i < _previewCount; i++)
+            {
+                var l = _previewLights[i];
+                l.Padding.X = LightChannelFor(l.Position, frame.Origin);
+                l.Padding.Y = LightFogScaleFor(l.Position);
+                l.Padding.Z = ShadowSlotFor(l.Position, l.Radius, frame.Origin);
+                l.Color = LightColorFor(l.Position, l.Color) * LampOn(l.Padding.X);
+                AreaCone(ref l);
+                KeepGiLight(i, in l);
+                StampLightShape(i, l.Position);
+                l.Position -= frame.Origin; target[i] = l;
+            }
         }
-        finally { Context.Unmap(_previewLightBuffer, 0); }
+        finally
+        {
+            Context.Unmap(_previewLightBuffer, 0);
+            UploadLightShapes();
+            UploadLightGrid(frame);
+            DrawPendingShadow(frame);
+            DrawSunShadow(frame);
+            DrawSkySlice(frame);
+        }
     }
 }

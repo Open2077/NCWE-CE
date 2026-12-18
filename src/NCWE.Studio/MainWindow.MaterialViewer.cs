@@ -17,13 +17,13 @@ namespace NCWE.Studio;
 // what the material is made of (template, textures, values, multilayer layers).
 public sealed partial class MainWindow
 {
-    private MaterialPreviews? _materialPreviews;
+    internal MaterialPreviews? _materialPreviews;
     private object? _previewIndex;
-    private (ulong Mesh, string Appearance, string Worn, long Version, string Selection)? _shownMaterials;
+    internal (ulong Mesh, string Appearance, string Worn, long Version, string Selection)? _shownMaterials;
     private object _materialTilesOwner = new();
     private CancellationTokenSource? _materialsLoad;
 
-    private MaterialPreviews Previews(StudioSession s)
+    internal MaterialPreviews Previews(StudioSession s)
     {
         _materialPreviews ??= new MaterialPreviews(DispatcherQueue);
         // The project's and the bank's materials draw their own textures (the store), the game's its archives.
@@ -60,6 +60,8 @@ public sealed partial class MainWindow
 
     private async Task LoadMaterialsAsync(StudioSession s, string id, MeshReference mesh, object owner, CancellationToken token)
     {
+        // The real names of the mesh's materials are read while the slots load.
+        MaterialNames.Prefetch(mesh);
         // Every slot's own material (also those this appearance does not draw), and the slots.
         IReadOnlyList<MeshMaterialInfo> list;
         IReadOnlyList<(GameArchiveIndex.SlotInfo Slot, ProjectMaterial? Worn)> slots;
@@ -90,14 +92,14 @@ public sealed partial class MainWindow
             {
                 surface = game?.Material;
                 // An external material by its file (.mi); a local instance has no name of its own: its slot's.
-                name = !slot.Local && slot.Material.Length > 0 ? Path.GetFileNameWithoutExtension(slot.Material) : slot.Name;
+                name = MaterialNames.SlotMaterialName(!slot.Local && slot.Material.Length > 0 ? Path.GetFileNameWithoutExtension(slot.Material) : slot.Name, mesh, slot);
                 detail = KindText(game?.Material, short_: true) + (game?.Template is { Length: > 0 } template ? " · " + Path.GetFileNameWithoutExtension(template) : "") + Loc.T(" · this mesh's own");
             }
             MaterialTiles.Children.Add(SlotRow(s, new SlotView(index++, slot.Name, slot.Parts, project, surface, name, detail, game), ids, mesh, list, editable, owner));
         }
     }
 
-    private IReadOnlyList<MeshMaterialInfo> _materialInfos = [];
+    internal IReadOnlyList<MeshMaterialInfo> _materialInfos = [];
     // Automation: the viewer of the n-th material shown.
     internal int OpenMaterialTile(int index)
     {
@@ -125,7 +127,7 @@ public sealed partial class MainWindow
 
     private sealed record GameArchiveImport(CustomMaterial Material, int Skipped);
 
-    private static string KindText(SurfaceMaterial? m, bool short_ = false) => m?.Kind switch
+    internal static string KindText(SurfaceMaterial? m, bool short_ = false) => m?.Kind switch
     {
         null => Loc.T("kept flat (unsupported)"),
         SurfaceKind.Standard => m.EmissiveIntensity > 0 ? Loc.T("surface + light") : Loc.T("surface (PBR)"),
@@ -142,7 +144,7 @@ public sealed partial class MainWindow
 
     // --- Viewer -----------------------------------------------------------------------------------
 
-    private async void OpenMaterialViewer(StudioSession s, MeshMaterialInfo info)
+    internal async void OpenMaterialViewer(StudioSession s, MeshMaterialInfo info)
     {
         if (info.Material is not { } material || Root.XamlRoot is null) return;
         var previews = Previews(s); var owner = new object();
@@ -189,7 +191,7 @@ public sealed partial class MainWindow
         var scroller = new ScrollViewer { Content = details, MaxHeight = 520, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         Grid.SetColumn(scroller, 1);
         layout.Children.Add(left); layout.Children.Add(scroller);
-        var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, Title = info.Slot, Content = layout, CloseButtonText = Loc.T("Close"), DefaultButton = ContentDialogButton.Close };
+        var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, Title = MaterialNames.ViewerTitle(info.Slot, this), Content = layout, CloseButtonText = Loc.T("Close"), DefaultButton = ContentDialogButton.Close };
         dialog.Resources["ContentDialogMaxWidth"] = 960.0;
         try { await dialog.ShowAsync(); }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }

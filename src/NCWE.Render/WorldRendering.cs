@@ -376,6 +376,7 @@ public sealed partial class D3DRenderer
     // group carries its preparation, and the lists are reused from one publish to the next.
     public void SetWorldSets(IReadOnlyList<RenderGroupSet> sets)
     {
+        sets = FilterSets(sets);
         int generation = ++_groupGeneration;
         var orderedSets = _spareSets; orderedSets.Clear();
         var seen = new object(); // marks the new sets and groups met in this call
@@ -586,7 +587,7 @@ public sealed partial class D3DRenderer
     private InstanceGpu InstanceRecord(PreparedPlacement instance)
     {
         var s = instance.Source; var m = s.Transform; var n = instance.Normal;
-        var color = s.Selected ? SelectionColor : s.Placeholder ? new(.7f, .3f, .45f, 2)
+        var color = s.Selected ? SelectedColor?.Invoke(s) ?? SelectionColor : s.Placeholder ? new(.7f, .3f, .45f, 2)
             : Shading switch
             {
                 SceneShading.NodeType => TypeColor(s.TypeKey),
@@ -860,6 +861,9 @@ public sealed partial class D3DRenderer
     // w = 2 marks an absolute color that per-part material colors never replace.
     public static Vector4 SelectionColor => new(1f, .78f, .18f, 2);
 
+    // The color of a selected instance, set by the host (the selection's lead drawn apart); null: SelectionColor.
+    public static Func<RenderPlacement, Vector4>? SelectedColor { get; set; }
+
     // Saturated, absolute (w = 2) color per node family for the "by node type" view.
     // TypeKey: bit 32 set + packed 0xRRGGBB chosen by the host; 0 = unknown.
     private static Vector4 TypeColor(ulong key)
@@ -968,8 +972,10 @@ public sealed partial class D3DRenderer
                         _gradientDraws.Add((batch, part, gradientUv, gradient));
                 continue;
             }
+            var shadowOnly = SceneShadowOnly(batch.Mesh);
             foreach (var part in batch.Parts)
             {
+                if (shadowOnly is not null && SceneHides(shadowOnly, part)) continue;
                 if (sides)
                 {
                     var wanted = !part.OneSided ? _rasterizer : batch.Mirrored ? _cullMirrored : _cullBack;
@@ -980,8 +986,8 @@ public sealed partial class D3DRenderer
                 var uv = mat is not null && part.Index < surface!.Uvs.Length ? surface.Uvs[part.Index] : null;
                 if (mat is not null && uv is not null)
                 {
-                    if (mat.Source.Kind == SurfaceKind.Hidden) continue;
-                    if (mat.Source.Transparent) { _transparentDraws.Add((batch, part, uv, mat, color)); continue; }
+                    if (mat.Source.Kind == SurfaceKind.Hidden && Holograms.Get(mat.Source) is null) continue;
+                    if (Holograms.IsTransparent(mat.Source)) { _transparentDraws.Add((batch, part, uv, mat, color)); continue; }
                     if (fast) SetPartColor(batch, part.Index, color, ref colorBound);
                     else if (color != lastColor) { Context.UpdateSubresource(color, _partColor); lastColor = color; }
                     Use(ref pipe, ref currentPs, Pipe.Material, PixelShaderFor(mat.Source.Kind));
@@ -1013,11 +1019,13 @@ public sealed partial class D3DRenderer
         // Projected decals lie on the opaque world, under glass and water. Their pass has its own
         // pipeline: whatever draws next sets its own again.
         if (materials && DrawDecals(frame, eye)) { pipe = (Pipe)(-1); currentPs = null!; _boundMaterial = null; }
+        if (DrawFogVolumes(frame, eye)) { pipe = (Pipe)(-1); currentPs = null!; _boundMaterial = null; }
         DrawTransparent(ref pipe, ref currentPs, ref lastColor);
         _bindOnce = false; _boundMaterial = null;
         if (DrawLightGradients(frame)) { pipe = (Pipe)(-1); currentPs = null!; }
         // Particles over everything solid and the glass (their own pipeline, like the decals').
         if (DrawParticles(frame, eye)) { pipe = (Pipe)(-1); currentPs = null!; Context.VSSetConstantBuffer(0, _instanceFrame); Context.PSSetConstantBuffer(0, _instanceFrame); }
+        DrawWireOverlay();
         // The flat pipeline for whatever draws next.
         Context.IASetInputLayout(_instanceLayout); Context.VSSetShader(_instanceVs); Context.PSSetShader(_ps);
         Context.PSSetShaderResource(1, null);
@@ -1096,7 +1104,8 @@ public sealed partial class D3DRenderer
                 : !culled ? _rasterizer : batch.Mirrored ? _cullMirrored : _cullBack;
             if (wanted != raster) { Context.RSSetState(wanted); raster = wanted; }
             if (color != lastColor) { Context.UpdateSubresource(color, _partColor!); lastColor = color; }
-            Use(ref pipe, ref current, Pipe.Material, PixelShaderFor(material.Source.Kind));
+            Use(ref pipe, ref current, Pipe.Material, Holograms.Get(material.Source) is not null ? _hologramPs!
+                : TransparentScreens.Get(material.Source) is not null ? _screenPs! : PixelShaderFor(material.Source.Kind));
             BindMaterial(material);
             Context.IASetVertexBuffer(2, uv, 8);
             Context.IASetVertexBuffer(0, part.Vertices, 24); Context.IASetIndexBuffer(part.Indices, Format.R32_UInt, 0);
@@ -1109,7 +1118,7 @@ public sealed partial class D3DRenderer
     private void CreateWorldPipeline()
     {
         if (Marshal.SizeOf<InstanceGpu>() != InstanceStride) throw new InvalidOperationException("Invalid instance layout.");
-        var code = Compiler.Compile(InstanceShader, "VS", "NCWE.InstancedClay", "vs_5_0");
+        var code = ShaderCache.Compile(InstanceShader, "VS", "NCWE.InstancedClay", "vs_5_0");
         _instanceVs = Device.CreateVertexShader(code.Span);
         _instanceLayout = Device.CreateInputLayout([new("POSITION", 0, Format.R32G32B32_Float, 0, 0), new("NORMAL", 0, Format.R32G32B32_Float, 12, 0),
             new("ISLOT", 0, Format.R32_UInt, 0, 1, InputClassification.PerInstanceData, 1)], code.Span);

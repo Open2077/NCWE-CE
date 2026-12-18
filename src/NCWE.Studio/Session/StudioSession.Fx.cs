@@ -19,7 +19,7 @@ internal sealed partial class StudioSession
     public float EffectRange { get; set; } = 70;
     private const int MaximumEffects = 40, MaximumParticles = 24000;
 
-    private sealed class PlayingEffect
+    internal sealed class PlayingEffect
     {
         public required string Id, Resource;
         public required Task<object?> Load;
@@ -30,7 +30,7 @@ internal sealed partial class StudioSession
         // One batch per emitter; mesh particles: one per mesh of the emitter.
         public readonly Dictionary<(FxEmitterInstance Emitter, int Mesh), ParticleBatch> Batches = [];
     }
-    private readonly Dictionary<string, PlayingEffect> _effects = new(StringComparer.Ordinal);
+    internal readonly Dictionary<string, PlayingEffect> _effects = new(StringComparer.Ordinal);
     private readonly List<ParticleBatch> _effectBatches = [];
     private readonly List<(float Distance, string Id, string Resource, Vector3 Position, Quaternion Rotation)> _effectCandidates = [];
     private double _effectsScanned = -1;

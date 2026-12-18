@@ -29,9 +29,12 @@ public sealed record ProjectDelta
     public ImmutableDictionary<string, OutlinerEntry?> Entries { get; init; } = ImmutableDictionary<string, OutlinerEntry?>.Empty;
     // Source baselines only ever grow: a delta adds them.
     public ImmutableDictionary<ulong, ResourceIdentity> Sources { get; init; } = ImmutableDictionary<ulong, ResourceIdentity>.Empty;
+    // Splines set to a new value, and those removed (a JSON null); null when none changed (not written).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableDictionary<string, JsonElement>? Splines { get; init; }
 
     [JsonIgnore]
-    public bool IsEmpty => Name is null && Modified.IsEmpty && Added.IsEmpty && Roads.IsEmpty && Elements.IsEmpty && Collisions.IsEmpty && Traffic.IsEmpty
+    public bool IsEmpty => (Splines is null || Splines.IsEmpty) && Name is null && Modified.IsEmpty && Added.IsEmpty && Roads.IsEmpty && Elements.IsEmpty && Collisions.IsEmpty && Traffic.IsEmpty
         && CrowdProfiles.IsEmpty && Elevators.IsEmpty && Terrain.IsEmpty && Materials.IsEmpty && Notes.IsEmpty && NavZones.IsEmpty && NavTiles.IsEmpty && Folders.IsEmpty && Entries.IsEmpty && Sources.IsEmpty;
 
     [JsonIgnore]
@@ -44,7 +47,7 @@ public sealed record ProjectDelta
     {
         var b = before.Changes; var a = after.Changes;
         var outlinerBefore = b.Outliner ?? ProjectOutliner.Empty; var outlinerAfter = a.Outliner ?? ProjectOutliner.Empty;
-        return new ProjectDelta
+        return ProjectSplineHooks.AfterBetween(new ProjectDelta
         {
             Name = before.Name == after.Name ? null : after.Name,
             Modified = Diff(b.Modified, a.Modified),
@@ -64,7 +67,7 @@ public sealed record ProjectDelta
             Entries = Diff(outlinerBefore.Entries, outlinerAfter.Entries),
             Sources = ReferenceEquals(before.Sources, after.Sources) ? ImmutableDictionary<ulong, ResourceIdentity>.Empty
                 : after.Sources.Where(s => !before.Sources.TryGetValue(s.Key, out var old) || old != s.Value).ToImmutableDictionary()
-        };
+        }, before, after);
     }
 
     private static ImmutableDictionary<string, T?> Diff<T>(ImmutableDictionary<string, T>? before, ImmutableDictionary<string, T>? after) where T : class
@@ -95,7 +98,7 @@ public sealed record ProjectDelta
         var folders = Apply(outliner.Folders, Folders, skip?.Folders);
         var entries = Apply(outliner.Entries, Entries, skip?.Entries);
         var nextOutliner = ReferenceEquals(folders, outliner.Folders) && ReferenceEquals(entries, outliner.Entries) ? outliner : new ProjectOutliner(folders, entries).Repaired();
-        return changes with
+        return ProjectSplineHooks.AfterApplyTo(changes with
         {
             Modified = Apply(changes.Modified, Modified, skip?.Modified),
             Added = Apply(changes.Added, Added, skip?.Added),
@@ -111,7 +114,7 @@ public sealed record ProjectDelta
             NavZones = Apply(changes.NavZones, NavZones, skip?.NavZones),
             NavTiles = Apply(changes.NavTiles, NavTiles, skip?.NavTiles),
             Outliner = nextOutliner
-        };
+        }, this, skip);
     }
 
     private static ImmutableDictionary<string, T> Apply<T>(ImmutableDictionary<string, T>? target, ImmutableDictionary<string, T?> changes, ImmutableDictionary<string, T?>? skip) where T : class
@@ -191,7 +194,7 @@ public sealed record ProjectDelta
     // applied in order they give the same result as the whole.
     public IReadOnlyList<ProjectDelta> Split(int maxBytes)
     {
-        if (Count <= 1 || System.Text.Encoding.UTF8.GetByteCount(ToJson()) <= maxBytes) return [this];
+        if (Count <= 1 || System.Text.Encoding.UTF8.GetByteCount(ToJson()) <= maxBytes) return ProjectSplineHooks.AfterSplit([this], this);
         var pieces = new List<ProjectDelta>();
         var current = new ProjectDelta { Name = Name, Sources = Sources };
         int size = System.Text.Encoding.UTF8.GetByteCount(current.ToJson());
@@ -224,6 +227,6 @@ public sealed record ProjectDelta
         Add(NavTiles, d => d.NavTiles, (d, v) => d with { NavTiles = v });
         Add(Entries, d => d.Entries, (d, v) => d with { Entries = v });
         Flush();
-        return pieces;
+        return ProjectSplineHooks.AfterSplit(pieces, this);
     }
 }

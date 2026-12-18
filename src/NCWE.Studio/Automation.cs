@@ -19,7 +19,7 @@ namespace NCWE.Studio;
 internal sealed partial class Automation : IDisposable
 {
     public const string DefaultPipe = "ncwe-studio";
-    private static readonly JsonSerializerOptions Options = new() { IncludeFields = true, NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals,
+    internal static readonly JsonSerializerOptions Options = new() { IncludeFields = true, NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals,
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
     private readonly CancellationTokenSource _stop = new();
     private readonly MainWindow _window;
@@ -68,7 +68,8 @@ internal sealed partial class Automation : IDisposable
                             var held = _window.Controller; held?.HoldKeeper();
                             try { result = await Execute(command); }
                             finally { held?.ReleaseKeeper(); _window.Controller?.Ai.End(op); }
-                            string json = JsonSerializer.Serialize(result, Options);
+                            // The api.view reply gains the render switches (RenderSettings).
+                            string json = RenderSettings.Serialize(result, Options);
                             // Replies that report a failure ({"ok": false, "error": ...}) count as errors.
                             string? failure = null;
                             if (json.StartsWith("{\"ok\":false", StringComparison.Ordinal))
@@ -93,8 +94,16 @@ internal sealed partial class Automation : IDisposable
         });
     }
 
-    private async Task<object> Execute(JsonElement c)
+    internal async Task<object> Execute(JsonElement c)
     {
+        // api.materials.slots with the real material names, and the material names check route.
+        if (MaterialNames.First(this, c) is { } named) return await named;
+        // The edits this call makes are MCP requests: a guarded edit is refused with its reason, not asked.
+        VolumeGuard.Request(c);
+        // An api.view with wait_ready waits for the scene to be ready, then runs here again.
+        if (ReadyState.WaitFirst(this, c) is { } waited) return await waited;
+        // The render switches of view_settings (RenderSettings, api.view), applied before the other keys.
+        RenderSettings.Apply(c);
         var v = _window.Controller ?? throw new InvalidOperationException("Viewport not ready.");
         var s = v.Session;
         string op = c.GetProperty("op").GetString()!;

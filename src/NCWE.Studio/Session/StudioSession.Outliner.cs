@@ -142,7 +142,7 @@ internal sealed partial class StudioSession
             .OrderBy(i => outliner.EntryOf(i.Id).Order).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    private bool EditOutliner(Func<ProjectOutliner, ProjectOutliner> change, string name)
+    internal bool EditOutliner(Func<ProjectOutliner, ProjectOutliner> change, string name)
     {
         bool ok = Apply(() => Document.UpdateOutliner(change, name));
         if (ok) OutlinerVersion++;

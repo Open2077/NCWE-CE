@@ -7,26 +7,35 @@ namespace NCWE.Core;
 public sealed partial class EditorDocument
 {
     private readonly Dictionary<ulong, SectorSnapshot> _resident = [];
-    private readonly Stack<EditCommand> _undo = [], _redo = [];
+    internal readonly Stack<EditCommand> _undo = [], _redo = [];
     private ChangeSet _savedChanges;
     private ImmutableDictionary<ulong, ResourceIdentity> _savedSources;
     private string _savedName;
     private ImmutableDictionary<ulong, ResourceIdentity> _explicitSources;
-    private sealed record EditCommand(string Name, ChangeSet Before, ChangeSet After,
+    internal sealed record EditCommand(string Name, ChangeSet Before, ChangeSet After,
         ImmutableDictionary<ulong, ResourceIdentity> SourcesBefore, ImmutableDictionary<ulong, ResourceIdentity> SourcesAfter)
     {
         public ImmutableArray<string> SelectionBefore { get; init; } = [];
         public ImmutableArray<string> SelectionAfter { get; init; } = [];
         public bool SelectionOnly { get; init; }
-        // A remote edit merged in: everywhere but the objects this step changed itself.
+        // Each step's own difference, by step: a copy made by `with` elsewhere (an amended step) has none and computes its own.
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<EditCommand, ProjectDelta> OwnDeltas = new();
+        // A remote edit merged in: everywhere but the objects this step changed itself. The step's own difference is
+        // the same before and after the rebase, so it is computed once and handed to the rebased copy.
         public EditCommand Rebased(ProjectDelta remote)
         {
-            var own = ProjectDelta.Between(new ProjectData(1, Guid.Empty, "", "", SourcesBefore, Before), new ProjectData(1, Guid.Empty, "", "", SourcesAfter, After));
-            return this with
+            if (!OwnDeltas.TryGetValue(this, out var own))
+            {
+                own = ProjectDelta.Between(new ProjectData(1, Guid.Empty, "", "", SourcesBefore, Before), new ProjectData(1, Guid.Empty, "", "", SourcesAfter, After));
+                OwnDeltas.AddOrUpdate(this, own);
+            }
+            var rebased = this with
             {
                 Before = remote.ApplyTo(Before, own), After = remote.ApplyTo(After, own),
                 SourcesBefore = SourcesBefore.SetItems(remote.Sources), SourcesAfter = SourcesAfter.SetItems(remote.Sources)
             };
+            OwnDeltas.AddOrUpdate(rebased, own);
+            return rebased;
         }
     }
 
@@ -490,6 +499,13 @@ public sealed partial class EditorDocument
     // the last one, or the object was touched since.
     public bool AmendAdded(string id, PlacementTransform transform)
     {
+        bool amended = AmendAddedStep(id, transform);
+        DocumentChangeEvents.RaiseEdited(this);
+        return amended;
+    }
+
+    private bool AmendAddedStep(string id, PlacementTransform transform)
+    {
         if (ReadOnly || !_undo.TryPeek(out var last) || !ReferenceEquals(last.After, Project.Changes)
             || last.Before.Added.ContainsKey(id) || !last.After.Added.TryGetValue(id, out var item)) return false;
         var after = last.After with { Added = last.After.Added.SetItem(id, item with { Transform = transform.Validated() }) };
@@ -508,6 +524,28 @@ public sealed partial class EditorDocument
         var renamed = Project;
         Project = Project with { Name = name.Trim() };
         Edited?.Invoke(renamed, Project, "Rename project");
+    }
+
+    // The group a placement from the Prefabs panel goes into (null: none), taken by the next AddBatch with
+    // materials; set by Studio (PrefabGroup) just before it places.
+    internal static string? PendingGroup;
+
+    // True: the next group folder AddBatch makes is a linked group (its id starts with "f:g-").
+    internal static bool PendingGroupLinked;
+
+    // The group folder's id prefix: "f:g-" once after PendingGroupLinked was set, else "f:".
+    private static string NextGroupPrefix()
+    {
+        if (!PendingGroupLinked) return "f:";
+        PendingGroupLinked = false;
+        return "f:g-";
+    }
+
+    private static string? TakeGroup()
+    {
+        var group = PendingGroup;
+        PendingGroup = null;
+        return group;
     }
 
     // New meshes, elements and collisions added together as one undo step (scripted building,
@@ -539,7 +577,7 @@ public sealed partial class EditorDocument
         {
             if (groupName is not null)
             {
-                string folder = "f:" + Guid.NewGuid().ToString("N");
+                string folder = NextGroupPrefix() + Guid.NewGuid().ToString("N");
                 var outliner = changes.Outliner ?? ProjectOutliner.Empty;
                 changes = changes with { Outliner = outliner.AddFolder(folder, groupName, DefaultFolder).MoveObjects(created, folder) };
             }
@@ -1009,6 +1047,12 @@ public sealed partial class EditorDocument
 
     public void Undo()
     {
+        UndoStep();
+        DocumentChangeEvents.RaiseEdited(this);
+    }
+
+    private void UndoStep()
+    {
         if (!_undo.TryPeek(out var command) || (ReadOnly && !command.SelectionOnly)) return;
         _undo.Pop();
         Selection = command.SelectionBefore;
@@ -1019,6 +1063,12 @@ public sealed partial class EditorDocument
         Edited?.Invoke(before, Project, "Undo " + command.Name);
     }
     public void Redo()
+    {
+        RedoStep();
+        DocumentChangeEvents.RaiseEdited(this);
+    }
+
+    private void RedoStep()
     {
         if (!_redo.TryPeek(out var command) || (ReadOnly && !command.SelectionOnly)) return;
         _redo.Pop();
@@ -1034,6 +1084,12 @@ public sealed partial class EditorDocument
     // undo step of this document; the undo and redo steps are rebased on it: undoing one later
     // restores its own objects and keeps everyone else's changes.
     public void ApplyExternal(ProjectDelta delta)
+    {
+        ApplyExternalDelta(delta);
+        DocumentChangeEvents.RaiseExternal(this, delta);
+    }
+
+    private void ApplyExternalDelta(ProjectDelta delta)
     {
         if (delta.IsEmpty) return;
         Project = delta.ApplyTo(Project);
@@ -1106,7 +1162,15 @@ public sealed partial class EditorDocument
         return created.Length == 0 ? after : after with { Outliner = outliner.MoveObjects(created, folder) };
     }
 
-    private void Execute(string name, ChangeSet after, bool placeNew = true)
+    internal void Execute(string name, ChangeSet after, bool placeNew = true)
+    {
+        DocumentEditGuard.Check?.Invoke(this, name, after, placeNew);
+        DocumentChangeEvents.RaiseEditing(this);
+        ExecuteStep(name, after, placeNew);
+        DocumentChangeEvents.RaiseEdited(this);
+    }
+
+    private void ExecuteStep(string name, ChangeSet after, bool placeNew)
     {
         RefuseWhenReadOnly();
         if (placeNew) after = PlaceNewObjects(Project.Changes, after);

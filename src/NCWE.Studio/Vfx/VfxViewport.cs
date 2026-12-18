@@ -38,7 +38,21 @@ internal sealed class VfxViewport : IDisposable
     private int _fpsFrames;
     private float _motionTime;
 
-    public bool Active { get; set; }
+    // The preview draws on the frame clock only while it is active.
+    private bool _active;
+    public bool Active
+    {
+        get => _active;
+        set
+        {
+            if (_active != value)
+            {
+                if (value) CompositionTarget.Rendering += OnRendering;
+                else CompositionTarget.Rendering -= OnRendering;
+            }
+            _active = value;
+        }
+    }
     public bool Playing { get; set; } = true;
     public float Speed { get; set; } = 1;
     // Whole effects start again after their length (one-shots too): the time line loops.
@@ -86,7 +100,6 @@ internal sealed class VfxViewport : IDisposable
         _panel.PointerReleased += (_, e) => { _dragging = false; _panel.ReleasePointerCapture(e.Pointer); };
         _panel.PointerCaptureLost += (_, _) => _dragging = false;
         _panel.PointerWheelChanged += (_, e) => _camera.Zoom(e.GetCurrentPoint(_panel).Properties.MouseWheelDelta / 120f);
-        CompositionTarget.Rendering += OnRendering;
     }
 
     // The effect as it now is (after every edit): played again from where the time line was.

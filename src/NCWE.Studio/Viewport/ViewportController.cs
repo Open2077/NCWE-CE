@@ -21,7 +21,7 @@ public enum EditorTool { Select, Move, Rotate, Scale, Place, Road, Element, Traf
 internal sealed partial class ViewportController : IDisposable
 {
     private const float EyeHeight = 1.75f, Gravity = 18f, WalkSpeed = 4.2f, JumpSpeed = 5.5f;
-    private readonly SwapChainPanel _panel;
+    internal readonly SwapChainPanel _panel;
     private readonly nint _window;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private ImGuiRenderer? _overlay;
@@ -30,7 +30,7 @@ internal sealed partial class ViewportController : IDisposable
     private int _pixelWidth, _pixelHeight;
     private bool _looking, _leftDown, _leftDragging, _middleDown, _gizmoDragging, _gizmoCaptured, _roadDragging, _elevatorDragging;
     // Shift + left drag: rectangle selection.
-    private bool _marquee, _marqueeDragging;
+    internal bool _marquee, _marqueeDragging;
     private NativeInput.Point _lookAnchor;
     private Vector2 _pointer, _pressPosition, _lastPointer;
     private float _verticalSpeed;
@@ -236,6 +236,8 @@ internal sealed partial class ViewportController : IDisposable
 
     private void OnRendering(object? sender, object e)
     {
+        // The frame-rate limit, and the pause in the background.
+        if (FramePacer.Skip()) return;
         if (Suspended || _overlay is null || DeviceLost is not null || _pixelWidth < 1 || _pixelHeight < 1) return;
         StallDump.FrameStarted();
         double now = _clock.Elapsed.TotalSeconds;
@@ -502,6 +504,16 @@ internal sealed partial class ViewportController : IDisposable
         DrawRoadOverlay(draw);
         DrawHoverLabel(draw);
         Ai.DrawScreen(draw, ViewportPixels, _pointer, PointerOverViewport);
+        // The light handles (light settings).
+        LightHandles.Draw(this);
+        // The linked groups' labels.
+        LinkedGroupViews.DrawLabel(this);
+        // The Repeat handles.
+        RepeatHandles.Draw(this);
+        // The gap fill rail, chip and face handles.
+        GapFillHooks.Draw(this);
+        // The selection cage and the key strip.
+        ModalHooks.Draw(this);
         ImGui.End();
         ImGui.Render();
         GizmoActive = active; OverlayVertices = ImGui.GetDrawData().TotalVtxCount;
@@ -1000,6 +1012,13 @@ internal sealed partial class ViewportController : IDisposable
 
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
+        D3DRenderer.NoteInput();
+        if (SplineHooks.Pointer(this, e, 0)) return;
+        if (GapFillHooks.Pointer(this, e, 0)) return;
+        if (RepeatHandles.Pointer(this, e, 0)) return;
+        // A short right click opens the selection's menu.
+        if (ViewportMenus.Pointer(this, e, 0)) return;
+        if (LightHandles.Pointer(this, e, 0)) return;
         var point = e.GetCurrentPoint(_panel); var position = Pixels(e);
         _pointer = _lastPointer = position; _simulatedKeys = null;
         // The AI has the view: only its "Take back control" button answers.
@@ -1061,6 +1080,11 @@ internal sealed partial class ViewportController : IDisposable
 
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        D3DRenderer.NoteInput();
+        if (SplineHooks.Pointer(this, e, 1)) return;
+        if (GapFillHooks.Pointer(this, e, 1)) return;
+        if (RepeatHandles.Pointer(this, e, 1)) return;
+        if (LightHandles.Pointer(this, e, 1)) return;
         var position = Pixels(e); _pointer = position; _simulatedKeys = null;
         if (Ai.Locked || Modal is not null) { _lastPointer = position; e.Handled = true; return; }
         var camera = Session.Camera;
@@ -1113,6 +1137,12 @@ internal sealed partial class ViewportController : IDisposable
 
     private void OnPointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        D3DRenderer.NoteInput();
+        if (SplineHooks.Pointer(this, e, 2)) return;
+        if (GapFillHooks.Pointer(this, e, 2)) return;
+        if (RepeatHandles.Pointer(this, e, 2)) return;
+        if (ViewportMenus.Pointer(this, e, 2)) return;
+        if (LightHandles.Pointer(this, e, 2)) return;
         var point = e.GetCurrentPoint(_panel); var position = Pixels(e);
         if (Ai.Locked) { e.Handled = true; return; }
         if (_looking && !point.Properties.IsRightButtonPressed) StopLook();
@@ -1180,10 +1210,14 @@ internal sealed partial class ViewportController : IDisposable
     }
 
     // A click takes the decal under the cursor rather than its surface: Elements tool, or Alt held.
-    private bool PickDecals => Tool == EditorTool.Element || NativeInput.IsVirtualKeyDown(NativeInput.VkMenu);
+    // The “Decals” toggle of the selection tools makes every click pick decals.
+    private bool PickDecals => SelectionTools.Decals || Tool == EditorTool.Element || NativeInput.IsVirtualKeyDown(NativeInput.VkMenu);
 
     private void OnPointerWheel(object sender, PointerRoutedEventArgs e)
     {
+        D3DRenderer.NoteInput();
+        // The wheel over a Repeat handle changes its count.
+        if (RepeatHandles.Wheel(this, e)) return;
         if (Ai.Locked || Modal is not null) { e.Handled = true; return; }
         int wheel = e.GetCurrentPoint(_panel).Properties.MouseWheelDelta;
         // Terrain: Shift+wheel sizes the brush, Ctrl+Shift+wheel sets its strength.

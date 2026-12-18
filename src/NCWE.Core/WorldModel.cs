@@ -108,7 +108,9 @@ public static class NodeFamilies
         "worldPrefabProxyMeshNode", "worldGenericProxyMeshNode", "worldCookedGenericProxyMeshNode", "worldTerrainProxyMeshNode", "worldRoadProxyMeshNode",
         // Gameplay zones (ZoneSettings.NodeTypes): only the area nodes read as zones are editable.
         "worldInteriorAreaNode", "worldTriggerAreaNode", "worldVehicleForbiddenAreaNode", "worldLocationAreaNode", "worldSaveSanitizationForbiddenAreaNode", "worldPreventionFreeAreaNode",
-        "worldPopulationSpawnerNode", "worldAISpotNode", "worldCompiledCommunityAreaNode", "worldCompiledCommunityAreaNode_Streamable", "worldCrowdNullAreaNode"
+        "worldPopulationSpawnerNode", "worldAISpotNode", "worldCompiledCommunityAreaNode", "worldCompiledCommunityAreaNode_Streamable", "worldCrowdNullAreaNode",
+        // Render volumes: moved, turned, scaled or deleted in place (the sector reader gives them a debug marker).
+        "worldStaticFogVolumeNode", "worldLightChannelVolumeNode", "worldLightChannelShapeNode", "worldGISpaceNode", "worldGIShapeNode", "worldPerformanceAreaNode"
     ], StringComparer.Ordinal);
 
     // Cyberpunk 2.5 cooks static meshes and collision: the placements of a cooked node are
@@ -269,6 +271,9 @@ public sealed record ChangeSet(ImmutableDictionary<string, PlacementEdit> Modifi
     // tile key (NavZone, NavTileData; absent in older projects: empty).
     public ImmutableDictionary<string, NCWE.Core.Navigation.NavZone> NavZones { get; init; } = ImmutableDictionary<string, NCWE.Core.Navigation.NavZone>.Empty;
     public ImmutableDictionary<string, NCWE.Core.Navigation.NavTileData> NavTiles { get; init; } = ImmutableDictionary<string, NCWE.Core.Navigation.NavTileData>.Empty;
+    // Splines drawn in the editor, by id, each as its JSON (null when there are none: not written).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableDictionary<string, System.Text.Json.JsonElement>? Splines { get; init; }
 }
 public sealed record ProjectData(int SchemaVersion, Guid Id, string Name, string ArchiveProfile,
     ImmutableDictionary<ulong, ResourceIdentity> Sources, ChangeSet Changes)

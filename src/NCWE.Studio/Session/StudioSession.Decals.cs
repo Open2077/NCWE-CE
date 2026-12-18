@@ -11,7 +11,7 @@ namespace NCWE.Studio.Session;
 // game projects it. Selected decals are drawn where the gizmo puts them.
 internal sealed partial class StudioSession
 {
-    private readonly List<RenderDecalGroup> _decalGroups = [];
+    internal readonly List<RenderDecalGroup> _decalGroups = [];
     private RenderDecalGroup? _restDecals;
 
     private static RenderDecal GameDecal(SourcePlacement placement, DecalInfo info, PlacementTransform at, bool selected)

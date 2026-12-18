@@ -21,6 +21,8 @@ public partial class App : Application
         Directory.CreateDirectory(StudioSettings.StateDirectory);
         // The interface language (Help ▸ Language; --lang or NCWE_LANGUAGE override it, as tests do).
         Loc.Initialize(Value("--lang") ?? Environment.GetEnvironmentVariable("NCWE_LANGUAGE") ?? StudioSettings.Load().Language);
+        // Core, Formats and Render reach Studio through hooks, set here before any window exists.
+        HookSetup.Install();
         // Dialogs and popups follow it too (font fallback), and the 3D overlay loads a Japanese font when needed.
         // Harmless when Windows refuses it (E_INVALIDARG, E_FAIL: an unpackaged app often cannot set
         // it): NCWE's own texts are translated anyway; only built-in control texts keep the Windows
@@ -61,6 +63,8 @@ public partial class App : Application
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> TraceRepeats = new();
     private static void TraceException(Exception e)
     {
+        // The deliberate refusals ExceptionNoise lists are left out of the log.
+        if (ExceptionNoise.Expected(e)) return;
         // Expected, handled conditions (cache misses, cancellations, parse probes) are not traced.
         if (_tracing || e is IOException or OperationCanceledException or UnauthorizedAccessException or System.Text.Json.JsonException
             or FormatException or System.Threading.ThreadInterruptedException

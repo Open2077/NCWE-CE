@@ -23,9 +23,9 @@ namespace NCWE.Studio;
 // the camera instead.
 public sealed partial class MainWindow
 {
-    private readonly ObservableCollection<OutlinerRow> _outlinerRows = [];
-    private readonly HashSet<string> _collapsedFolders = [];
-    private object? _outlinerShown;
+    internal readonly ObservableCollection<OutlinerRow> _outlinerRows = [];
+    internal readonly HashSet<string> _collapsedFolders = [];
+    internal object? _outlinerShown;
     private long _outlinerFilterVersion, _outlinerSelectionShown = -1;
     private string? _outlinerActiveShown = "-", _outlinerAnchor;
     private Guid _outlinerProject;
@@ -48,6 +48,8 @@ public sealed partial class MainWindow
 
     private void UpdateOutliner()
     {
+        // The Outliner keeps its scroll and opens folders on demand.
+        OutlinerTree.BeforeUpdate(this);
         if (Session is not { } s) return;
         IsolationBar.Visibility = s.Isolated is null ? Visibility.Collapsed : Visibility.Visible;
         if (s.Isolated is { } isolated) IsolationText.Text = Loc.F("Isolated view: {0} object{1}", isolated.Count, (isolated.Count == 1 ? "" : "s"));
@@ -172,12 +174,13 @@ public sealed partial class MainWindow
             row.Hidden = entry.Hidden; row.HiddenAbove = outliner.FolderFlagged(folder, locked: false);
             row.Locked = entry.Locked; row.LockedAbove = outliner.FolderFlagged(folder, locked: true);
             row.TextOpacity = item.Kind == Kind.GameDeleted || (item.Kind == Kind.GameLane && s.IsLaneDeleted(item.Id)) || row.Hidden || row.HiddenAbove ? .45 : 1;
-            return row;
+            // A guarded game volume's row shows its lock.
+            return (OutlinerRow)VolumeGuard.Mark(row);
         }
     }
 
-    private readonly Dictionary<string, OutlinerRow> _rowCache = new(StringComparer.Ordinal);
-    private OutlinerRow Row(string key)
+    internal readonly Dictionary<string, OutlinerRow> _rowCache = new(StringComparer.Ordinal);
+    internal OutlinerRow Row(string key)
     {
         if (!_rowCache.TryGetValue(key, out var row)) _rowCache[key] = row = new OutlinerRow(key);
         return row;
@@ -187,6 +190,8 @@ public sealed partial class MainWindow
     // containers, so scrolling and focus survive).
     private void Sync(List<OutlinerRow> rows)
     {
+        // The rows are synced without moving every one of them.
+        if (OutlinerTree.Sync(this, rows)) return;
         for (int i = 0; i < rows.Count; i++)
         {
             if (i < _outlinerRows.Count && ReferenceEquals(_outlinerRows[i], rows[i])) continue;
@@ -201,6 +206,7 @@ public sealed partial class MainWindow
 
     private void SyncOutlinerSelection(StudioSession s)
     {
+        OutlinerTree.BeforeSync(this, s);
         _outlinerSelectionShown = SelectionKey(s);
         _outlinerActiveShown = s.ActiveFolder;
         string? road = s.SelectedRoadId, lane = SelectedLaneRow(s), lift = s.SelectedElevatorId;
@@ -219,8 +225,8 @@ public sealed partial class MainWindow
         if (s.ActiveFolder is { } active) ActiveFolderText.Text = Loc.F("New objects go into  {0}", s.Outliner.PathOf(active));
     }
 
-    private bool _outlinerClicked;
-    private string? _outlinerScrollFor;
+    internal bool _outlinerClicked;
+    internal string? _outlinerScrollFor;
 
     // --- Kinds, glyphs and colours -------------------------------------------------------------
 
@@ -361,6 +367,8 @@ public sealed partial class MainWindow
     // or closes, an object is selected (Ctrl toggles it, Shift selects the range from the last click).
     private void ClickRow(OutlinerRow row, bool control, bool shift)
     {
+        // The Outliner's active folder.
+        if (OutlinerFix.Click(this, row, control, shift)) return;
         if (Session is not { } s) return;
         _outlinerClicked = true;
         if (row.IsGroup) { Toggle(row); return; }
@@ -478,12 +486,14 @@ public sealed partial class MainWindow
 
     private void Toggle(OutlinerRow row)
     {
+        OutlinerTree.Toggled(row);
         if (!_collapsedFolders.Remove(row.Id)) _collapsedFolders.Add(row.Id);
         _outlinerShown = null; UpdateOutliner();
     }
 
     private void OnOutlinerKey(object sender, KeyRoutedEventArgs e)
     {
+        if (OutlinerFix.Key(this, e)) return;
         if (Session is not { } s || _outlinerRows.Any(r => r.Editing)) return;
         switch (e.Key)
         {
@@ -629,7 +639,7 @@ public sealed partial class MainWindow
         menu.ShowAt(OutlinerList, new FlyoutShowOptions { Position = e.GetPosition(OutlinerList) });
     }
 
-    private MenuFlyout ObjectMenu(StudioSession s, OutlinerRow row, List<string> ids)
+    internal MenuFlyout ObjectMenu(StudioSession s, OutlinerRow row, List<string> ids)
     {
         var menu = new MenuFlyout();
         menu.Items.Add(Item(Loc.T("Focus"), "", () => FocusRow(s, row), "F"));
@@ -656,7 +666,8 @@ public sealed partial class MainWindow
         else if (row.Kind == Kind.GameDeleted) menu.Items.Add(Item(Loc.T("Restore (undelete)"), "", () => Restore(s, ids)));
         else if (editable) menu.Items.Add(Item(Loc.T("Delete"), "", () => s.DeleteSelected(), Loc.T("Del")));
         if (ids.Any(s.Document.CanRestoreOriginal)) menu.Items.Add(Item(Loc.T("Restore original game objects"), "", () => s.RestoreOriginal(ids)));
-        return menu;
+        // Save as prefab, and the linked group entries.
+        return LinkedGroups.ObjectMenu(menu, s);
     }
 
     // A deleted game object comes back: its deletion is removed from the project.
@@ -687,7 +698,8 @@ public sealed partial class MainWindow
             }.ShowAsync() != ContentDialogResult.Primary) return;
             s.DeleteFolder(row.Id, true);
         }));
-        return menu;
+        // Link as group / Unlink group.
+        return LinkedGroups.FolderMenu(menu, row, s);
     }
 
     private static MenuFlyoutSubItem ColorMenu(StudioSession s, IReadOnlyList<string> objects, IReadOnlyList<string> folders)
@@ -699,7 +711,7 @@ public sealed partial class MainWindow
         return sub;
     }
 
-    private static MenuFlyoutSubItem MoveMenu(StudioSession s, IReadOnlyList<string> objects, IReadOnlyList<string> folders, string? exclude)
+    internal static MenuFlyoutSubItem MoveMenu(StudioSession s, IReadOnlyList<string> objects, IReadOnlyList<string> folders, string? exclude)
     {
         var sub = new MenuFlyoutSubItem { Text = Loc.T("Move to"), Icon = new FontIcon { Glyph = "" } };
         sub.Items.Add(Item(Loc.T("Top level"), "", () => s.MoveInto(objects, folders, null)));
@@ -719,7 +731,7 @@ public sealed partial class MainWindow
         return sub;
     }
 
-    private static MenuFlyoutItem Item(string text, string glyph, Action action, string? shortcut = null)
+    internal static MenuFlyoutItem Item(string text, string glyph, Action action, string? shortcut = null)
     {
         var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
         if (shortcut is not null) item.KeyboardAcceleratorTextOverride = shortcut;

@@ -116,6 +116,7 @@ public sealed partial class GameArchiveIndex
 
     private SurfaceTexture? TryBake(string key, ulong setupHash, ulong maskHash, int size, CancellationToken cancellation)
     {
+        if (BakeGuard.MaskMissing(this, maskHash)) return null;
         try { return BakeMultilayer(key, setupHash, maskHash, size, cancellation); }
         catch (Exception ex) when (!cancellation.IsCancellationRequested) { SurfaceErrors.Enqueue($"{key}: {ex.GetType().Name}: {ex.Message}"); return null; }
     }
@@ -286,7 +287,7 @@ public sealed partial class GameArchiveIndex
         for (int r = 0; r < rows; r++) all.AsSpan((int)(uint)mip.Placement.Offset + r * pitch, rowBytes).CopyTo(data.AsSpan(r * rowBytes));
         return (w, hgt, DecodePixels(format, w, hgt, data));
     }
-    private T? WithResource<T>(ulong hash, Func<CR2WFile, T?> work) where T : class
+    internal T? WithResource<T>(ulong hash, Func<CR2WFile, T?> work) where T : class
     {
         if (EntryOrNull(hash) is not { } entry) return null;
         using var data = ExtractEntry(entry, default);
@@ -348,40 +349,9 @@ public sealed partial class GameArchiveIndex
         return (w, h, DecodePixels(format, w, h, dds.AsSpan(offset, Size(w, h)).ToArray()));
     }
 
-    private static byte[] DecodePixels(DXGI_FORMAT format, int w, int h, byte[] data)
-    {
-        var (block, _) = Layout(format);
-        var rgba = new byte[w * h * 4];
-        if (block)
-        {
-            var type = format switch
-            {
-                DXGI_FORMAT.DXGI_FORMAT_BC1_UNORM or DXGI_FORMAT.DXGI_FORMAT_BC1_UNORM_SRGB or DXGI_FORMAT.DXGI_FORMAT_BC1_TYPELESS => BlockCompression.BlockCompressionType.BC1,
-                DXGI_FORMAT.DXGI_FORMAT_BC2_UNORM or DXGI_FORMAT.DXGI_FORMAT_BC2_UNORM_SRGB or DXGI_FORMAT.DXGI_FORMAT_BC2_TYPELESS => BlockCompression.BlockCompressionType.BC2,
-                DXGI_FORMAT.DXGI_FORMAT_BC3_UNORM or DXGI_FORMAT.DXGI_FORMAT_BC3_UNORM_SRGB or DXGI_FORMAT.DXGI_FORMAT_BC3_TYPELESS => BlockCompression.BlockCompressionType.BC3,
-                DXGI_FORMAT.DXGI_FORMAT_BC4_UNORM or DXGI_FORMAT.DXGI_FORMAT_BC4_TYPELESS or DXGI_FORMAT.DXGI_FORMAT_BC4_SNORM => BlockCompression.BlockCompressionType.BC4,
-                DXGI_FORMAT.DXGI_FORMAT_BC5_UNORM or DXGI_FORMAT.DXGI_FORMAT_BC5_TYPELESS or DXGI_FORMAT.DXGI_FORMAT_BC5_SNORM => BlockCompression.BlockCompressionType.BC5,
-                _ => BlockCompression.BlockCompressionType.BC7
-            };
-            // The decoder works on whole 4×4 blocks.
-            int bw = Math.Max(4, (w + 3) / 4 * 4), bh = Math.Max(4, (h + 3) / 4 * 4);
-            byte[] raw = [];
-            if (!BlockCompression.DecodeBC(data, ref raw, (uint)bw, (uint)bh, type)) throw new InvalidDataException("Block decompression failed.");
-            int channels = raw.Length / (bw * bh);
-            for (int y = 0; y < h; y++)
-                for (int x = 0; x < w; x++)
-                {
-                    int s = (y * bw + x) * channels, d = (y * w + x) * 4;
-                    byte r = raw[s], g = channels > 1 ? raw[s + 1] : r, b = channels > 2 ? raw[s + 2] : r;
-                    rgba[d] = r; rgba[d + 1] = g; rgba[d + 2] = b; rgba[d + 3] = 255;
-                }
-        }
-        else if (format == DXGI_FORMAT.DXGI_FORMAT_R8_UNORM) for (int i = 0; i < w * h; i++) { rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = data[i]; rgba[i * 4 + 3] = 255; }
-        else if (format is DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM or DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)
-            for (int i = 0; i < w * h; i++) { rgba[i * 4] = data[i * 4 + 2]; rgba[i * 4 + 1] = data[i * 4 + 1]; rgba[i * 4 + 2] = data[i * 4]; rgba[i * 4 + 3] = data[i * 4 + 3]; }
-        else data.AsSpan(0, rgba.Length).CopyTo(rgba);
-        return rgba;
-    }
+    // BlockDecode decodes every block format with BCnEncoder: WolvenKit's BlockCompression.DecodeBC decodes BC4 only,
+    // so each multilayer layer's BC1, BC3, BC5 or BC7 colour texture failed and the layer was baked without it.
+    private static byte[] DecodePixels(DXGI_FORMAT format, int w, int h, byte[] data) => BlockDecode.DecodePixels(format, w, h, data);
 
     private static (bool Block, int Bytes) Layout(DXGI_FORMAT format) => format switch
     {

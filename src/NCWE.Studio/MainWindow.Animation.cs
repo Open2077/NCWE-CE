@@ -18,7 +18,7 @@ public sealed partial class MainWindow
     private void OnModeAnimation(object sender, RoutedEventArgs e) { if (!SetAnimationOpen(true)) UpdateModeButton(); }
 
     // The title bar names the mode open; its menu ticks it.
-    private void UpdateModeButton()
+    internal void UpdateModeButton()
     {
         bool vfx = VfxOpen, anim = AnimationOpen;
         ModeText.Text = vfx ? Loc.T("VFX") : anim ? Loc.T("Animation") : Loc.T("World");

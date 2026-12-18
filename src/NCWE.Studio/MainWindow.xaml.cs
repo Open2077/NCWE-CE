@@ -18,14 +18,15 @@ namespace NCWE.Studio;
 
 public sealed partial class MainWindow : Window
 {
-    private readonly StudioSettings _settings = StudioSettings.Load();
+    internal readonly StudioSettings _settings = StudioSettings.Load();
     private readonly nint _hwnd;
-    private ViewportController? _viewport;
-    private StudioSession? Session => _viewport?.Session;
+    internal ViewportController? _viewport;
+    internal StudioSession? Session => _viewport?.Session;
     private double _nextUiUpdate;
-    private bool _closing, _closeReady, _updatingToolbar;
+    internal bool _closing;
+    private bool _closeReady, _updatingToolbar;
     private string? _detectedGame;
-    private Automation? _automation;
+    internal Automation? _automation;
 
     public MainWindow()
     {
@@ -73,6 +74,14 @@ public sealed partial class MainWindow : Window
         // first layout passes are narrower: clamping the current place would keep the squeezed one).
         ToolbarCanvas.SizeChanged += (_, _) => { if (!_toolbarDragging) PositionToolbar(); };
         ToolBox.SizeChanged += (_, _) => { if (!_toolbarDragging) PositionToolbar(); };
+        // The render options menu and Studio's toolbar, docks and panels.
+        RenderMenu.Attach(this);
+        // A click on the Outliner's empty space lets go of the active folder.
+        OutlinerFix.Attach(this);
+        // The Spline tool's button.
+        SplineHooks.Attach(this);
+        // The safeguard on the game's volumes: NCWE.Core's edit check.
+        VolumeGuard.Attach(this);
     }
 
     private void StartViewport()
@@ -321,7 +330,7 @@ public sealed partial class MainWindow : Window
 
     // --- Keyboard ------------------------------------------------------------------------
 
-    private bool IsTextInputFocused() => IsTextInput(FocusManager.GetFocusedElement(Root.XamlRoot));
+    internal bool IsTextInputFocused() => IsTextInput(FocusManager.GetFocusedElement(Root.XamlRoot));
     private static bool IsTextInput(object? focused) => focused is TextBox or NumberBox or PasswordBox or AutoSuggestBox or RichEditBox
         || (focused is FrameworkElement { Parent: NumberBox });
     private bool InThisWindow(DependencyObject? element) => element is UIElement { XamlRoot: { } root } && Equals(root, Root.XamlRoot);
@@ -331,6 +340,18 @@ public sealed partial class MainWindow : Window
 
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        // Any input draws the next frames (the still-frame gate).
+        D3DRenderer.NoteInput();
+        // The Spline tool's keys, before every other key.
+        if (SplineHooks.Key(this, e)) return;
+        // E starts the gap fill gesture, and its keys while it runs.
+        if (GapFillHooks.Key(this, e)) return;
+        // Enter and Esc while the Repeat ghosts show.
+        if (RepeatHooks.Key(this, e)) return;
+        // Alt+digit view modes, the material sheet's and the Library dock's keys.
+        if (RenderMenu.HandleKey(e)) return;
+        // M opens the folder list; the default keys Tab and M.
+        if (ViewportMenus.Key(this, e)) return;
         // Let the panel chooser handle arrows, typing and Escape without running editor shortcuts.
         if (SidebarTabs.IsDropDownOpen || SidebarTabs.FocusState != FocusState.Unfocused) return;
         // The studios have their own keys (VfxWorkspace.OnKeys, AnimWorkspace.OnKeys); the world's wait.
@@ -445,7 +466,7 @@ public sealed partial class MainWindow : Window
     }
 
     // Configurable shortcuts (Help > Keyboard shortcuts); keypad digits mirror the number row.
-    private string? ActionFor(VirtualKey key)
+    internal string? ActionFor(VirtualKey key)
     {
         string name = key is >= VirtualKey.NumberPad0 and <= VirtualKey.NumberPad9 ? "Number" + (key - VirtualKey.NumberPad0) : key.ToString();
         foreach (var (action, _, _) in StudioSettings.DefaultShortcuts)
@@ -510,7 +531,7 @@ public sealed partial class MainWindow : Window
 
     private double _fieldOfViewToastUntil;
 
-    private void SetFieldOfView(float degrees)
+    internal void SetFieldOfView(float degrees)
     {
         if (_viewport is not { } v) return;
         v.Session.Camera.FieldOfView = degrees;
@@ -540,13 +561,13 @@ public sealed partial class MainWindow : Window
         _viewport.FlySpeed = SliderToSpeed(e.NewValue);
     }
 
-    private void OnSpaceToggle(object sender, RoutedEventArgs e)
+    internal void OnSpaceToggle(object sender, RoutedEventArgs e)
     {
         if (_viewport is null) return;
         _viewport.LocalSpace = LocalSpaceButton.IsChecked != true; SpaceLabel.Text = _viewport.LocalSpace ? Loc.T("Local") : Loc.T("World"); SaveSettings();
     }
 
-    private void OnSnapToggle(object sender, RoutedEventArgs e) { if (_viewport is null) return; _viewport.Snap = SnapButton.IsChecked == true; SaveSettings(); }
+    internal void OnSnapToggle(object sender, RoutedEventArgs e) { if (_viewport is null) return; _viewport.Snap = SnapButton.IsChecked == true; SaveSettings(); }
 
     private void OnDistanceChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -556,29 +577,29 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnWireframeToggle(object sender, RoutedEventArgs e) { if (_viewport is null) return; _viewport.Renderer.Wireframe = WireframeButton.IsChecked == true; WireframeMenu.IsChecked = _viewport.Renderer.Wireframe; }
-    private void OnWireframeMenu(object sender, RoutedEventArgs e) { if (_viewport is null) return; _viewport.Renderer.Wireframe = WireframeMenu.IsChecked; WireframeButton.IsChecked = WireframeMenu.IsChecked; }
+    internal void OnWireframeMenu(object sender, RoutedEventArgs e) { if (_viewport is null) return; _viewport.Renderer.Wireframe = WireframeMenu.IsChecked; WireframeButton.IsChecked = WireframeMenu.IsChecked; }
     private void OnAtmosphereToggle(object sender, RoutedEventArgs e) { if (_viewport is null) return; _viewport.Renderer.Atmosphere = AtmosphereButton.IsChecked == true; AtmosphereMenu.IsChecked = _viewport.Renderer.Atmosphere; SaveSettings(); }
-    private void OnAtmosphereMenu(object sender, RoutedEventArgs e) { if (_viewport is null) return; _viewport.Renderer.Atmosphere = AtmosphereMenu.IsChecked; AtmosphereButton.IsChecked = AtmosphereMenu.IsChecked; SaveSettings(); }
-    private void OnShadingMenu(object sender, RoutedEventArgs e)
+    internal void OnAtmosphereMenu(object sender, RoutedEventArgs e) { if (_viewport is null) return; _viewport.Renderer.Atmosphere = AtmosphereMenu.IsChecked; AtmosphereButton.IsChecked = AtmosphereMenu.IsChecked; SaveSettings(); }
+    internal void OnShadingMenu(object sender, RoutedEventArgs e)
     {
         if (_viewport is null || sender is not FrameworkElement { Tag: string tag } || !Enum.TryParse<SceneShading>(tag, out var shading)) return;
         _viewport.Renderer.Shading = shading; SaveSettings(); SyncMaterialsChrome();
     }
     private void OnNightMenu(object sender, RoutedEventArgs e) => SetNight(NightMenu.IsChecked);
-    private void OnGameFacesMenu(object sender, RoutedEventArgs e) { if (_viewport is null) return; _viewport.Renderer.GameFaces = GameFacesMenu.IsChecked; SaveSettings(); }
+    internal void OnGameFacesMenu(object sender, RoutedEventArgs e) { if (_viewport is null) return; _viewport.Renderer.GameFaces = GameFacesMenu.IsChecked; SaveSettings(); }
     private void OnNightSwitch(object sender, RoutedEventArgs e) => SetNight(NightSwitch.IsOn);
-    private void SetNight(bool on)
+    internal void SetNight(bool on)
     {
         if (_viewport is null) return;
         _viewport.Renderer.NightPreview = on;
         if (NightMenu.IsChecked != on) NightMenu.IsChecked = on;
         if (NightSwitch.IsOn != on) NightSwitch.IsOn = on;
     }
-    private void OnSurfacesMenu(object sender, RoutedEventArgs e) { if (_viewport is not null) _viewport.Renderer.ShowSurfaces = SurfacesMenu.IsChecked; }
-    private void OnDecalsMenu(object sender, RoutedEventArgs e) { if (_viewport is null) return; _viewport.Renderer.ShowDecals = DecalsMenu.IsChecked; SaveSettings(); }
+    internal void OnSurfacesMenu(object sender, RoutedEventArgs e) { if (_viewport is not null) _viewport.Renderer.ShowSurfaces = SurfacesMenu.IsChecked; }
+    internal void OnDecalsMenu(object sender, RoutedEventArgs e) { if (_viewport is null) return; _viewport.Renderer.ShowDecals = DecalsMenu.IsChecked; SaveSettings(); }
     private void OnPlaceholderMenu(object sender, RoutedEventArgs e) { if (Session is not null) Session.ShowPlaceholders = PlaceholderMenu.IsChecked; }
     private void OnSelectionBoundsMenu(object sender, RoutedEventArgs e) { if (Session is not null) Session.ShowSelectionBounds = SelectionBoundsMenu.IsChecked; }
-    private void OnPreflightMenu(object sender, RoutedEventArgs e)
+    internal void OnPreflightMenu(object sender, RoutedEventArgs e)
     {
         if (Session is not { } s) return;
         s.Settings.Preflight = PreflightMenu.IsChecked; s.Settings.Save();
@@ -622,8 +643,8 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnCollisionMenu(object sender, RoutedEventArgs e) { if (Session is not null) Session.ShowCollision = CollisionMenu.IsChecked; }
-    private void OnMarkersMenu(object sender, RoutedEventArgs e) { if (Session is not null) { Session.ShowMarkers = MarkersMenu.IsChecked; _settings.Save(); } }
-    private void OnDoorIconsMenu(object sender, RoutedEventArgs e) { if (Session is not null) { Session.ShowDoorIcons = DoorIconsMenu.IsChecked; _settings.Save(); } }
+    internal void OnMarkersMenu(object sender, RoutedEventArgs e) { if (Session is not null) { Session.ShowMarkers = MarkersMenu.IsChecked; _settings.Save(); } }
+    internal void OnDoorIconsMenu(object sender, RoutedEventArgs e) { if (Session is not null) { Session.ShowDoorIcons = DoorIconsMenu.IsChecked; _settings.Save(); } }
 
     private void OnIconRangeMenu(object sender, RoutedEventArgs e)
     {
@@ -688,7 +709,7 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    private void PositionToolbar()
+    internal void PositionToolbar()
     {
         FloatingToolbar.UpdateLayout();
         double x = double.IsNaN(_settings.ToolbarX) ? (ToolbarCanvas.ActualWidth - FloatingToolbar.ActualWidth) / 2 : _settings.ToolbarX;
@@ -705,7 +726,7 @@ public sealed partial class MainWindow : Window
     }
 
     // Beside the toolbox (top left) the toolbar starts right of it; below it, anywhere.
-    private double ToolbarMinimumX(double y)
+    internal double ToolbarMinimumX(double y)
     {
         if (ToolBox.ActualWidth <= 0) return 6;
         var origin = ToolBox.TransformToVisual(ToolbarCanvas).TransformPoint(new(0, 0));
@@ -713,7 +734,7 @@ public sealed partial class MainWindow : Window
         return beside ? origin.X + ToolBox.ActualWidth + 6 : 6;
     }
 
-    private void OnResetToolbar(object sender, RoutedEventArgs e) { _settings.ToolbarX = double.NaN; _settings.ToolbarY = 14; PositionToolbar(); _settings.Save(); }
+    internal void OnResetToolbar(object sender, RoutedEventArgs e) { _settings.ToolbarX = double.NaN; _settings.ToolbarY = 14; PositionToolbar(); _settings.Save(); }
 
     // Horizontal or vertical: the grip's menu, a double-click on the grip, or Window ▸ Vertical floating toolbar.
     private void OnToolbarOrientation(object sender, RoutedEventArgs e) => SetToolbarVertical(sender is FrameworkElement { Tag: "Vertical" });

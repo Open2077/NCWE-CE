@@ -23,35 +23,13 @@ internal static partial class PrefabLibrary
 
     [GeneratedRegex(@"[^\w\- ]")] private static partial Regex Unsafe();
 
-    public static string PathOf(string name)
-    {
-        string safe = Unsafe().Replace(name.Trim(), "_").Trim();
-        if (safe.Length == 0) throw new InvalidOperationException("A prefab needs a name.");
-        return System.IO.Path.Combine(Directory, safe + ".ncwe-prefab.json");
-    }
+    // Subfolders of the prefab library: "Folder / Name" names a subfolder (PrefabFolders).
+    public static string PathOf(string name) => PrefabFolders.PathOf(name);
 
     public static string ThumbnailOf(string path) => path[..^".json".Length] + ".png";
 
-    public static IReadOnlyList<Entry> List()
-    {
-        var result = new List<Entry>();
-        if (!System.IO.Directory.Exists(Directory)) return result;
-        foreach (var path in System.IO.Directory.EnumerateFiles(Directory, "*.ncwe-prefab.json"))
-        {
-            try
-            {
-                var file = JsonNode.Parse(File.ReadAllText(path))!;
-                var items = file["prefab"]?["Items"]?.AsArray();
-                var kinds = items?.GroupBy(i => i?["Kind"]?.GetValue<string>() ?? "?").Select(g => $"{g.Count()} {g.Key}{(g.Count() == 1 ? "" : g.Key == "mesh" ? "es" : "s")}");
-                DateTimeOffset.TryParse(file["saved"]?.GetValue<string>(), out var saved);
-                string thumbnail = ThumbnailOf(path);
-                result.Add(new(file["name"]?.GetValue<string>() ?? System.IO.Path.GetFileName(path), file["description"]?.GetValue<string>() ?? "", saved,
-                    items?.Count ?? 0, path, File.Exists(thumbnail) ? thumbnail : null, kinds is null ? "" : string.Join(" · ", kinds)));
-            }
-            catch (Exception ex) when (ex is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException) { }
-        }
-        return result.OrderByDescending(e => e.Saved).ToList();
-    }
+    // The open folder of the library (folder tiles first), or every folder while the search box holds text (PrefabFolders).
+    public static IReadOnlyList<Entry> List() => PrefabFolders.List();
 
     public static StudioSession.Prefab Load(string path)
     {
@@ -76,24 +54,12 @@ internal static partial class PrefabLibrary
 
     public static void Delete(string path)
     {
+        // A folder tile deletes its folder when it is empty.
+        if (PrefabFolders.Delete(path)) return;
         File.Delete(path);
         if (File.Exists(ThumbnailOf(path))) File.Delete(ThumbnailOf(path));
     }
 
-    public static string Rename(string path, string name)
-    {
-        var file = JsonNode.Parse(File.ReadAllText(path)) ?? throw new InvalidDataException("Empty prefab file.");
-        string target = PathOf(name);
-        if (!string.Equals(target, path, StringComparison.OrdinalIgnoreCase) && File.Exists(target)) throw new InvalidOperationException("A prefab already has this name.");
-        file["name"] = name.Trim();
-        if (file["prefab"] is JsonObject prefab) prefab["Name"] = name.Trim();
-        File.WriteAllText(target + ".tmp", file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-        File.Move(target + ".tmp", target, true);
-        if (!string.Equals(target, path, StringComparison.OrdinalIgnoreCase))
-        {
-            if (File.Exists(ThumbnailOf(path))) File.Move(ThumbnailOf(path), ThumbnailOf(target), true);
-            File.Delete(path);
-        }
-        return target;
-    }
+    // A prefab stays in its folder unless the new name gives another; a folder tile renames its folder (PrefabFolders).
+    public static string Rename(string path, string name) => PrefabFolders.Rename(path, name);
 }

@@ -115,12 +115,16 @@ public sealed partial class MainWindow
 
     private async void OnNewProject(object sender, RoutedEventArgs e)
     {
+        // The Assets mode's scratch document refuses project actions.
+        if (!RenderMenu.AssetsAllowsProjectAction(nameof(OnNewProject))) return;
         if (Session is null || !await ConfirmDiscardChanges()) return;
         Session.NewProject(); UpdateProjectPanel(); _entitiesDirty = true;
     }
 
-    private async void OnOpenProject(object sender, RoutedEventArgs e)
+    internal async void OnOpenProject(object sender, RoutedEventArgs e)
     {
+        // The Assets mode's scratch document refuses project actions.
+        if (!RenderMenu.AssetsAllowsProjectAction(nameof(OnOpenProject))) return;
         if (Session is not { } s || !await ConfirmDiscardChanges()) return;
         if (await PickFile(PickerLocationId.DocumentsLibrary, [".json"]) is not { } file) return;
         await s.OpenProjectAsync(file); UpdateProjectPanel(); _entitiesDirty = true;
@@ -128,6 +132,8 @@ public sealed partial class MainWindow
 
     private async void OnSaveProject(object sender, RoutedEventArgs e)
     {
+        // The Assets mode's scratch document refuses project actions.
+        if (!RenderMenu.AssetsAllowsProjectAction(nameof(OnSaveProject))) return;
         if (Session is not { } s) return;
         // A shared world: its session goes into the world. A world from the cloud with no file here:
         // a new version there.
@@ -138,9 +144,14 @@ public sealed partial class MainWindow
         UpdateProjectPanel();
     }
 
-    private async void OnSaveProjectAs(object sender, RoutedEventArgs e) => await SaveAs();
+    private async void OnSaveProjectAs(object sender, RoutedEventArgs e)
+    {
+        // The Assets mode's scratch document refuses project actions.
+        if (!RenderMenu.AssetsAllowsProjectAction(nameof(OnSaveProjectAs))) return;
+        await SaveAs();
+    }
 
-    private async Task SaveAs()
+    internal async Task SaveAs()
     {
         if (Session is not { } s) return;
         if (await PickSaveFile(PickerLocationId.DocumentsLibrary, s.Document.Project.Name + ".ncwe", Loc.T("NCWE world project"), [".json"]) is not { } file) return;
@@ -153,6 +164,8 @@ public sealed partial class MainWindow
 
     private async void OnExport(object sender, RoutedEventArgs e)
     {
+        // The Assets mode's scratch document refuses project actions.
+        if (!RenderMenu.AssetsAllowsProjectAction(nameof(OnExport))) return;
         if (Session is null) return;
         if (await PickFolder(PickerLocationId.DocumentsLibrary) is not { } folder) return;
         await ExportWithWindow(folder);
@@ -162,6 +175,8 @@ public sealed partial class MainWindow
     // <server>\resources\assets\maps\ncwe_local, remembered per project.
     private async void OnExportOpen77(object sender, RoutedEventArgs e)
     {
+        // The Assets mode's scratch document refuses project actions.
+        if (!RenderMenu.AssetsAllowsProjectAction(nameof(OnExportOpen77))) return;
         if (Session is not { } s) return;
         string? folder = s.Open77ResourceFolder is { } known && Directory.Exists(known) ? known : null;
         if (folder is not null)
@@ -225,6 +240,8 @@ public sealed partial class MainWindow
 
     private async void OnExportWorldBuilder(object sender, RoutedEventArgs e)
     {
+        // The Assets mode's scratch document refuses project actions.
+        if (!RenderMenu.AssetsAllowsProjectAction(nameof(OnExportWorldBuilder))) return;
         if (Session is not { } s) return;
         if (await PickFolder(PickerLocationId.DocumentsLibrary) is not { } folder || s.ExportWorldBuilder(folder) is not { } report) return;
         await new ContentDialog
@@ -241,7 +258,12 @@ public sealed partial class MainWindow
         if (Session?.LastExportDirectory is { } folder) Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
     }
 
-    private async void OnInstall(object sender, RoutedEventArgs e) => await InstallLastExport();
+    private async void OnInstall(object sender, RoutedEventArgs e)
+    {
+        // The Assets mode's scratch document refuses project actions.
+        if (!RenderMenu.AssetsAllowsProjectAction(nameof(OnInstall))) return;
+        await InstallLastExport();
+    }
 
     private async Task InstallLastExport()
     {

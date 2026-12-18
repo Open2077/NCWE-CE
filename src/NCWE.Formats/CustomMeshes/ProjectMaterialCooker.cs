@@ -11,6 +11,7 @@ public static class ProjectMaterialCooker
 
     public static IReadOnlyList<CookedFile> Cook(Guid project, ProjectMaterial material, MaterialStore? store, CancellationToken cancellation = default)
     {
+        material = MaterialBases.ForExport(material);
         var files = new List<CookedFile>();
         foreach (var texture in MaterialInstances.OwnTextures(material.Material))
         {

@@ -123,18 +123,18 @@ public sealed partial class D3DRenderer : IDisposable
             _factory.MakeWindowAssociation(window, WindowAssociationFlags.IgnoreAltEnter);
         }
         else _swap = _factory.CreateSwapChainForComposition(Device, description);
-        var vs = Compiler.Compile(Shader, "VS", "NCWE.Clay", "vs_5_0");
-        var ps = Compiler.Compile(Shader, "PS", "NCWE.Clay", "ps_5_0");
+        var vs = ShaderCache.Compile(Shader, "VS", "NCWE.Clay", "vs_5_0");
+        var ps = ShaderCache.Compile(Shader, "PS", "NCWE.Clay", "ps_5_0");
         _vs = Device.CreateVertexShader(vs.Span); _ps = Device.CreatePixelShader(ps.Span);
-        var skyVs = Compiler.Compile(SkyShader, "VS", "NCWE.Sky", "vs_5_0");
-        var skyPs = Compiler.Compile(SkyShader, "PS", "NCWE.Sky", "ps_5_0");
+        var skyVs = ShaderCache.Compile(SkyShader, "VS", "NCWE.Sky", "vs_5_0");
+        var skyPs = ShaderCache.Compile(SkyShader, "PS", "NCWE.Sky", "ps_5_0");
         _skyVs = Device.CreateVertexShader(skyVs.Span); _skyPs = Device.CreatePixelShader(skyPs.Span);
         _layout = Device.CreateInputLayout([new("POSITION",0,Format.R32G32B32_Float,0,0), new("NORMAL",0,Format.R32G32B32_Float,12,0)],vs.Span);
         _constants = Device.CreateBuffer((uint)Marshal.SizeOf<Constants>(), BindFlags.ConstantBuffer);
         _lighting = Device.CreateBuffer((uint)Marshal.SizeOf<Lighting>(), BindFlags.ConstantBuffer);
         bool msaa = SampleCount > 1;
         _rasterizer = Device.CreateRasterizerState(new RasterizerDescription { FillMode=FillMode.Solid, CullMode=CullMode.None, DepthClipEnable=true, MultisampleEnable=msaa });
-        _wireframe = Device.CreateRasterizerState(new RasterizerDescription { FillMode=FillMode.Wireframe, CullMode=CullMode.None, DepthClipEnable=true, AntialiasedLineEnable=msaa });
+        _wireframe = Device.CreateRasterizerState(new RasterizerDescription { FillMode=FillMode.Wireframe, CullMode=CullMode.None, DepthClipEnable=true, MultisampleEnable=msaa });
         _cullBack = Device.CreateRasterizerState(new RasterizerDescription { FillMode=FillMode.Solid, CullMode=CullMode.Back, FrontCounterClockwise=FrontCounterClockwise, DepthClipEnable=true, MultisampleEnable=msaa });
         _cullMirrored = Device.CreateRasterizerState(new RasterizerDescription { FillMode=FillMode.Solid, CullMode=CullMode.Front, FrontCounterClockwise=FrontCounterClockwise, DepthClipEnable=true, MultisampleEnable=msaa });
         // What is drawn also writes its stencil reference (0, or GroundStencil).
@@ -224,7 +224,10 @@ public sealed partial class D3DRenderer : IDisposable
 
     public void RenderScene(SceneCamera camera,uint lod,bool[] visible)
     {
-        if(_sceneView is null) return;
+        UploadStudioParams();
+        if(_sceneView is null || SkipStillFrame(camera, lod, visible)) return;
+        WriteStudioParams();
+        BeginSceneTimer();
         Context.ClearState();
         Context.OMSetRenderTargets(_sceneView,_depthView);
         Context.ClearRenderTargetView(_sceneView,new Color4(.047f,.063f,.085f,1));
@@ -235,12 +238,17 @@ public sealed partial class D3DRenderer : IDisposable
             var frame = camera.GetFrame((float)SceneWidth / SceneHeight, CameraRelative);
             UpdateLighting(frame, Atmosphere);
             UploadPreviewLights(frame);
+            PrepareReflections(frame);
+            PrepareGlobalIllumination(frame);
             // Game materials reflect the sky: it is drawn behind them even without the atmosphere.
-            if (Atmosphere || GameMaterials) DrawSky();
+            if (TransparentCapture) Context.ClearRenderTargetView(_sceneView, new Color4(0, 0, 0, 0));
+            else if (GameWorldOff) DrawBackground();
+            else if (Atmosphere || GameMaterials) DrawSky();
             BeginGeometry();
             RenderWorld(frame);
+            DrawAssetsStage(frame);
             DrawPuppets(frame);
-            DrawLines(frame);
+            if (!TransparentCapture) DrawLines(frame);
         }
         else
         {
@@ -280,6 +288,11 @@ public sealed partial class D3DRenderer : IDisposable
             if (Puppets.Count > 0) DrawLines(puppetFrame);
         }
         if (_multisampled is not null) Context.ResolveSubresource(_scene!, 0, _multisampled, 0, Format.B8G8R8A8_UNorm);
+        CaptureKeptFrame();
+        MeasureExposure();
+        DrawBloom();
+        FinishCapture();
+        EndSceneTimer();
     }
 
     private void BeginGeometry()
@@ -288,7 +301,7 @@ public sealed partial class D3DRenderer : IDisposable
         Context.OMSetDepthStencilState(_depthState);
         Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList); Context.IASetInputLayout(_layout);
         Context.VSSetShader(_vs); Context.PSSetShader(_ps); Context.VSSetConstantBuffer(0,_constants);
-        Context.PSSetConstantBuffer(1,_lighting); Context.PSSetShaderResource(3,_previewLightView);
+        Context.PSSetConstantBuffer(1,_lighting); Context.PSSetShaderResource(3,_previewLightView); BindStudioResources(Context);
     }
 
     private void UpdateLighting(CameraFrame frame, bool atmosphere)
@@ -299,10 +312,11 @@ public sealed partial class D3DRenderer : IDisposable
         {
             InverseViewProjection = inverseViewProjection,
             EyeFog = new(inverseView.Translation, atmosphere ? 1f / Math.Max(FogDistance, 1) : 0),
-            Sun = new(Vector3.Transform(Vector3.Normalize(new(.45f, .78f, .42f)), Quaternion.CreateFromAxisAngle(Vector3.UnitY, _sunYaw)), Shading == SceneShading.Tinted ? 1 : 0),
-            Horizon = new(.62f, .66f, .72f, 1), Zenith = new(.20f, .31f, .47f, 1), Ground = new(.20f, .19f, .19f, 1),
+            Sun = new(Vector3.Transform(SunDirection(Vector3.Normalize(new(.45f, .78f, .42f))), Quaternion.CreateFromAxisAngle(Vector3.UnitY, _sunYaw)), Shading == SceneShading.Tinted ? 1 : 0),
+            Horizon = SkyHorizon(new(.62f, .66f, .72f, 1)), Zenith = SkyZenith(new(.20f, .31f, .47f, 1)), Ground = SkyGround(new(.20f, .19f, .19f, 1)),
             // z: the draw distance (0: none), which the pixel stages cut at (ClipFarFunction).
-            LightInfo = new(_previewCount, NightPreview && _worldInstances is not null ? 1 : 0, Math.Max(0, DrawDistance), 0)
+            LightInfo = new(_previewCount, LightsOnly && _worldInstances is not null ? 1 : 0, Math.Max(0, DrawDistance),
+                ChannelDebug ? -(float)Math.Max(ChannelVolumeCount, 1) : ChannelVolumeCount)
         };
         // Night preview: a dark sky, so placed lights read as they do after dusk.
         if (lighting.LightInfo.Y > .5f) { lighting.Horizon = new(.035f, .04f, .06f, 1); lighting.Zenith = new(.01f, .013f, .025f, 1); lighting.Ground = new(.02f, .02f, .025f, 1); }
@@ -371,7 +385,7 @@ public sealed partial class D3DRenderer : IDisposable
         SceneTexture?.Dispose(); _sceneView?.Dispose(); _scene?.Dispose(); _multisampled?.Dispose(); _depthView?.Dispose(); _depthRead?.Dispose(); _depthSource?.Dispose(); _stencilSource?.Dispose(); _depth?.Dispose();
         _constants.Dispose(); _lighting.Dispose(); _vs.Dispose(); _ps.Dispose(); _skyVs.Dispose(); _skyPs.Dispose(); _layout.Dispose();
         _rasterizer.Dispose(); _wireframe.Dispose(); _cullBack.Dispose(); _cullMirrored.Dispose(); _depthState.Dispose(); _skyDepth.Dispose();
-        _instanceVs.Dispose(); _instanceLayout.Dispose(); _instanceFrame.Dispose(); _partColor?.Dispose(); DisposeLines(); DisposeSurfaces(); DisposeMaterials(); DisposeDecals(); DisposeParticles(); DisposeLightGradients(); DisposeBall();
+        _instanceVs.Dispose(); _instanceLayout.Dispose(); _instanceFrame.Dispose(); _partColor?.Dispose(); DisposeLines(); DisposeSurfaces(); DisposeMaterials(); DisposeDecals(); DisposeParticles(); DisposeLightGradients(); DisposeBall(); DisposePreview();
         _previewLightView.Dispose(); _previewLightBuffer.Dispose();
         _backView?.Dispose(); _back?.Dispose(); _swap.Dispose(); Context.Dispose(); Device.Dispose(); _factory.Dispose();
     }
@@ -400,21 +414,93 @@ public sealed partial class D3DRenderer : IDisposable
     cbuffer Lighting : register(b1) { row_major float4x4 InverseVP; float4 EyeFog; float4 Sun; float4 Horizon; float4 Zenith; float4 Ground; float4 LightInfo; };
     struct PreviewLight { float3 position; float radius; float3 color; float spot; float3 direction; float cosOuter; float cosInner; float3 pad; };
     StructuredBuffer<PreviewLight> PreviewLights : register(t3);
+    // Light channels (Lights/LightChannels.cs): the volumes near the camera, LightInfo.w of them.
+    struct ChannelVolume { float4 i0, i1, i2, rect, height, poly; };
+    StructuredBuffer<ChannelVolume> ChannelVolumes : register(t120);
+    // A volume whose outline is not its rectangle: poly = (first point, count) in ChannelPoints, even-odd rule.
+    StructuredBuffer<float2> ChannelPoints : register(t119);
+    bool ChannelPolygon(float2 q, float4 poly) {
+      bool inside = false; uint first = (uint)poly.x, count = (uint)poly.y;
+      for (uint i = 0, j = count - 1; i < count; j = i++) { float2 a = ChannelPoints[first + i], b = ChannelPoints[first + j];
+        if ((a.y > q.y) != (b.y > q.y) && q.x < (b.x - a.x)*(q.y - a.y)/(b.y - a.y) + a.x) inside = !inside; }
+      return inside;
+    }
+    uint PixelChannels(float3 p) {
+      uint c = 0; uint n = (uint)abs(LightInfo.w);
+      for (uint k = 0; k < n; k++) {
+        ChannelVolume v = ChannelVolumes[k];
+        float3 q = float3(dot(p, v.i0.xyz) + v.i0.w, dot(p, v.i1.xyz) + v.i1.w, dot(p, v.i2.xyz) + v.i2.w);
+        if (q.x >= v.rect.x && q.x <= v.rect.y && q.y >= v.rect.z && q.y <= v.rect.w && q.z >= v.height.x && q.z <= v.height.y && (v.poly.y < 3 || ChannelPolygon(q.xy, v.poly))) c |= (uint)v.height.z;
+      }
+      return c == 0 ? 256u : c;
+    }
+    uint LightChannelOf(PreviewLight l) { uint c = (uint)l.pad.x; return c == 0 ? 256u : c; }
+    // Shadows (Shadows/ShadowMaps.cs): pad.z = cube slot + 1, faces drawn left-handed, depth 0..1, near 0.05, far the radius.
+    TextureCubeArray<float> ShadowMaps : register(t121);
+    SamplerComparisonState ShadowCmp : register(s7);
+    float LightShadow(PreviewLight l, float3 p) {
+      if (l.pad.z < .5) return 1;
+      float3 v = p - l.position; float z = max(abs(v.x), max(abs(v.y), abs(v.z)));
+      float n = .05, f = max(l.radius, .2);
+      float depth = f/(f - n) - f*n/((f - n)*max(z, n));
+      return ShadowMaps.SampleCmpLevelZero(ShadowCmp, float4(v, l.pad.z - 1), depth);
+    }
+    // Light grid (Lights/LightGrid.cs): the lights of the pixel's cell, or all of them outside the grid.
+    StructuredBuffer<uint2> LightCells : register(t122);
+    StructuredBuffer<float4> LightGrid : register(t123);
+    StructuredBuffer<uint> LightIndex : register(t124);
+    // Studio values (GameRender/StudioParams.cs): x the selection tint, y 1 when set.
+    StructuredBuffer<float4> StudioParams : register(t126);
+    // Light shapes (Lights/LightShapes.cs): a = capsule half-axis and source radius, b = (linear, specular scale, set, diffuse).
+    struct LightShape { float4 a, b, c, d; };
+    StructuredBuffer<LightShape> LightShapes : register(t127);
+    float3 ShapeVector(uint li, float3 lp, float3 p) { LightShape s = LightShapes[li]; if (s.b.z < .5) return lp - p; float3 ax = s.a.xyz; float t = clamp(dot(p - lp, ax)/max(dot(ax, ax), 1e-6), -1, 1); return lp + ax*t - p; }
+    // Flicker (Lights/LightShapes.cs c.z, c.w): a triangle wave from 1 to 1 - strength, StudioParams[1] the clock.
+    float LightFlicker(LightShape s) { if (s.c.z <= 0 || StudioParams[1].y < .5) return 1; float p = max(floor(s.c.w)/1000, .01); float t = frac(StudioParams[1].x/p + frac(s.c.w)); return 1 - s.c.z*(1 - abs(1 - 2*t)); }
+    float Falloff(uint li, float d) { LightShape s = LightShapes[li]; float f = LightFlicker(s); if (s.b.z < .5) return f/(d*d + 1); return f*(s.b.x > .5 ? 1 : 1/(d*d + max(s.a.w*s.a.w, .0025))); }
+    float ShapeDiffuse(uint li) { LightShape s = LightShapes[li]; return s.b.z < .5 ? 1 : s.b.w; }
+    float ShapeSpecular(uint li) { LightShape s = LightShapes[li]; return s.b.z < .5 ? 1 : s.b.y; }
+    // A one-sided area light (c.y): cosine emission about its forward axis; L points to the light, unit length.
+    float Emission(uint li, PreviewLight l, float3 L) { LightShape s = LightShapes[li]; return (s.b.z > .5 && s.c.y > .5) ? saturate(dot(-L, l.direction)) : 1; }
+    // B4: the shadow averaged over 8 taps on a ring of c.x shadow texels around the pixel (512 px faces).
+    float LightShadowSoft(uint li, PreviewLight l, float3 p) {
+      if (l.pad.z < .5) return 1;
+      float k = LightShapes[li].b.z < .5 ? 1.5 : LightShapes[li].c.x;
+      if (k <= 0) return LightShadow(l, p);
+      float3 v = p - l.position; float len = length(v); float3 n = v/max(len, 1e-4);
+      float3 t1 = normalize(cross(n, abs(n.y) < .99 ? float3(0, 1, 0) : float3(1, 0, 0))); float3 t2 = cross(n, t1);
+      float r = len*k*(2.0/512); float s = 0;
+      [unroll] for (uint i = 0; i < 8; i++) { float a = i*.7853982; s += LightShadow(l, p + (t1*cos(a) + t2*sin(a))*r*((i & 1) ? 1 : .5)); }
+      return s/8;
+    }
+    float SelectionTint() { float4 p = StudioParams[0]; return p.y > .5 ? p.x : 1; }
+    float HologramStrength() { float4 p = StudioParams[0]; return p.y > .5 ? p.z : 1; }
+    float3 AmbientOr(float3 old) { return StudioParams[13].x > .5 ? StudioParams[12].xyz*StudioParams[12].w : old; }
+    uint2 LightCell(float3 p, uint count) {
+      float4 g0 = LightGrid[0], g1 = LightGrid[1];
+      int3 c = (int3)floor((p - g0.xyz)*g0.w);
+      if (g1.w < .5 || any(c < 0) || any(c >= (int3)g1.xyz)) return uint2(0, count);
+      return LightCells[(c.z*(int)g1.y + c.y)*(int)g1.x + c.x];
+    }
     """ + ClipFarFunction + """
     // Night preview: faint ambient plus the nearest placed and game lights (windowed inverse
     // square falloff within the radius, spot cones); positions are camera-relative.
     float3 NightLight(float3 albedo, float3 n, float3 worldPosition) {
-      float3 lit=albedo*(float3(.03,.035,.05)+saturate(n.y)*float3(.012,.014,.022));
+      float3 lit=albedo*AmbientOr(float3(.03,.035,.05)+saturate(n.y)*float3(.012,.014,.022));
       uint count=(uint)LightInfo.x;
-      for(uint i=0;i<count;i++) {
-        PreviewLight l=PreviewLights[i];
-        float3 L=l.position-worldPosition; float d=length(L);
+      uint pc=PixelChannels(worldPosition);
+      if(LightInfo.w<0) { float s=2; for(uint k=0;k<(uint)LightInfo.x;k++){ PreviewLight q=PreviewLights[k]; if(q.pad.z>.5 && length(q.position-worldPosition)<q.radius) s=min(s,LightShadow(q,worldPosition)); } return s>1.5?float3(.3,.3,.3):float3(1-s,s,0); }
+      uint2 lc=LightCell(worldPosition,count);
+      for(uint j=0;j<lc.y;j++) {
+        uint li=LightIndex[lc.x+j]; PreviewLight l=PreviewLights[li];
+        if((LightChannelOf(l)&pc)==0) continue;
+        float3 L=ShapeVector(li,l.position,worldPosition); float d=length(L);
         if(d>=l.radius) continue;
         L/=max(d,1e-3);
-        float w=saturate(1-pow(d/l.radius,4)); w*=w;
-        float cone=1;
+        float w=saturate(1-pow(d/l.radius,4)); w*=w; w*=LightShadowSoft(li,l,worldPosition);
+        float cone=Emission(li,l,L);
         if(l.spot>.5) cone=saturate((dot(-L,l.direction)-l.cosOuter)/max(l.cosInner-l.cosOuter,1e-3));
-        lit+=albedo*l.color*(w/(d*d+1))*(saturate(dot(n,L))*.85+.15)*cone;
+        float sheen=pow(saturate(dot(n,normalize(L-normalize(worldPosition)))),48)*.06*saturate(dot(n,L)); lit+=(albedo*(saturate(dot(n,L))*.85+.15)*ShapeDiffuse(li)+sheen*ShapeSpecular(li))*l.color*(w*Falloff(li,d))*cone;
       }
       // Exposure tone mapping: bright lights keep their hue instead of clipping to white.
       return 1-exp(-lit*1.4);
