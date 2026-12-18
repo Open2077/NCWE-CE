@@ -8,7 +8,8 @@ namespace NCWE.Studio.Session;
 
 // Interior zones (ElementKind.Interior): boxes that make the game take a place for an interior,
 // its sound, its air, its flag (InteriorSettings). They are drawn in the Interiors layer, where
-// clicks pick them alone, and whenever one is selected.
+// clicks pick them alone, and whenever one is selected. Plant clearings (StudioSession.PlantClearings)
+// are boxes of the same shape, drawn and picked with them.
 internal sealed partial class StudioSession
 {
     public static readonly Vector4 InteriorColor = new(.3f, .88f, .78f, 1);
@@ -77,16 +78,17 @@ internal sealed partial class StudioSession
         var eye = Coordinates.ViewToGame(Camera.Eye); float range2 = InteriorRange * InteriorRange;
         bool shown = InteriorsShown;
         bool fade = FadeUnselected && Layer == EditLayer.Interior && _selectionSet.Count > 0;
-        foreach (var zone in InteriorZones)
+        foreach (var zone in InteriorBoxes)
         {
             bool selected = _selectionSet.Contains(zone.Id);
             if (!selected && (!shown || !IsShown(zone.Id))) continue;
             var transform = selected && _previews is not null && _previews.TryGetValue(zone.Id, out var moved) ? moved : zone.Transform;
             if (!selected && Vector3.DistanceSquared(transform.Position, eye) > range2) continue;
             bool hover = Layer == EditLayer.Interior && _hoverShape == zone.Id && !selected;
-            var line = selected ? SelectedCollision : hover ? HoverOutline : Dimmed(InteriorColor, fade ? .35f : .95f);
+            var color = zone.Properties.Kind == ElementKind.PlantClearing ? PlantClearingColor : InteriorColor;
+            var line = selected ? SelectedCollision : hover ? HoverOutline : Dimmed(color, fade ? .35f : .95f);
             float alpha = selected ? SelectedAlpha * .6f : hover ? HoverAlpha * .6f : fade ? FadedAlpha : FillAlpha * .6f;
-            AddShape(_renderer.OverlayLines, _renderer.OverlayFills, InteriorBox, InteriorModel(transform), line, selected ? SelectedCollision : InteriorColor, alpha, eye);
+            AddShape(_renderer.OverlayLines, _renderer.OverlayFills, InteriorBox, InteriorModel(transform), line, selected ? SelectedCollision : color, alpha, eye);
         }
     }
 
@@ -99,7 +101,7 @@ internal sealed partial class StudioSession
         var origin = Coordinates.ViewToGame(ray.Origin + frame.Origin); var direction = Vector3.Normalize(Coordinates.ViewToGame(ray.Direction));
         float range2 = InteriorRange * InteriorRange;
         string? entered = null, around = null; float nearest = float.PositiveInfinity, smallest = float.PositiveInfinity;
-        foreach (var zone in InteriorZones)
+        foreach (var zone in InteriorBoxes)
         {
             if (!IsShown(zone.Id) || Vector3.DistanceSquared(zone.Transform.Position, origin) > range2) continue;
             if (!Matrix4x4.Invert(InteriorModel(zone.Transform), out var inverse)) continue;
@@ -126,7 +128,7 @@ internal sealed partial class StudioSession
     private List<string> InteriorsInRectangle(Vector2 min, Vector2 max, CameraFrame frame, Vector2 viewport)
     {
         var eye = Coordinates.ViewToGame(Camera.Eye); float range2 = InteriorRange * InteriorRange;
-        return InteriorZones.Where(z => IsShown(z.Id) && Vector3.DistanceSquared(z.Transform.Position, eye) <= range2
+        return InteriorBoxes.Where(z => IsShown(z.Id) && Vector3.DistanceSquared(z.Transform.Position, eye) <= range2
             && ProjectView(Coordinates.GameToView(Vector3.Transform(new Vector3(0, 0, .5f), z.Transform.GameMatrix)), frame, viewport) is { } s && s.X >= min.X && s.Y >= min.Y && s.X <= max.X && s.Y <= max.Y)
             .Select(z => z.Id).ToList();
     }

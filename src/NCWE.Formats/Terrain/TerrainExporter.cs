@@ -39,7 +39,8 @@ public static class TerrainExporter
 
     // shapes: the roads that shape the ground (RoadGround), applied over the edits.
     public static async Task<TerrainExport> BuildAsync(GameArchiveIndex index, Guid project, IReadOnlyDictionary<string, TerrainCellData> terrain,
-        IProgress<string>? progress = null, CancellationToken cancellation = default, IReadOnlyCollection<TerrainShape>? shapes = null)
+        IProgress<string>? progress = null, CancellationToken cancellation = default, IReadOnlyCollection<TerrainShape>? shapes = null,
+        IReadOnlyList<PlantClearings.Box>? clearings = null)
     {
         var source = new ArchiveTerrainSource(index);
         var sculptor = new TerrainSculptor(source);
@@ -88,7 +89,7 @@ public static class TerrainExporter
         int collisions = nodes.Count;
         // The plants on the edited ground follow it.
         progress?.Report("Terrain: plants on the edited ground...");
-        var plants = await FoliageAsync(index, project, sculptor, cells, cancellation);
+        var plants = await FoliageAsync(index, project, sculptor, cells, clearings, cancellation);
         if (plants.File is { } plantFile) files.Add(plantFile);
         nodes.AddRange(plants.Nodes); deletions.AddRange(plants.Deletions);
         return new(files, nodes, deletions, new(cells.Length, collisions, missing, sculpted, painted, cut, notes.ToArray())
@@ -360,18 +361,41 @@ public static class TerrainExporter
 
     public sealed record FoliageExport(CookedFile? File, IReadOnlyList<PreparedNode> Nodes, IReadOnlyList<ExtraNodeDeletion> Deletions, int Moved, int Removed);
 
+    // Plant clearings alone (no terrain edited): the plants inside them are left out, the same way.
+    public static async Task<TerrainExport> PlantsAsync(GameArchiveIndex index, Guid project, IReadOnlyList<PlantClearings.Box> clearings, CancellationToken cancellation = default)
+    {
+        var plants = await FoliageAsync(index, project, null, [], clearings, cancellation);
+        return new(plants.File is { } file ? [file] : [], plants.Nodes, plants.Deletions, new(0, 0, 0, 0, 0, 0, [])
+        {
+            PlantNodes = plants.Deletions.Count, PlantsMoved = plants.Moved, PlantsRemoved = plants.Removed
+        });
+    }
+
     // The game's plants standing on the edited ground follow it (TerrainFollow, as the editor draws
     // them): each plant node with a plant moved or in a hole is deleted from its sector (ArchiveXL)
     // and a copy added to the project's sectors, its stances in one compiled resource of the
     // project's (the game's shared resources stay untouched), its plants in holes left out.
-    public static async Task<FoliageExport> FoliageAsync(GameArchiveIndex index, Guid project, TerrainSculptor sculptor, IReadOnlyCollection<TerrainCell> cells,
-        CancellationToken cancellation = default)
+    // Plants inside a plant clearing are left out too, wherever they stand (no terrain needed).
+    public static async Task<FoliageExport> FoliageAsync(GameArchiveIndex index, Guid project, TerrainSculptor? sculptor, IReadOnlyCollection<TerrainCell> cells,
+        IReadOnlyList<PlantClearings.Box>? clearings = null, CancellationToken cancellation = default)
     {
-        if (cells.Count == 0) return new(null, [], [], 0, 0);
+        clearings ??= [];
+        if (sculptor is null) cells = [];
+        if (cells.Count == 0 && clearings.Count == 0) return new(null, [], [], 0, 0);
         // A plant node's stances reach a few tens of metres from its placement.
         const float reach = 64;
-        var minimum = new Vector2(cells.Min(c => c.Minimum.X) - reach, cells.Min(c => c.Minimum.Y) - reach);
-        var maximum = new Vector2(cells.Max(c => c.Minimum.X) + TerrainCell.Size + reach, cells.Max(c => c.Minimum.Y) + TerrainCell.Size + reach);
+        var minimum = new Vector2(float.PositiveInfinity); var maximum = new Vector2(float.NegativeInfinity);
+        if (cells.Count != 0)
+        {
+            minimum = new(cells.Min(c => c.Minimum.X), cells.Min(c => c.Minimum.Y));
+            maximum = new(cells.Max(c => c.Minimum.X) + TerrainCell.Size, cells.Max(c => c.Minimum.Y) + TerrainCell.Size);
+        }
+        foreach (var box in clearings)
+        {
+            minimum = Vector2.Min(minimum, new(box.Minimum.X, box.Minimum.Y));
+            maximum = Vector2.Max(maximum, new(box.Maximum.X, box.Maximum.Y));
+        }
+        minimum -= new Vector2(reach); maximum += new Vector2(reach);
         var found = await index.FindFoliageAsync(minimum, maximum, cancellation);
         var stances = new List<FoliageStance>(); var buckets = new List<(int Sub, int Count)>();
         var nodes = new List<PreparedNode>(); var deletions = new List<ExtraNodeDeletion>();
@@ -391,7 +415,8 @@ public static class TerrainExporter
                 var s = plant.Stances[k];
                 var world = t.Position + Vector3.Transform(s.Position * t.Scale, t.Rotation);
                 placed[k] = s; kept[k] = true;
-                if (TerrainFollow.OnEditedGround(sculptor, world, TerrainFollow.FoliageBelow, TerrainFollow.FoliageAbove) is not { } follow) continue;
+                if (PlantClearings.Contains(clearings, world)) { kept[k] = false; nodeRemoved++; continue; }
+                if (sculptor is null || TerrainFollow.OnEditedGround(sculptor, world, TerrainFollow.FoliageBelow, TerrainFollow.FoliageAbove) is not { } follow) continue;
                 if (follow.Gone) { kept[k] = false; nodeRemoved++; continue; }
                 var local = Vector3.Transform(new Vector3(0, 0, follow.Delta), inverse) / Vector3.Max(Vector3.Abs(t.Scale), new(1e-4f));
                 placed[k] = s with { Position = s.Position + local };

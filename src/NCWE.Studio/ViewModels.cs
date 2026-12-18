@@ -141,6 +141,7 @@ public sealed class ElementItem(NCWE.Core.AuthoredElement element)
         NCWE.Core.ElementKind.Sound => Loc.F("Sound · {0:0.#} m", element.Properties.Radius),
         NCWE.Core.ElementKind.CustomSound => Loc.F("Custom sound (Open77) · {0:0.#} m", element.Properties.Radius),
         NCWE.Core.ElementKind.Interior => Loc.T("Interior zone"),
+        NCWE.Core.ElementKind.PlantClearing => NCWE.Studio.Session.StudioSession.DescribePlantClearing(element.Transform.Scale),
         NCWE.Core.ElementKind.Zone => element.Properties.Zone is { } zone ? NCWE.Studio.Session.StudioSession.DescribeZone(zone, element.Transform.Scale) + (element.Replaces.Length > 0 ? Loc.T(" · replaces a game zone") : "") : Loc.T("Zone"),
         NCWE.Core.ElementKind.Entity => Loc.F("Entity · {0} · {1}", System.IO.Path.GetFileNameWithoutExtension(element.Properties.Resource), element.Properties.Appearance),
         NCWE.Core.ElementKind.Door => Loc.F("Door · {0} · {1}{2}", element.Properties.Appearance, (element.Properties.Door is { Decorative: true } ? Loc.T("decorative") : $"{NCWE.Core.DoorSettings.Label(element.Properties.Door?.Opening ?? "")}, {element.Properties.Door?.InitialState?.ToLowerInvariant()}"), (element.Replaces.Length > 0 ? Loc.T(" · replaces a game door") : "")),

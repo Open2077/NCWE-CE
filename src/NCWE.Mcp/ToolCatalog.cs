@@ -124,7 +124,7 @@ internal sealed partial class ToolCatalog
         """;
     private const string ElementItem = """
         {"type":"object","properties":{
-          "kind":{"type":"string","enum":["light","particle","effect","sound","customsound","decal","occluder","door","entity","interior","zone","NpcSpawner","Workspot","Community","CrowdExclusion"]},
+          "kind":{"type":"string","enum":["light","particle","effect","sound","customsound","decal","occluder","door","entity","interior","zone","NpcSpawner","Workspot","Community","CrowdExclusion","PlantClearing"]},
           "npc":{"type":"object","description":"CharacterRecord and SpawnOnStart; AlwaysSpawned / SpawnInView: Default, Yes, No."},
           "workspot":{"type":"object","description":"Body, Markings, Enabled, Infinite, Static, SnapToGround, MasterSpotId or MasterNodeRef, LookAtNodeRef."},
           "community":{"type":"object","description":"Entries [{Name, CharacterRecord, InitialPhase, ActiveOnStart, Phases:[{Name, Appearances, Periods:[{Hour, Quantity, SpotIds, ExternalSpotRefs, Markings, Sequence}]}]}], StreamingDistance."},

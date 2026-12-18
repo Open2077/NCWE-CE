@@ -18,6 +18,8 @@ namespace NCWE.Studio;
 // resource, decal, sound, collision and occlusion, road, details.
 public sealed partial class MainWindow
 {
+    // An element kind in words: its name, or a phrase where the name is a run of words.
+    private static string KindName(ElementKind kind) => kind == ElementKind.PlantClearing ? Loc.T("Plant clearing") : kind.ToString();
     private bool _updatingInspector, _formattersReady, _suppressInspectorSwitch;
     private object? _inspected;
     // What the inspector last showed: when only the object's place changed since (a drag, a move),
@@ -119,7 +121,7 @@ public sealed partial class MainWindow
         if (FocusManager.GetFocusedElement(Root.XamlRoot) != InspectorNameBox) InspectorNameBox.Text = many ? $"{s.DisplayName(selected)}  +{s.SelectedIds.Count - 1}" : s.DisplayName(selected);
         InspectorNameBox.IsReadOnly = many;
         InspectorType.Text = many ? Loc.F("{0} objects · the gizmo turns them around {1}", s.SelectedIds.Count, (s.Pivot switch { PivotMode.Center => Loc.T("their centre"), PivotMode.Individual => Loc.T("each origin"), _ => Loc.T("the last selected") }))
-            : selected.Element is { } authored ? Loc.F("{0} · project element{1}", authored.Properties.Kind, (authored.Replaces.Length > 0 ? Loc.T(" (replaces a game node)") : ""))
+            : selected.Element is { } authored ? Loc.F("{0} · project element{1}", KindName(authored.Properties.Kind), (authored.Replaces.Length > 0 ? Loc.T(" (replaces a game node)") : ""))
             : selected.AuthoredCollision is { } collision ? Loc.F("Collision · project{0}", (collision.Replaces.Length > 0 ? Loc.T(" (replaces a game actor)") : collision.AttachedTo is not null ? Loc.T(" (follows its mesh)") : ""))
             : selected.Original is null ? Loc.T("Mesh · added by you")
             : $"{selected.Original.Source.NodeType} · {Path.GetFileNameWithoutExtension(selected.Original.Source.Sector.Path)}"
@@ -309,7 +311,7 @@ public sealed partial class MainWindow
             bool game = selected.Element is null;
             ElementInfo.Text = (game ? Loc.F("Game {0} ({1}). Editing a property makes it a project element that replaces it.", p.Kind.ToString().ToLowerInvariant(), selected.Original?.Source.NodeType)
                     : p.Kind == ElementKind.CustomSound ? Loc.T("Custom sound · project element · played by Open77 (Open77 exports only)")
-                    : Loc.F("{0} · project element{1}{2}", p.Kind, (selected.Element!.Template is { } t ? Loc.F(" · copies {0} #{1}", t.NodeType, t.PlacementIndex) : Loc.T(" · new node")), (selected.Element.Replaces.Length > 0 ? Loc.T(" · replaces the game node") : "")))
+                    : Loc.F("{0} · project element{1}{2}", KindName(p.Kind), (selected.Element!.Template is { } t ? Loc.F(" · copies {0} #{1}", t.NodeType, t.PlacementIndex) : Loc.T(" · new node")), (selected.Element.Replaces.Length > 0 ? Loc.T(" · replaces the game node") : "")))
                 + (selected.CanEdit ? "" : Loc.T("\nRead-only (quest content)."));
             if (door) ShowDoor(s, p);
             LightTypeBox.SelectedIndex = (int)p.LightType;

@@ -1056,7 +1056,7 @@ internal sealed partial class Automation
         var sounds = items.Any(i => (Str(i, "kind") ?? "").Equals("sound", StringComparison.OrdinalIgnoreCase)) ? s.SoundTemplates() : [];
         foreach (var item in items)
         {
-            var kind = Enum.Parse<ElementKind>(item.GetProperty("kind").GetString()!, true);
+            var kind = Enum.Parse<ElementKind>(item.GetProperty("kind").GetString()!.Replace("_", ""), true);
             var lightType = Str(item, "light_type") is { } lt ? Enum.Parse<LightKind>(lt, true) : LightKind.Point;
             var properties = ElementProperties.Preset(kind, lightType);
             SourceAnchor? template = null;
@@ -1093,9 +1093,11 @@ internal sealed partial class Automation
             if (kind == ElementKind.ReflectionProbe) scale = Scale(item) ?? new Vector3(5);
             // An interior zone is a box: "size" [width, depth, height] in metres, standing on "position" (the centre of its base).
             if (kind == ElementKind.Interior) scale = item.TryGetProperty("size", out var zoneSize) ? V3(zoneSize) : Scale(item) ?? StudioSession.DefaultInteriorSize;
+            // A plant clearing is a box the same way; the game's plants inside it are left out at export.
+            if (kind == ElementKind.PlantClearing) scale = item.TryGetProperty("size", out var clearingSize) ? V3(clearingSize) : Scale(item) ?? PlantClearings.DefaultSize;
             // A gameplay zone: a box of "size" standing on "position", or an "outline" in metres around it (then its scale is one).
             if (kind == ElementKind.Zone) scale = properties.Zone is { IsBox: false } ? Scale(item) ?? Vector3.One : item.TryGetProperty("size", out var areaSize) ? V3(areaSize) : Scale(item) ?? StudioSession.DefaultZoneSize;
-            string name = Str(item, "name") ?? (kind == ElementKind.Light ? $"{properties.LightType} light" : kind == ElementKind.Interior ? "Interior zone"
+            string name = Str(item, "name") ?? (kind == ElementKind.Light ? $"{properties.LightType} light" : kind == ElementKind.Interior ? "Interior zone" : kind == ElementKind.PlantClearing ? "Plant clearing"
                 : kind == ElementKind.Zone ? properties.Zone?.Kind switch { ZoneKind.Security => "Security area", ZoneKind.PoliceFree => "Police-free area", _ => "Zone" } : kind.ToString());
             elements.Add(new AuthoredElement(AuthoredElement.NewId(), name, properties, new(position, rotation, scale)) { Template = template });
         }

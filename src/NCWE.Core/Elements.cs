@@ -16,7 +16,9 @@ namespace NCWE.Core;
 // flag. Up to three nodes at export.
 // Zone: a place that changes what the player may do (ZoneSettings): an area with rules, a security
 // area or a police-free area. New kinds go last: the kind is stored as a number.
-public enum ElementKind { Light, Particle, Effect, Sound, Decal, Door, Entity, Occluder, CustomSound, Interior, Zone, NativeInteraction, Workspot, NpcSpawner, Community, CrowdExclusion, ReflectionProbe }
+// PlantClearing: a box whose game plants (worldFoliageNode stances) the export leaves out
+// (PlantClearings); no node of its own.
+public enum ElementKind { Light, Particle, Effect, Sound, Decal, Door, Entity, Occluder, CustomSound, Interior, Zone, NativeInteraction, Workspot, NpcSpawner, Community, CrowdExclusion, ReflectionProbe, PlantClearing }
 public enum LightKind { Point, Spot, Area }
 
 // The editable properties, in game units. Everything else comes from the template node (a
@@ -70,7 +72,7 @@ public sealed record ElementProperties(ElementKind Kind)
         ElementKind.Sound => "worldStaticSoundEmitterNode",
         ElementKind.Door or ElementKind.Entity => "worldEntityNode",
         ElementKind.Occluder => "worldStaticOccluderMeshNode",
-        ElementKind.CustomSound or ElementKind.NativeInteraction => "",
+        ElementKind.CustomSound or ElementKind.NativeInteraction or ElementKind.PlantClearing => "",
         // Its first node; the others are told by InteriorSettings.Parts.
         ElementKind.Interior => "worldAmbientAreaNode",
         // A new rules zone; a security area is a device, and a copied zone keeps its node's type (ZoneSettings.NodeTypes).
@@ -194,6 +196,13 @@ public sealed record AuthoredElement(string Id, string Name, ElementProperties P
             var size = Transform.Scale;
             if (!(size.X >= InteriorSettings.MinSize && size.Y >= InteriorSettings.MinSize && size.Z >= InteriorSettings.MinSize) || size.X > InteriorSettings.MaxSize || size.Y > InteriorSettings.MaxSize || size.Z > InteriorSettings.MaxSize)
                 throw new InvalidDataException("An interior zone is a box between 0.2 and 2,000 m a side.");
+        }
+        if (properties.Kind == ElementKind.PlantClearing)
+        {
+            if (Template is not null || NodeReference.Length > 0) throw new InvalidDataException("A plant clearing is not a game node: it has no template or NodeRef.");
+            var size = Transform.Scale;
+            if (!(size.X >= PlantClearings.MinSize && size.Y >= PlantClearings.MinSize && size.Z >= PlantClearings.MinSize) || size.X > PlantClearings.MaxSize || size.Y > PlantClearings.MaxSize || size.Z > PlantClearings.MaxSize)
+                throw new InvalidDataException("A plant clearing is a box between 0.2 and 2,000 m a side.");
         }
         if (properties.Kind == ElementKind.Zone)
         {
