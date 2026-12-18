@@ -1463,9 +1463,16 @@ public sealed partial class D3DRenderer
         float cover = saturate(shape*surf.w)*fade*HologramStrength();
         return float4(Display(Selected(cc, v.color))*cover, cover*saturate(1 - flick.z));
       }
-      float lum = (Flags.x & 1) ? dot(BaseTex.Sample(S, uv).rgb, float3(.3,.59,.11)) : 1;
       float lit = LightInfo.y > .5 ? .7 : saturate(dot(n, Sun.xyz))*.5 + .5;
-      float3 c = lerp(shad.rgb, surf.rgb, saturate(lum*lit + shad.w*.3));
+      float3 c;
+      if (Flags.x & 1) {
+        // With a diffuse map the colour is the map times DotsColor, as the community Blender
+        // importer reads hologram.mt: the paper lantern (near-white SurfaceColor, red DotsColor)
+        // is red and keeps its pattern. Most holograms carry the same SurfaceColor and DotsColor.
+        float3 tex = BaseTex.Sample(S, uv).rgb;
+        c = lerp(shad.rgb, dots.rgb, saturate(lit + shad.w*.3))*tex;
+      }
+      else c = lerp(shad.rgb, surf.rgb, saturate(lit + shad.w*.3));
       float rim = pow(1 - NoV, 2);
       c += edge.rgb*rim*edge.w*.35;
       float s = frac(h*max(scan.x, 1)/40 - TimeExposure.x*.35);
@@ -1474,6 +1481,9 @@ public sealed partial class D3DRenderer
       c += dots.rgb*smoothstep(.3, .15, length(g))*saturate(scan.w*(.3 + rim))*.5;
       if (HoloHash(floor(TimeExposure.x*14) + dots.w) < flick.x) c *= max(flick.y, .15);
       c *= (1 + scan.z)*1.6;
+      // Under the game's LUT the emissive gain applies, as on emissive surfaces and screens:
+      // the LUT keeps the range Studio's ACES curve flattened, and the surface burned white.
+      if (StudioParams[4].x > .5) c *= StudioParams[4].y;
       float cover = saturate(surf.w)*fade*HologramStrength();
       return float4(Display(Selected(c, v.color))*cover, cover*.6*saturate(1 - flick.z));
     }
