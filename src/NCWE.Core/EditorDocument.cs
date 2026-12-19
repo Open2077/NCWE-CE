@@ -511,7 +511,7 @@ public sealed partial class EditorDocument
         var after = last.After with { Added = last.After.Added.SetItem(id, item with { Transform = transform.Validated() }) };
         var previous = Project;
         _undo.Pop(); _undo.Push(last with { After = after });
-        Project = Project with { Changes = after }; Revision++;
+        Project = Project with { Changes = after }; Revision++; Sent(previous);
         Edited?.Invoke(previous, Project, last.Name);
         return true;
     }
@@ -1058,8 +1058,8 @@ public sealed partial class EditorDocument
         Selection = command.SelectionBefore;
         if (command.SelectionOnly) { _redo.Push(command); return; }
         var before = Project;
-        Project = Project with { Changes = command.Before, Sources = command.SourcesBefore.SetItems(_explicitSources) };
-        _redo.Push(command); Revision++;
+        Project = Settled(Project with { Changes = command.Before, Sources = SourcesOf(command.SourcesBefore) }, null, before);
+        _redo.Push(command); Revision++; Sent(before);
         Edited?.Invoke(before, Project, "Undo " + command.Name);
     }
     public void Redo()
@@ -1075,8 +1075,8 @@ public sealed partial class EditorDocument
         Selection = command.SelectionAfter;
         if (command.SelectionOnly) { _undo.Push(command); return; }
         var before = Project;
-        Project = Project with { Changes = command.After, Sources = command.SourcesAfter.SetItems(_explicitSources) };
-        _undo.Push(command); Revision++;
+        Project = Settled(Project with { Changes = command.After, Sources = SourcesOf(command.SourcesAfter) }, null, before);
+        _undo.Push(command); Revision++; Sent(before);
         Edited?.Invoke(before, Project, "Redo " + command.Name);
     }
 
@@ -1092,7 +1092,7 @@ public sealed partial class EditorDocument
     private void ApplyExternalDelta(ProjectDelta delta)
     {
         if (delta.IsEmpty) return;
-        Project = delta.ApplyTo(Project);
+        delta = Merge(delta);
         if (!delta.Sources.IsEmpty) _explicitSources = _explicitSources.SetItems(delta.Sources);
         Rebase(_undo, delta); Rebase(_redo, delta);
         Revision++; _links = null;
@@ -1184,7 +1184,7 @@ public sealed partial class EditorDocument
         var previous = Project;
         _undo.Push(new(name, Project.Changes, after, Project.Sources, sources)
         { SelectionBefore = Selection, SelectionAfter = Selection });
-        _redo.Clear(); Project = Project with { Changes = after, Sources = sources }; Revision++;
+        _redo.Clear(); Project = Project with { Changes = after, Sources = sources }; Revision++; Sent(previous);
         Edited?.Invoke(previous, Project, name);
     }
 

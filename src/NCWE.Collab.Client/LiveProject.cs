@@ -159,12 +159,14 @@ public sealed class LiveProject : IAsyncDisposable
     private void Attach(EditorDocument document)
     {
         document.Edited += OnEdited;
+        document.InSession = true;
         document.ReadOnly = !CanEdit;
     }
 
     private void Detach(EditorDocument document)
     {
         document.Edited -= OnEdited;
+        document.InSession = false;
         document.ReadOnly = false;
     }
 
