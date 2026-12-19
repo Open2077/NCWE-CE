@@ -14,7 +14,7 @@ namespace NCWE.Studio;
 // preview of the one chosen in Add ▸ Effects in front of the camera, and the sounds effects play.
 public sealed partial class MainWindow
 {
-    private void OnPlayEffectsMenu(object sender, RoutedEventArgs e) => SetPlayEffects(PlayEffectsMenu.IsChecked);
+    internal void OnPlayEffectsMenu(object sender, RoutedEventArgs e) => SetPlayEffects(PlayEffectsMenu.IsChecked);
 
     internal void SetPlayEffects(bool on)
     {

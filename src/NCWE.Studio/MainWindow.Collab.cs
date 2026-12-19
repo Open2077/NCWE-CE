@@ -23,7 +23,8 @@ namespace NCWE.Studio;
 // owner's controls and the chat. Sessions require the Open//77 account; the editor never does.
 public sealed partial class MainWindow
 {
-    private LiveProject? _live, _leavingLive;
+    internal LiveProject? _live;
+    private LiveProject? _leavingLive;
     private LiveState? _warningState;
     private string _liveSelectionKey = "";
     private bool _liveDirty = true, _syncingLive, _fetchingAssets, _assetsWanted;
@@ -40,6 +41,8 @@ public sealed partial class MainWindow
 
     private void OnCollabButton(object sender, RoutedEventArgs e)
     {
+        // The Assets mode's scratch document refuses project actions.
+        if (!RenderMenu.AssetsAllowsProjectAction(nameof(OnCollabButton))) return;
         if (_live is not null) { ShowTab("Live"); return; }
         var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
         menu.Items.Add(Item(Loc.T("Start a live session…"), "", () => OnStartSession(this, new RoutedEventArgs())));
@@ -128,6 +131,8 @@ public sealed partial class MainWindow
 
     private async void OnJoinSession(object sender, RoutedEventArgs e)
     {
+        // The Assets mode's scratch document refuses project actions.
+        if (!RenderMenu.AssetsAllowsProjectAction(nameof(OnJoinSession))) return;
         if (Session is not { } s) return;
         if (_live is not null) { ShowTab("Live"); return; }
         if (!await RequireAccountAsync(Loc.T("Live collaboration"))) return;
@@ -487,7 +492,7 @@ public sealed partial class MainWindow
 
     // --- The Live tab and the title bar ------------------------------------------------------------
 
-    private void UpdateLivePanel(bool force = false)
+    internal void UpdateLivePanel(bool force = false)
     {
         if (!_liveDirty && !force) return;
         _liveDirty = false;

@@ -20,6 +20,8 @@ internal sealed partial class StudioSession
     // The clipboard text for the selection, or null (status tells why).
     public string? CopySelection()
     {
+        // A whole linked group is noted for the paste.
+        LinkedGroups.Copied(this);
         var items = SelectedObjects().Where(o => !o.Deleted).ToArray();
         if (items.Length == 0) { Status = Loc.T("Select what to copy first."); return null; }
         try

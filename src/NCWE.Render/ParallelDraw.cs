@@ -51,8 +51,10 @@ public sealed partial class D3DRenderer
                         _gradientDraws.Add((batch, part, gradientUv, gradient));
                 continue;
             }
+            var shadowOnly = SceneShadowOnly(batch.Mesh);
             foreach (var part in batch.Parts)
             {
+                if (shadowOnly is not null && SceneHides(shadowOnly, part)) continue;
                 var raster = !sides || !part.OneSided ? _rasterizer : batch.Mirrored ? _cullMirrored : _cullBack;
                 var color = batch.Colors is { } colors && part.Index < colors.Length ? colors[part.Index] : default;
                 var mat = mats is not null && part.Index < mats.Length ? mats[part.Index] : null;
@@ -60,8 +62,8 @@ public sealed partial class D3DRenderer
                 var buffer = PartColor(batch, part.Index, color);
                 if (mat is not null && uv is not null)
                 {
-                    if (mat.Source.Kind == SurfaceKind.Hidden) continue;
-                    if (mat.Source.Transparent) { _transparentDraws.Add((batch, part, uv, mat, color)); continue; }
+                    if (mat.Source.Kind == SurfaceKind.Hidden && Holograms.Get(mat.Source) is null) continue;
+                    if (Holograms.IsTransparent(mat.Source)) { _transparentDraws.Add((batch, part, uv, mat, color)); continue; }
                     PrepareMaterial(mat);
                     items.Add(new(batch, part, DrawKind.Material, uv, mat, buffer, raster, stencil));
                     MaterialDraws++;
@@ -117,7 +119,7 @@ public sealed partial class D3DRenderer
         context.IASetInputLayout(_instanceLayout); context.VSSetShader(_instanceVs);
         context.VSSetConstantBuffer(0, _instanceFrame); context.VSSetShaderResource(0, _instanceStaticView!);
         context.IASetVertexBuffer(1, _slotStream!, 4);
-        context.PSSetConstantBuffer(0, _instanceFrame); context.PSSetConstantBuffer(1, _lighting); context.PSSetShaderResource(3, _previewLightView);
+        context.PSSetConstantBuffer(0, _instanceFrame); context.PSSetConstantBuffer(1, _lighting); context.PSSetShaderResource(3, _previewLightView); BindStudioResources(context);
         if (Shading == SceneShading.Material) context.PSSetConstantBuffer(4, _materialFrame);
         context.PSSetShader(flatPs); context.PSSetSampler(0, _materialSampler);
         var raster = _rasterizer; context.RSSetState(raster);

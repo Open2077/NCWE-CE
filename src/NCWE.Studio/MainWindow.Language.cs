@@ -8,7 +8,7 @@ namespace NCWE.Studio;
 // follows Windows when NCWE has it. A change applies at the next start; NCWE offers to restart.
 public sealed partial class MainWindow
 {
-    private void InitializeLanguage()
+    internal void InitializeLanguage()
     {
         FillLanguageMenu(LanguageMenu.Items);
         FillLanguageMenu(HomeLanguageMenu.Items);

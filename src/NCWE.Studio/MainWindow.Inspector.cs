@@ -20,8 +20,9 @@ public sealed partial class MainWindow
 {
     // An element kind in words: its name, or a phrase where the name is a run of words.
     private static string KindName(ElementKind kind) => kind == ElementKind.PlantClearing ? Loc.T("Plant clearing") : kind.ToString();
-    private bool _updatingInspector, _formattersReady, _suppressInspectorSwitch;
-    private object? _inspected;
+    internal bool _updatingInspector;
+    private bool _formattersReady, _suppressInspectorSwitch;
+    internal object? _inspected;
     // What the inspector last showed: when only the object's place changed since (a drag, a move),
     // the transform fields alone are refreshed, not every section.
     private object? _inspectedContent;
@@ -246,7 +247,7 @@ public sealed partial class MainWindow
 
     // --- Transform ---------------------------------------------------------------------------------
 
-    private void ShowTransform(StudioSession s, ScenePlacement selected)
+    internal void ShowTransform(StudioSession s, ScenePlacement selected)
     {
         var t = s.Preview ?? selected.Transform;
         var angles = EulerAngles.FromQuaternion(t.Rotation);
@@ -257,6 +258,8 @@ public sealed partial class MainWindow
         TransformEditor.IsHitTestVisible = editable; TransformEditor.Opacity = editable ? 1 : .45;
         bool scalable = !s.SelectedIds.Any(id => s.Elements.TryGetValue(id, out var e) && (e.Properties.Kind == ElementKind.NativeInteraction || PopulationRules.Unscaled(e.Properties.Kind)));
         ScaleX.IsEnabled = ScaleY.IsEnabled = ScaleZ.IsEnabled = scalable;
+        // In Local, the fields show an offset in the object's own frame.
+        SpaceMode.AfterShow(this, s, selected);
     }
 
     private void EnsureFormatters()
@@ -272,6 +275,8 @@ public sealed partial class MainWindow
 
     private void OnTransformEdited(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
+        // A field edited in Local is applied by the space mode.
+        if (SpaceMode.Edited(this, sender)) return;
         if (_updatingInspector || Session is not { } s || s.Selected is not { CanEdit: true } selected) return;
         double[] values = [PosX.Value, PosY.Value, PosZ.Value, RotYaw.Value, RotPitch.Value, RotRoll.Value, ScaleX.Value, ScaleY.Value, ScaleZ.Value];
         if (values.Any(double.IsNaN)) { _inspected = null; return; }

@@ -21,14 +21,14 @@ namespace NCWE.Studio;
 // the camera, or dragged into the viewport).
 public sealed partial class LibraryWindow : Window
 {
-    private readonly MainWindow _main;
+    internal readonly MainWindow _main;
     private readonly GameArchiveIndex _index;
-    private readonly LibraryStore _store = LibraryStore.Load();
-    private readonly ThumbnailService _thumbnails;
-    private List<LibraryItem> _all = [];
+    internal readonly LibraryStore _store = LibraryStore.Load();
+    internal readonly ThumbnailService _thumbnails;
+    internal List<LibraryItem> _all = [];
     private Dictionary<string, LibraryItem> _byPath = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<LibraryNavItem> _browse = [], _folders = [], _categories = [];
-    private LibraryNavItem? _scope;
+    internal LibraryNavItem? _scope;
     private string _kind = "All";
     private string? _folderFilter;
     private CancellationTokenSource? _searchDelay;
@@ -191,7 +191,7 @@ public sealed partial class LibraryWindow : Window
         _store.Scope = nav.Kind; _store.ScopeValue = nav.Value;
     }
 
-    private void OnKindFilter(object sender, RoutedEventArgs e)
+    internal void OnKindFilter(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { Tag: string kind }) return;
         _kind = kind; _store.KindFilter = kind;
@@ -211,7 +211,7 @@ public sealed partial class LibraryWindow : Window
 
     private void OnClearFolderFilter(object sender, RoutedEventArgs e) { _folderFilter = null; Refresh(); }
 
-    private void OnSameFolder(object sender, RoutedEventArgs e)
+    internal void OnSameFolder(object sender, RoutedEventArgs e)
     {
         if (_current is null) return;
         _folderFilter = _current.Folder;
@@ -221,7 +221,7 @@ public sealed partial class LibraryWindow : Window
 
     // --- Results ---------------------------------------------------------------------------
 
-    private async void Refresh()
+    internal async void Refresh()
     {
         if (_scope is not { } scope || _all.Count == 0) return;
         int version = ++_refreshVersion;
@@ -371,7 +371,7 @@ public sealed partial class LibraryWindow : Window
 
     // --- Selection and details -----------------------------------------------------------------
 
-    private List<LibraryItem> Selection()
+    internal List<LibraryItem> Selection()
     {
         var selected = Cards.SelectedItems.OfType<LibraryItem>().ToList();
         if (selected.Count == 0 && _current is not null) selected.Add(_current);
@@ -462,7 +462,7 @@ public sealed partial class LibraryWindow : Window
         if (_current is { } item) _preview?.ShowItem(_index, item.Resource, item.IsEntity, _appearance, yaw: .85f);
     }
 
-    private void OnCopyPath(object sender, RoutedEventArgs e)
+    internal void OnCopyPath(object sender, RoutedEventArgs e)
     {
         if (_current is null) return;
         var package = new DataPackage(); package.SetText(_current.Resource.Path); Clipboard.SetContent(package);
@@ -487,7 +487,7 @@ public sealed partial class LibraryWindow : Window
         Place(true);
     }
 
-    private void Place(bool inFront)
+    internal void Place(bool inFront)
     {
         if (_current is not { } item) return;
         string? placed = _main.PlaceFromLibrary(item.Resource, item.IsEntity, item.IsEntity ? _appearance : "", inFront);
@@ -501,7 +501,7 @@ public sealed partial class LibraryWindow : Window
 
     private string DefaultFolder => _scope is { Kind: "Folder", Value: { } folder } && _store.Folders.Contains(folder) ? folder : _store.Folders[0];
 
-    private void SetFavorite(IReadOnlyList<LibraryItem> items, bool favorite, string? folder = null)
+    internal void SetFavorite(IReadOnlyList<LibraryItem> items, bool favorite, string? folder = null)
     {
         foreach (var item in items)
         {
@@ -606,7 +606,7 @@ public sealed partial class LibraryWindow : Window
         e.Handled = true;
     }
 
-    private async Task<string?> AskName(string title, string initial, string action)
+    internal async Task<string?> AskName(string title, string initial, string action)
     {
         var box = new TextBox { Text = initial, PlaceholderText = Loc.T("Folder name") };
         box.SelectAll();

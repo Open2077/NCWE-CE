@@ -84,6 +84,20 @@ internal sealed partial class StudioSession
     }
     private void BuildOverlays()
     {
+        // A frame that changed nothing keeps Studio's lines; the overlay appenders still run.
+        if (!PollingGates.SkipOverlays(this, _renderer))
+        {
+            BuildStudioOverlays();
+            PollingGates.OverlaysBuilt(_renderer);
+        }
+        // The Repeat section's ghosts, after Studio's own lines.
+        RepeatHooks.Overlays(this);
+        // The gap fill gesture's lines, after the ghosts.
+        GapFillHooks.Overlays(this);
+    }
+
+    private void BuildStudioOverlays()
+    {
         _renderer.SceneLines.Clear(); _renderer.OverlayLines.Clear(); _renderer.XrayLines.Clear(); _renderer.OverlayFills.Clear();
         if (ShowSelectionBounds)
         {

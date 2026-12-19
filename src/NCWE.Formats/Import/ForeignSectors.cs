@@ -11,5 +11,5 @@ public sealed partial class GameArchiveIndex
     // placements the way the game's own are: its meshes, entities and plants resolve against the
     // game's archives, so what only the mod has stays a path.
     public SectorSnapshot ConvertForeignSector(CR2WFile file, worldStreamingSector sector, ulong hash, string path, string fingerprint)
-        => SectorReader.Convert(sector, new(hash, path, fingerprint), Find, default, foliage: FoliageOf(file), template: BendedTemplate, entity: ResolveEntity);
+        => SectorReader.Convert(sector, new(hash, path, fingerprint), Find, default, foliage: FoliageOf(file), template: BendedTemplate, entity: ResolveEntity, appearanceOf: MeshAppearanceName);
 }

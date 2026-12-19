@@ -28,6 +28,15 @@ internal sealed partial class StudioSession
     private bool _holdChanged;
     private double _nextHoldCheck;
 
+    // Streaming parked for the Assets mode: nothing held, the hold on Keep, checked again at the next tick.
+    internal void ParkStreaming()
+    {
+        _held = [];
+        Hold = LoadingHold.Keep;
+        _holdChanged = true;
+        _nextHoldCheck = 0;
+    }
+
     // The world loads around the camera again.
     public void FollowCamera()
     {

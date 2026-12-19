@@ -15,9 +15,9 @@ namespace NCWE.Studio;
 // edits it, keeps it in the bank, and so on.
 public sealed partial class MainWindow
 {
-    private StackPanel? _materialList;
+    internal StackPanel? _materialList;
     private (long Materials, long Revision, string Query, long Selection)? _materialPaneShown;
-    private object _materialCardsOwner = new();
+    internal object _materialCardsOwner = new();
 
     private void UpdateMaterialPane(StudioSession s)
     {
@@ -105,9 +105,11 @@ public sealed partial class MainWindow
         }
         AddCount.Text = query.Length == 0 ? Loc.F("{0} in the project · {1} in your bank", s.Document.Materials.Count, bank.Count)
             : Loc.F("{0} + {1} match{2}", project.Count, shown.Count, (project.Count + shown.Count == 1 ? "" : "es"));
+        // The game's materials, worn without a bank copy.
+        GameMaterials.Append(this, s);
     }
 
-    private static FrameworkElement SectionTitle(string title, string hint)
+    internal static FrameworkElement SectionTitle(string title, string hint)
     {
         var panel = new StackPanel { Spacing = 2, Margin = new Thickness(2, 6, 0, 2) };
         panel.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
@@ -115,11 +117,11 @@ public sealed partial class MainWindow
         return panel;
     }
 
-    private static VariableSizedWrapGrid CardGrid() => new() { Orientation = Orientation.Horizontal, ItemWidth = 112, ItemHeight = 150 };
+    internal static VariableSizedWrapGrid CardGrid() => new() { Orientation = Orientation.Horizontal, ItemWidth = 112, ItemHeight = 150 };
 
     // A sphere, a name and a detail: dragged onto a mesh or a slot it goes on; a click (or a right
     // click) opens the material's menu.
-    private FrameworkElement MaterialCard(StudioSession s, object owner, MaterialChoice choice, Action<MenuFlyout> fill)
+    internal FrameworkElement MaterialCard(StudioSession s, object owner, MaterialChoice choice, Action<MenuFlyout> fill)
     {
         var image = new Image { Width = 96, Height = 96, Stretch = Stretch.UniformToFill };
         var frame = new Border { Width = 96, Height = 96, CornerRadius = new CornerRadius(6), Child = image, Background = (Brush)Application.Current.Resources["PaneHeaderBrush"] };
@@ -144,7 +146,7 @@ public sealed partial class MainWindow
     }
 
     // "Put on the selection": each slot of the selected mesh, or every slot.
-    private void AddSlotChoices(StudioSession s, MenuFlyout menu, string text, Action<string?> apply)
+    internal void AddSlotChoices(StudioSession s, MenuFlyout menu, string text, Action<string?> apply)
     {
         var sub = new MenuFlyoutSubItem { Text = text, Icon = new FontIcon { Glyph = "" } };
         var target = s.SelectedIds.FirstOrDefault(id => s.Document.TryGetObject(id)?.Mesh is not null);

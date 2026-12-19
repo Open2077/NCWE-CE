@@ -14,6 +14,13 @@ public static class ElementNodes
     // copied into new instance data when the node has none.
     public static worldNode Create(AuthoredElement element, worldNode? template, entEntityTemplate? doorTemplate = null)
     {
+        var node = CreateNode(element, template, doorTemplate);
+        LightExport.Apply(node, element);
+        return node;
+    }
+
+    private static worldNode CreateNode(AuthoredElement element, worldNode? template, entEntityTemplate? doorTemplate)
+    {
         var p = element.Properties;
         worldNode node = template ?? p.Kind switch
         {

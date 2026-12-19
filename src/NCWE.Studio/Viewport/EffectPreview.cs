@@ -27,7 +27,21 @@ internal sealed class EffectPreview : IDisposable
     private Windows.Foundation.Point _last;
     private double _lastTime;
 
-    public bool Active { get; set; }
+    // The preview draws on the frame clock only while it is active.
+    private bool _active;
+    public bool Active
+    {
+        get => _active;
+        set
+        {
+            if (_active != value)
+            {
+                if (value) CompositionTarget.Rendering += OnRendering;
+                else CompositionTarget.Rendering -= OnRendering;
+            }
+            _active = value;
+        }
+    }
     public bool Paused { get; set; }
     public float Spin { get; set; } = .15f;
     // How close the camera frames what the effect covers (1: the page's viewer; more for a small card).
@@ -63,7 +77,6 @@ internal sealed class EffectPreview : IDisposable
         };
         _panel.PointerReleased += (_, e) => { _dragging = false; _panel.ReleasePointerCapture(e.Pointer); };
         _panel.PointerWheelChanged += (_, e) => _camera.Zoom(e.GetCurrentPoint(_panel).Properties.MouseWheelDelta / 120f);
-        CompositionTarget.Rendering += OnRendering;
     }
 
     public async void Show(string path)

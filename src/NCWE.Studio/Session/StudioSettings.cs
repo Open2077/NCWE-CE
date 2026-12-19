@@ -121,14 +121,17 @@ internal sealed class StudioSettings
         Save();
     }
 
+    // Tab edits the mesh and M moves to a folder, as in Blender; fly / walk has no key; the radial menu is on the key
+    // left of 1 (ShortcutKeys.Radial); Note on N; Isolate unbound (Shift + Hide keeps isolating).
     public static readonly IReadOnlyList<(string Action, string Label, string Key)> DefaultShortcuts =
     [
         ("Select", "Select tool", "Number1"), ("Move", "Move tool", "Number2"), ("Rotate", "Rotate tool", "Number3"),
-        ("Scale", "Scale tool", "Number4"), ("Place", "Place tool", "Number5"), ("Road", "Roads tool", "Number6"), ("Element", "Elements tool (lights, effects, sounds, decals)", "Number7"), ("Traffic", "Traffic paths tool", "Number8"), ("Elevator", "Elevators tool", "Number9"), ("Terrain", "Terrain tool (sculpt and paint the ground)", "Number0"), ("Focus", "Focus selection", "F"),
-        ("Delete", "Delete selection", "Delete"), ("Drop", "Drop to ground", "End"), ("ToggleWalk", "Switch fly / walk", "Tab"),
+        ("Scale", "Scale tool", "Number4"), ("Place", "Place tool", "Number5"), ("Road", "Roads tool", "Number6"), ("Element", "Elements tool (lights, effects, sounds, decals)", "Number7"), ("Traffic", "Traffic paths tool", "Number8"), ("Elevator", "Elevators tool", "Number9"), ("Terrain", "Terrain tool (sculpt and paint the ground)", "Number0"), ("Note", "Notes", "N"), ("Focus", "Focus selection", "F"),
+        ("Delete", "Delete selection", "Delete"), ("Drop", "Drop to ground", "End"), ("ToggleWalk", "Switch fly / walk", "None"),
         ("Deselect", "Deselect / cancel", "Escape"), ("Finish", "Finish drawing a road", "Enter"),
         ("Hide", "Hide selection (Shift: isolate it, Alt: show everything)", "H"), ("Lock", "Lock / unlock selection (Alt: unlock everything)", "L"),
-        ("Radial", "Radial menu of shortcuts (hold it over the 3D view)", "R"), ("MeshEdit", "Edit the selected mesh (openings, vertices, faces, UVs)", "M")
+        ("Radial", "Radial menu of shortcuts (hold it over the 3D view)", ShortcutKeys.Radial()), ("MeshEdit", "Edit the selected mesh (openings, vertices, faces, UVs)", "Tab"),
+        ("MoveToFolder", "Move the selection to a folder", "M"), ("Isolate", "Isolate selection (on / off)", "None")
     ];
 
     public string KeyFor(string action) => Shortcuts.TryGetValue(action, out var key) ? key : DefaultShortcuts.First(d => d.Action == action).Key;

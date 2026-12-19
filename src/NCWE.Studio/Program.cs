@@ -10,6 +10,7 @@ public static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        HookSetup.InstallEarly();
         if (args.Contains("--cache-worker")) return CacheWorker.Run(args);
         if (args.Contains("--anim-import-worker")) return Session.AnimationImportWorker.Run(args);
         XamlGeneratedProgram.XamlGeneratedMain();

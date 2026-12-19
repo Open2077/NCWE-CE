@@ -102,10 +102,11 @@ public sealed partial class D3DRenderer
 
     private void CreateMaterialPipeline()
     {
-        var vs = Compiler.Compile(MaterialShader, "VS", "NCWE.Material", "vs_5_0");
+        var vs = ShaderCache.Compile(MaterialShader, "VS", "NCWE.Material", "vs_5_0");
         _materialVs = Device.CreateVertexShader(vs.Span);
-        ID3D11PixelShader Ps(string entry) => Device.CreatePixelShader(Compiler.Compile(MaterialShader, entry, "NCWE.Material", "ps_5_0").Span);
+        ID3D11PixelShader Ps(string entry) => Device.CreatePixelShader(ShaderCache.Compile(MaterialShader, entry, "NCWE.Material", "ps_5_0").Span);
         _standardPs = Ps("StandardPS"); _multilayerPs = Ps("MultilayerPS"); _glassPs = Ps("GlassPS"); _waterPs = Ps("WaterPS");
+        _hologramPs = Ps("HologramPS"); _screenPs = Ps("ScreenTransparentPS");
         _decalPs = Ps("DecalPS"); _windowPs = Ps("WindowPS"); _flatLitPs = Ps("FlatPS"); _surfaceLitPs = Ps("BakedPS");
         _materialSampler = Device.CreateSamplerState(new SamplerDescription
         {
@@ -134,8 +135,8 @@ public sealed partial class D3DRenderer
     private void UpdateMaterialFrame()
     {
         double seconds = System.Diagnostics.Stopwatch.GetElapsedTime(_startTicks).TotalSeconds;
-        bool night = NightPreview && _worldInstances is not null;
-        Context.UpdateSubresource(new MaterialFrame { TimeExposure = new((float)(seconds % 3600), night ? 1.6f : 1f, night ? 1 : 0, 0), SunColor = new(2.7f, 2.58f, 2.38f, 0) }, _materialFrame);
+        bool night = LightsOnly && _worldInstances is not null;
+        Context.UpdateSubresource(new MaterialFrame { TimeExposure = new(MaterialTime(seconds), FrameExposure(night ? 1.6f : 1f), night ? 1 : 0, 0), SunColor = SunColorNow(new(2.7f, 2.58f, 2.38f, 0)) }, _materialFrame);
         Context.PSSetConstantBuffer(4, _materialFrame);
     }
 
@@ -161,6 +162,7 @@ public sealed partial class D3DRenderer
     // Once per frame: registers arrivals, starts the nearest wanted loads, keeps the budget.
     private void PumpMaterials()
     {
+        MaterialDataDrained();
         while (_surfaceArrivals.TryDequeue(out var arrival))
         {
             _surfaceLoads--;
@@ -207,6 +209,7 @@ public sealed partial class D3DRenderer
                     }
                     catch (Exception) { surface = null; }
                     _surfaceArrivals.Enqueue((hash, surface, uvs));
+                    MaterialDataLanded();
                 });
             }
         }
@@ -227,6 +230,7 @@ public sealed partial class D3DRenderer
                     }
                     catch (Exception) { view?.Dispose(); view = null; }
                     _textureArrivals.Enqueue((key, view, bytes));
+                    MaterialDataLanded();
                 });
             }
         EvictMaterials();
@@ -445,11 +449,11 @@ public sealed partial class D3DRenderer
         if (s.Kind == SurfaceKind.Multilayer)
         {
             Touch(s.Mask, true); Touch(s.GlobalNormal, false); Touch(s.BaseColor, false);
-            foreach (var l in s.Layers) { Touch(l.Color, false); Touch(l.Normal, false); Touch(l.Roughness, false); Touch(l.Metalness, false); }
+            foreach (var l in s.Layers) { Touch(l.Color, false); Touch(l.Normal, false); Touch(l.Roughness, false); Touch(l.Metalness, false); Touch(LayerMicroblends.Get(l)?.Texture ?? 0, false); }
         }
         else
         {
-            Touch(s.BaseColor, false); Touch(s.Normal, false); Touch(s.Roughness, false); Touch(s.Metalness, false); Touch(s.Emissive, false); Touch(s.Clouds, false);
+            Touch(s.BaseColor, false); Touch(s.Normal, false); Touch(s.Roughness, false); Touch(s.Metalness, false); Touch(s.Emissive, false); Touch(Holograms.Get(s)?.Diffuse ?? 0, false); Touch(s.Clouds, false);
             if (s.DetailSize > 0 && s.Layers.Length > 0) { Touch(s.Layers[0].Color, false); Touch(s.Layers[0].Normal, false); Touch(s.Layers[0].Roughness, false); }
         }
         void Touch(ulong hash, bool mask) { if (hash != 0 && _textures.TryGetValue((hash, mask), out var e)) e.LastUsed = _frameNumber; }
@@ -458,6 +462,7 @@ public sealed partial class D3DRenderer
     private void RefreshMaterial(GpuMaterial m)
     {
         var s = m.Source;
+        TransparentTemplates.NoteDrawn(s);
         m.Arrival = _arrivalGeneration; m.Eviction = _evictionGeneration;
         int missing = 0;
         _entryScratch.Clear();
@@ -475,7 +480,7 @@ public sealed partial class D3DRenderer
         if (s.Kind == SurfaceKind.Multilayer)
         {
             int count = Math.Min(s.Layers.Length, MaxLayers);
-            if (m.Views.Length != 84) m.Views = new ID3D11ShaderResourceView?[84];
+            if (m.Views.Length != 104) m.Views = new ID3D11ShaderResourceView?[104];
             Array.Clear(m.Views);
             m.Views[0] = View(s.Mask, true, 32, ref flags);
             m.Views[1] = View(s.GlobalNormal, false, 64, ref flags);
@@ -498,7 +503,15 @@ public sealed partial class D3DRenderer
                 m.Views[64 + i] = View(l.Metalness, false, 8, ref layerFlags);
                 int b = 8 + i * 5;
                 Set(b, new(l.ColorScale, l.Opacity)); Set(b + 1, new(l.Tile, l.Offset.X, l.Offset.Y, l.NormalStrength));
-                Set(b + 2, l.RoughLevels); Set(b + 3, l.MetalLevels); u[(b + 4) * 4] = layerFlags;
+                Set(b + 2, l.RoughLevels); Set(b + 3, l.MetalLevels);
+                if (LayerMicroblends.Get(l) is { } microblend)
+                {
+                    m.Views[84 + i] = View(microblend.Texture, false, 16, ref layerFlags);
+                    u[(b + 4) * 4 + 1] = BitConverter.SingleToUInt32Bits(microblend.Tile);
+                    u[(b + 4) * 4 + 2] = LayerMicroblends.PackHalves(microblend.Contrast, microblend.NormalStrength);
+                    u[(b + 4) * 4 + 3] = LayerMicroblends.PackHalves(microblend.OffsetU, microblend.OffsetV);
+                }
+                u[(b + 4) * 4] = layerFlags;
             }
             u[6 * 4 + 1] = (uint)count;
             Set(3, new(s.NormalStrength, 0, 0, 1));
@@ -541,6 +554,27 @@ public sealed partial class D3DRenderer
             }
         }
         // Where a light gradient is drawn as a surface (the material's sphere, a mesh by itself), it is a light of its mean color.
+        if (s.Kind != SurfaceKind.Multilayer && MaterialAnimation.Get(s) is { } motion)
+        {
+            if (s.Screen == default && motion.Atlas != default) Set(7, motion.Atlas);
+            Set(18, motion.Motion); Set(19, motion.Blink);
+        }
+        if (s.Kind != SurfaceKind.Multilayer && Holograms.Get(s) is { } hologram)
+        {
+            if (hologram.Diffuse != 0 && m.Views.Length > 0) m.Views[0] = View(hologram.Diffuse, false, 1, ref flags);
+            Set(8, new(hologram.SurfaceColor, hologram.Opacity));
+            Set(9, new(hologram.SurfaceShadows, hologram.LightBleed));
+            Set(10, new(hologram.FalloffColor, hologram.FresnelStrength));
+            Set(11, new(hologram.DotsColor, hologram.DotsSize));
+            Set(13, new(hologram.ScanlineDensity, hologram.ScanlineThickness, hologram.GlowStrength, hologram.DotsFresnelStrength));
+            Set(14, new(hologram.FlickerChance, hologram.FlickerThreshold, hologram.Additive, hologram.Mode));
+            Set(15, hologram.MaskUv);
+        }
+        if (s.Kind != SurfaceKind.Multilayer && TransparentScreens.Get(s) is { } screen)
+        {
+            Set(23, screen.Intensity);
+            Set(24, new(screen.Separation, screen.Additive, 0, 0));
+        }
         u[6 * 4] = flags; u[6 * 4 + 2] = (uint)(s.Kind == SurfaceKind.LightGradient ? SurfaceKind.Emissive : s.Kind);
         m.Missing = missing;
         m.Entries = _entryScratch.Count == m.Entries.Length && _entryScratch.SequenceEqual(m.Entries) ? m.Entries : [.. _entryScratch];
@@ -569,7 +603,7 @@ public sealed partial class D3DRenderer
         _gpuMaterials.Clear();
         while (_surfaceArrivals.TryDequeue(out var a)) foreach (var uv in a.Uvs) uv?.Dispose();
         while (_textureArrivals.TryDequeue(out var t)) t.View?.Dispose();
-        _materialVs?.Dispose(); _standardPs?.Dispose(); _multilayerPs?.Dispose(); _glassPs?.Dispose(); _waterPs?.Dispose(); _decalPs?.Dispose(); _windowPs?.Dispose();
+        _materialVs?.Dispose(); _standardPs?.Dispose(); _multilayerPs?.Dispose(); _hologramPs?.Dispose(); _screenPs?.Dispose(); _glassPs?.Dispose(); _waterPs?.Dispose(); _decalPs?.Dispose(); _windowPs?.Dispose();
         _flatLitPs?.Dispose(); _surfaceLitPs?.Dispose(); _materialSampler?.Dispose(); _premultiplied?.Dispose(); _transparentDepth?.Dispose(); _decalRasterizer?.Dispose(); _decalCullBack?.Dispose(); _decalCullMirrored?.Dispose(); _materialFrame?.Dispose();
     }
 
@@ -625,6 +659,74 @@ public sealed partial class D3DRenderer
     Texture2D Baked : register(t1);
     struct PreviewLight { float3 position; float radius; float3 color; float spot; float3 direction; float cosOuter; float cosInner; float3 pad; };
     StructuredBuffer<PreviewLight> PreviewLights : register(t3);
+    // Light channels (Lights/LightChannels.cs): the volumes near the camera, LightInfo.w of them.
+    struct ChannelVolume { float4 i0, i1, i2, rect, height, poly; };
+    StructuredBuffer<ChannelVolume> ChannelVolumes : register(t120);
+    // A volume whose outline is not its rectangle: poly = (first point, count) in ChannelPoints, even-odd rule.
+    StructuredBuffer<float2> ChannelPoints : register(t119);
+    bool ChannelPolygon(float2 q, float4 poly) {
+      bool inside = false; uint first = (uint)poly.x, count = (uint)poly.y;
+      for (uint i = 0, j = count - 1; i < count; j = i++) { float2 a = ChannelPoints[first + i], b = ChannelPoints[first + j];
+        if ((a.y > q.y) != (b.y > q.y) && q.x < (b.x - a.x)*(q.y - a.y)/(b.y - a.y) + a.x) inside = !inside; }
+      return inside;
+    }
+    uint PixelChannels(float3 p) {
+      uint c = 0; uint n = (uint)abs(LightInfo.w);
+      for (uint k = 0; k < n; k++) {
+        ChannelVolume v = ChannelVolumes[k];
+        float3 q = float3(dot(p, v.i0.xyz) + v.i0.w, dot(p, v.i1.xyz) + v.i1.w, dot(p, v.i2.xyz) + v.i2.w);
+        if (q.x >= v.rect.x && q.x <= v.rect.y && q.y >= v.rect.z && q.y <= v.rect.w && q.z >= v.height.x && q.z <= v.height.y && (v.poly.y < 3 || ChannelPolygon(q.xy, v.poly))) c |= (uint)v.height.z;
+      }
+      return c == 0 ? 256u : c;
+    }
+    uint LightChannelOf(PreviewLight l) { uint c = (uint)l.pad.x; return c == 0 ? 256u : c; }
+    // Shadows (Shadows/ShadowMaps.cs): pad.z = cube slot + 1, faces drawn left-handed, depth 0..1, near 0.05, far the radius.
+    TextureCubeArray<float> ShadowMaps : register(t121);
+    SamplerComparisonState ShadowCmp : register(s7);
+    float LightShadow(PreviewLight l, float3 p) {
+      if (l.pad.z < .5) return 1;
+      float3 v = p - l.position; float z = max(abs(v.x), max(abs(v.y), abs(v.z)));
+      float n = .05, f = max(l.radius, .2);
+      float depth = f/(f - n) - f*n/((f - n)*max(z, n));
+      return ShadowMaps.SampleCmpLevelZero(ShadowCmp, float4(v, l.pad.z - 1), depth);
+    }
+    // Light grid (Lights/LightGrid.cs): the lights of the pixel's cell, or all of them outside the grid.
+    StructuredBuffer<uint2> LightCells : register(t122);
+    StructuredBuffer<float4> LightGrid : register(t123);
+    StructuredBuffer<uint> LightIndex : register(t124);
+    // Studio values (GameRender/StudioParams.cs): x the selection tint, y 1 when set.
+    StructuredBuffer<float4> StudioParams : register(t126);
+    // Light shapes (Lights/LightShapes.cs): a = capsule half-axis and source radius, b = (linear, specular scale, set, diffuse).
+    struct LightShape { float4 a, b, c, d; };
+    StructuredBuffer<LightShape> LightShapes : register(t127);
+    float3 ShapeVector(uint li, float3 lp, float3 p) { LightShape s = LightShapes[li]; if (s.b.z < .5) return lp - p; float3 ax = s.a.xyz; float t = clamp(dot(p - lp, ax)/max(dot(ax, ax), 1e-6), -1, 1); return lp + ax*t - p; }
+    // Flicker (Lights/LightShapes.cs c.z, c.w): a triangle wave from 1 to 1 - strength, StudioParams[1] the clock.
+    float LightFlicker(LightShape s) { if (s.c.z <= 0 || StudioParams[1].y < .5) return 1; float p = max(floor(s.c.w)/1000, .01); float t = frac(StudioParams[1].x/p + frac(s.c.w)); return 1 - s.c.z*(1 - abs(1 - 2*t)); }
+    float Falloff(uint li, float d) { LightShape s = LightShapes[li]; float f = LightFlicker(s); if (s.b.z < .5) return f/(d*d + 1); return f*(s.b.x > .5 ? 1 : 1/(d*d + max(s.a.w*s.a.w, .0025))); }
+    float ShapeDiffuse(uint li) { LightShape s = LightShapes[li]; return s.b.z < .5 ? 1 : s.b.w; }
+    float ShapeSpecular(uint li) { LightShape s = LightShapes[li]; return s.b.z < .5 ? 1 : s.b.y; }
+    // A one-sided area light (c.y): cosine emission about its forward axis; L points to the light, unit length.
+    float Emission(uint li, PreviewLight l, float3 L) { LightShape s = LightShapes[li]; return (s.b.z > .5 && s.c.y > .5) ? saturate(dot(-L, l.direction)) : 1; }
+    // B4: the shadow averaged over 8 taps on a ring of c.x shadow texels around the pixel (512 px faces).
+    float LightShadowSoft(uint li, PreviewLight l, float3 p) {
+      if (l.pad.z < .5) return 1;
+      float k = LightShapes[li].b.z < .5 ? 1.5 : LightShapes[li].c.x;
+      if (k <= 0) return LightShadow(l, p);
+      float3 v = p - l.position; float len = length(v); float3 n = v/max(len, 1e-4);
+      float3 t1 = normalize(cross(n, abs(n.y) < .99 ? float3(0, 1, 0) : float3(1, 0, 0))); float3 t2 = cross(n, t1);
+      float r = len*k*(2.0/512); float s = 0;
+      [unroll] for (uint i = 0; i < 8; i++) { float a = i*.7853982; s += LightShadow(l, p + (t1*cos(a) + t2*sin(a))*r*((i & 1) ? 1 : .5)); }
+      return s/8;
+    }
+    float SelectionTint() { float4 p = StudioParams[0]; return p.y > .5 ? p.x : 1; }
+    float HologramStrength() { float4 p = StudioParams[0]; return p.y > .5 ? p.z : 1; }
+    float3 AmbientOr(float3 old) { return StudioParams[13].x > .5 ? StudioParams[12].xyz*StudioParams[12].w : old; }
+    uint2 LightCell(float3 p, uint count) {
+      float4 g0 = LightGrid[0], g1 = LightGrid[1];
+      int3 c = (int3)floor((p - g0.xyz)*g0.w);
+      if (g1.w < .5 || any(c < 0) || any(c >= (int3)g1.xyz)) return uint2(0, count);
+      return LightCells[(c.z*(int)g1.y + c.y)*(int)g1.x + c.x];
+    }
     Texture2D BaseTex : register(t4);
     Texture2D NormalTex : register(t5);
     Texture2D RoughTex : register(t6);
@@ -640,6 +742,7 @@ public sealed partial class D3DRenderer
     Texture2D LayerNormal[20] : register(t28);
     Texture2D LayerRough[20] : register(t48);
     Texture2D LayerMetal[20] : register(t68);
+    Texture2D LayerMicro[20] : register(t88);
     SamplerState S : register(s0);
 
     struct VSIn { float3 position:POSITION; float3 normal:NORMAL; uint slot:ISLOT; float2 uv:TEXCOORD1; };
@@ -659,12 +762,21 @@ public sealed partial class D3DRenderer
     float3 Lin(float3 c) { return pow(saturate(c), 2.2); }
     // 0 while lighting the terrain: its sky reflection leaves the sun's disk out (a rough ground
     // mirrored it as white spots; its sun highlight is the GGX term's).
+    float3 PreviewBoxes(float3 dir) {
+      float3 k = pow(saturate(dot(dir, Sun.xyz)), 24)*SunColor.rgb*.22;
+      float3 f = pow(saturate(dot(dir, StudioParams[14].xyz)), 16)*StudioParams[15].rgb*.8;
+      float3 r = pow(saturate(dot(dir, StudioParams[16].xyz)), 24)*StudioParams[17].rgb*.35;
+      return k + f + r;
+    }
     static float SunDisk = 1;
     float3 SkyLinear(float3 dir) {
       float up = dir.y;
       float3 sky = up >= 0 ? lerp(Lin(Horizon.rgb), Lin(Zenith.rgb), pow(saturate(up), .55)) : lerp(Lin(Horizon.rgb), Lin(Ground.rgb)*1.2, saturate(-up*3));
       float s = saturate(dot(dir, Sun.xyz));
-      if (LightInfo.y < .5) sky += (pow(s, 600)*30*SunDisk + pow(s, 12)*.15) * float3(1,.92,.8);
+      if (StudioParams[14].w > .5) sky += PreviewBoxes(dir);
+      // In the game render the sun reaches a surface through its direct term, shadowed by the sun map; a disc and halo
+      // in the reflected sky lit facades through the buildings in front (levels without the game's probes).
+      else if (LightInfo.y < .5 && StudioParams[3].z < .5) sky += (pow(s, 600)*30*SunDisk + pow(s, 12)*.15) * float3(1,.92,.8);
       return sky;
     }
     float D_GGX(float NoH, float a) { float a2=a*a; float d=NoH*NoH*(a2-1)+1; return a2/(PI*d*d+1e-7); }
@@ -688,53 +800,471 @@ public sealed partial class D3DRenderer
       float3 p = .59*y - .03, q = 2.43*y - 2.51;
       return (-p - sqrt(max(p*p - .56*q*y, 0)))/(2*q)/TimeExposure.y;
     }
+    // Game fog (Fog/GameFog.cs): StudioParams[2] = (density, fogHeight, falloff, simpleDensity),
+    // StudioParams[3].x nearDistance; height in the view's absolute up axis (y + Origin.y).
+    float GameFogAmount(float3 world, float d) {
+      float4 g = StudioParams[2];
+      float h0 = EyeFog.y + Origin.y, h1 = world.y + Origin.y, k = max(g.z, 1e-5);
+      float a0 = exp(clamp(-k*(h0 - g.y), -30, 0)), a1 = exp(clamp(-k*(h1 - g.y), -30, 0));
+      float dh = h1 - h0;
+      float mean = (abs(dh*k) > 1e-3 && abs(a0 - a1) > 1e-5) ? (a0 - a1)/(k*dh) : a0;
+      return 1 - exp(-(g.x*d*mean + g.w*max(d - StudioParams[3].x, 0)));
+    }
+    // The air between the eye and a see-through surface (holograms, screens): the game fog when on, else Studio's.
+    float AirFade(float3 w) { float d = length(w - EyeFog.xyz); return StudioParams[3].y > .5 ? 1 - GameFogAmount(w, d) : (EyeFog.w > 0 ? exp(-d*EyeFog.w) : 1); }
     // Every pixel stage ends here: the draw distance cuts first, then the distance fog; a
     // surface nearing the draw distance goes to the backdrop's colour whatever the fog.
     float3 Fog(float3 c, float3 world) {
       ClipFar(world);
       float3 view = world - EyeFog.xyz; float d = length(view);
       float gone = ClipGone(d);
-      if (EyeFog.w <= 0 && gone <= 0) return c;
+      if (EyeFog.w <= 0 && gone <= 0 && StudioParams[3].y < .5) return c;
       float3 dir = view/max(d,1e-3);
-      if (EyeFog.w > 0) c = lerp(c, SkyLinear(dir), saturate(1-exp(-d*EyeFog.w)));
+      float fogDisk = SunDisk; SunDisk = 0; float3 fogSky = SkyLinear(dir); SunDisk = fogDisk;
+    // The fog takes the sky colour without the sun disc: a disc blended into a wall showed the sun through it.
+    if (StudioParams[3].y > .5) c = lerp(c, fogSky, GameFogAmount(world, d)); else if (EyeFog.w > 0) c = lerp(c, fogSky, saturate(1-exp(-d*EyeFog.w)));
       return gone > 0 ? lerp(c, BackdropLinear(dir), gone) : c;
     }
     // Sun and sky by day; by night, a faint sky and the placed and game lights.
+    Texture2D<float> SunShadowMap : register(t118);
+    struct SkyMap { row_major float4x4 vp; float4 dir; float4 centre; };
+    StructuredBuffer<SkyMap> SkyMaps : register(t116);
+    Texture2DArray<float> SkyDepth : register(t117);
+    float SkyVisibility(float3 world, float3 n) {
+      if (StudioParams[11].w < .5) return 1;
+      float vis = 0, total = 0;
+      [unroll] for (uint i = 0; i < 8; i++) {
+        SkyMap m = SkyMaps[i];
+        float w = saturate(dot(n, m.dir.xyz)) + .1, lit = 1;
+        if (m.centre.w > .5) {
+          float4 s = mul(float4(world + Origin.xyz - m.centre.xyz, 1), m.vp);
+          float2 uv = s.xy*float2(.5, -.5) + .5;
+          if (all(uv > 0) && all(uv < 1) && s.z < 1) lit = SkyDepth.SampleCmpLevelZero(ShadowCmp, float3(uv, i), s.z - .0003);
+        }
+        vis += lit*w; total += w;
+      }
+      return vis/total;
+    }
+    // Beyond the sun map nothing shadowed the sun, so a far tower stood lit on its shaded side. There, the sky map
+    // that looks most nearly along the sun stands in for it.
+    float SunBeyondMap(float3 world) {
+      if (StudioParams[11].w < .5) return 1;
+      float best = -2, lit = 1;
+      [unroll] for (uint i = 0; i < 8; i++) {
+        SkyMap m = SkyMaps[i];
+        float k = dot(m.dir.xyz, Sun.xyz);
+        if (m.centre.w > .5 && k > best) {
+          float4 s = mul(float4(world + Origin.xyz - m.centre.xyz, 1), m.vp);
+          float2 uv = s.xy*float2(.5, -.5) + .5;
+          if (all(uv > 0) && all(uv < 1) && s.z < 1) { best = k; lit = SkyDepth.SampleCmpLevelZero(ShadowCmp, float3(uv, i), s.z - .0003); }
+        }
+      }
+      return lit;
+    }
+    float SunShadow(float3 world) {
+      if (StudioParams[10].w < .5) return 1;
+      float4x4 m = float4x4(StudioParams[6], StudioParams[7], StudioParams[8], StudioParams[9]);
+      float4 s = mul(float4(world + Origin.xyz - StudioParams[10].xyz, 1), m);
+      float2 uv = s.xy*float2(.5, -.5) + .5;
+      if (any(uv < 0) || any(uv > 1) || s.z > 1) return SunBeyondMap(world);
+      float d = s.z - .0001, t = max(StudioParams[10].w, 1.)/2048, sum = 0;
+      [unroll] for (int y = -1; y <= 1; y++) [unroll] for (int x = -1; x <= 1; x++)
+        sum += SunShadowMap.SampleCmpLevelZero(ShadowCmp, uv + float2(x, y)*t, d);
+      return sum/9;
+    }
+    float3 PreviewRig(float3 n, float3 V, float NoV, float a, float3 diffuse, float3 f0) {
+      float3 c = 0;
+      [unroll] for (int k = 0; k < 2; k++) {
+        float3 L = StudioParams[14 + k*2].xyz; float3 col = StudioParams[15 + k*2].rgb;
+        float NoL = saturate(dot(n, L)); float3 H = normalize(V + L);
+        float3 spec = D_GGX(saturate(dot(n, H)), a)*V_Smith(NoV, NoL, a)*F_Schlick(f0, saturate(dot(V, H)));
+        c += (diffuse/PI + spec)*col*NoL;
+      }
+      return c;
+    }
+    float AreaSpec(uint li, PreviewLight l, float3 world, float3 n, float3 V, float3 R, float a, float3 L, float power, float norm) {
+      float plain = pow(saturate(dot(n, normalize(V + L))), power)*norm;
+      if (StudioParams[18].x < .5) return plain;
+      LightShape s = LightShapes[li];
+      if (s.b.z < .5) return plain;
+      float3 c = l.position - world;
+      float3 ax = s.a.xyz;
+      bool segment = dot(ax, ax) > 1e-6;
+      if (segment) {
+        float3 l0 = c - ax, ld = ax*2;
+        float rl = dot(R, ld), den = dot(ld, ld) - rl*rl;
+        float t = den > 1e-6 ? (dot(R, l0)*rl - dot(l0, ld))/den : .5;
+        c = l0 + ld*saturate(t);
+      }
+      float r = s.d.x;
+      float3 off = dot(c, R)*R - c;
+      c += off*saturate(r/max(length(off), 1e-4));
+      float dl = max(length(c), 1e-3);
+      float a2 = saturate(a + r/(2*dl));
+      float pw = clamp(2/(a2*a2) - 2, 1, 2048);
+      float k = a/a2;
+      return pow(saturate(dot(n, normalize(V + c/dl))), pw)*((pw + 8)/(8*PI))*(segment ? k : k*k);
+    }
+    // Reflections (Probes/ReflectionProbes.cs, GameRender/ScreenReflections.cs): Refl = (radiance, coverage), set by Light().
+    struct ReflectionProbe { float4 i0, i1, i2, centre, params, amb0, amb1, sky0, sky1, c0, c1, c2, c3, c4, c5; };
+    TextureCubeArray<float4> ProbeCubes : register(t108);
+    StructuredBuffer<ReflectionProbe> Probes : register(t109);
+    Texture2D<float4> ReflectColour : register(t110);
+    Texture2D<float> ReflectDepth : register(t111);
+    SamplerState ReflectSampler : register(s9);
+    static float4 Refl = 0;
+    static float4 ReflSsr = 0;
+    // A pixel in a probe's box (unit box from -1 to 1): its cube, box-projected when asked, faded by the edge scale, highest priority first.
+    // Mip 5 r (2 - r) of the GGX-prefiltered chain, r clamped to 0.04 .. 1, as the game's lighting pass reads its probes.
+    // Each sample is dimmed as the game dims it: saturate(the pixel's ambient luma / the probe's ambient cube at the normal
+    // + the probe's bias), the ambient cube weighed by the squared normal (Probes/ReflectionProbes.cs, ProbeDimming). A bias of
+    // 1 leaves the sample as relit and skips the pixel's ambient.
+    // Past mip 4 the sample gives way to the probe's ambient cube along the same direction, saturate((mip - 4) 1.5) of it, so a
+    // rough surface reflects the cube's ambient from mip 4.67 on (params.w: on, effects.probe_rough_ambient).
+    float AmbientCube(float3 n, float4 a, float2 z) { float3 m = max(n, 0), k = max(-n, 0); return dot(m*m, float3(a.x, a.z, z.x)) + dot(k*k, float3(a.y, a.w, z.y)); }
+    float3 AmbientCubeRgb(float3 n, ReflectionProbe b) { float3 m = max(n, 0), k = max(-n, 0); m *= m; k *= k; return m.x*b.c0.rgb + k.x*b.c1.rgb + m.y*b.c2.rgb + k.y*b.c3.rgb + m.z*b.c4.rgb + k.z*b.c5.rgb; }
+    float ProbeLocalAmbient(float3 world, float3 n, ReflectionProbe b);
+    float ProbeDim(ReflectionProbe b, float3 n, float local) { return saturate(local/max(AmbientCube(n, b.amb0, b.amb1.xy), 1e-8) + b.amb1.z); }
+    float4 ProbeReflection(float3 world, float3 R, float rough, float3 n) {
+      float4 p = StudioParams[19]; uint count = (uint)p.x;
+      float rr = clamp(rough, .04, 1), lod = rr*(2 - rr)*(p.z - 1);
+      if (count == 0 || (PixelChannels(world) & 256u) == 0) return 0;
+      float3 acc = 0; float left = 1, local = -1;
+      for (uint k = 0; k < count; k++) {
+        ReflectionProbe b = Probes[k];
+        float3 q = float3(dot(world, b.i0.xyz) + b.i0.w, dot(world, b.i1.xyz) + b.i1.w, dot(world, b.i2.xyz) + b.i2.w);
+        float edge = max(abs(q.x), max(abs(q.y), abs(q.z)));
+        if (edge >= 1) continue;
+        float w = saturate((1 - edge)/max(1 - b.params.x, .02))*left;
+        float3 dir = R;
+        if (b.params.y > .5) {
+          float3 r = float3(dot(R, b.i0.xyz), dot(R, b.i1.xyz), dot(R, b.i2.xyz));
+          float3 far = max((1 - q)/r, (-1 - q)/r);
+          dir = world + R*min(far.x, min(far.y, far.z)) - b.centre.xyz;
+        }
+        float dim = 1;
+        if (b.amb1.z < 1) { if (local < 0) local = ProbeLocalAmbient(world, n, b); dim = ProbeDim(b, n, local); }
+        float3 s = ProbeCubes.SampleLevel(ReflectSampler, float4(dir, b.centre.w), lod).rgb;
+        float toAmbient = b.params.w > .5 ? saturate((lod - 4)*1.5) : 0;
+        if (toAmbient > 0) s = lerp(s, AmbientCubeRgb(normalize(dir), b), toAmbient);
+        acc += s*(w*dim);
+        left -= w;
+        if (left < .01) break;
+      }
+      float cover = 1 - left;
+      return cover > 0 ? float4(acc/cover*p.y, cover) : 0;
+    }
+    float3 ProbeDebug(float3 world) { return ProbeCubes.SampleLevel(ReflectSampler, float4(normalize(world - EyeFog.xyz), Probes[0].centre.w), 0).rgb; }
+    // debug.probe_dim_view (StudioParams[19].w = 2 to 4): the first probe over the pixel, its dimming factor, the pixel's ambient or
+    // its ambient cube at the normal, the last two at half grey for the open sky's ambient there.
+    float3 ProbeDimShow(float3 world, float3 n) {
+      uint count = (uint)StudioParams[19].x; float mode = StudioParams[19].w - 1;
+      for (uint k = 0; k < count; k++) {
+        ReflectionProbe b = Probes[k];
+        float3 q = float3(dot(world, b.i0.xyz) + b.i0.w, dot(world, b.i1.xyz) + b.i1.w, dot(world, b.i2.xyz) + b.i2.w);
+        if (max(abs(q.x), max(abs(q.y), abs(q.z))) >= 1) continue;
+        float local = ProbeLocalAmbient(world, n, b), open = max(AmbientCube(n, b.sky0, b.sky1.xy), 1e-6);
+        float g = mode < 1.5 ? ProbeDim(b, n, local) : mode < 2.5 ? .5*local/open : .5*AmbientCube(n, b.amb0, b.amb1.xy)/open;
+        return g*(.5/max(TimeExposure.y, 1e-4));
+      }
+      return float3(.5, 0, 0)*(.5/max(TimeExposure.y, 1e-4));
+    }
+    // The reflection ray marched in the kept frame (GameRender/ScreenReflections.cs).
+    // The kept depth at a screen position, at a mip (0 full resolution; the next ones the nearest of each 2 x 2), and as a distance.
+    float KeptDepth(float2 uv, float2 size, float mip) { float2 s = max(floor(size/exp2(mip)), 1); return ReflectDepth.Load(int3(min(uv*s, s - 1), mip)); }
+    float KeptDistance(float d, float4 pj) { return abs(pj.y/(d*pj.z - pj.x)); }
+    // The smallest value over the 2 x 2 pixel quad (fine derivatives: every lane of the quad must run it).
+    float QuadMin(float v, uint2 q) {
+      float x = ddx_fine(v); v = min(v, q.x ? v - x : v + x);
+      float y = ddy_fine(v); return min(v, q.y ? v - y : v + y);
+    }
+    // A pixel hidden in the kept frame skips the trace (Studio draws without a depth pre-pass, so hidden pixels are shaded
+    // too). The coarse march reads the depth mip StudioParams[27].w, four steps per round. Flag 4 of StudioParams[27].z: the
+    // four pixels of a 2 x 2 quad march interleaved steps of one step sequence and share the first crossing. A shared or
+    // coarse crossing is found again on the pixel's own ray at full resolution, then refined between two steps.
+    float4 ScreenReflection(float3 world, float3 R, float rough) {
+      float4 s = StudioParams[20], o = StudioParams[21], pj = StudioParams[26], sz = StudioParams[27];
+      if (s.x < .5 || o.w < .5) return 0;
+      bool quad = ((uint)sz.z & 4u) != 0;
+      float4x4 m = float4x4(StudioParams[22], StudioParams[23], StudioParams[24], StudioParams[25]);
+      float3 base = world + Origin.xyz - o.xyz;
+      bool active = rough <= s.y;
+      if (active) {
+        float4 c0 = mul(float4(base, 1), m);
+        float d0 = KeptDepth(saturate(c0.xy/c0.w*float2(.5, -.5) + .5), sz.xy, 0);
+        if (c0.w > .01 && d0 > 0 && c0.w > KeptDistance(d0, pj)*1.03 + .15) active = false;
+      }
+      float n = s.x;
+      float jitter = .5;
+      uint2 q = 0; float lane = 0, stride = 1;
+      if (quad) {
+        float4 cs = mul(float4(world, 1), VP);
+        q = (uint2)floor((cs.xy/cs.w*float2(.5, -.5) + .5)*sz.xy) & 1u;
+        lane = q.x + q.y*2; stride = 4;
+        // One step sequence for the quad, so a step index means the same distance on its four rays.
+        jitter = QuadMin(jitter, q);
+      }
+      float mip = sz.w, hit = 1e4, before = -1;
+      // Far away the kept depth is coarse: a ray must leave its own surface by a margin that grows with distance, or it
+      // hits that surface and draws bands.
+      float dist0 = max(mul(float4(base, 1), m).w, 0), eps0 = dist0*.004;
+      float last = active ? n : 0;
+      [loop] for (float i = lane + 1; i <= last; i += stride*4) {
+        float4 c[4]; float d[4]; float t[4]; float w[4];
+        [unroll] for (uint k = 0; k < 4; k++) {
+          float f = (i + k*stride - 1 + jitter)/n; t[k] = s.z*f*f + .05;
+          float g = max(f - stride/n, 0); w[k] = s.z*(f*f - g*g);
+          c[k] = mul(float4(base + R*t[k], 1), m);
+          d[k] = KeptDepth(saturate(c[k].xy/c[k].w*float2(.5, -.5) + .5), sz.xy, mip);
+        }
+        bool done = false;
+        [unroll] for (uint k2 = 0; k2 < 4; k2++) {
+          if (!done) {
+            float2 uv = c[k2].xy/c[k2].w*float2(.5, -.5) + .5;
+            if (i + k2*stride > last || c[k2].w <= .01 || any(uv < 0) || any(uv > 1)) done = true;
+            else {
+              // A hit: this step behind the kept surface within a thickness, the last one in front of it, not the start surface.
+              float behind = c[k2].w - KeptDistance(d[k2], pj);
+              if (d[k2] > 0 && behind > eps0 && before <= eps0 && behind < max(max(.3, t[k2]*.06), w[k2]*1.5) && t[k2] > max(.12, dist0*.03)) { hit = i + k2*stride; done = true; }
+              else before = d[k2] > 0 ? behind : -1;
+            }
+          }
+        }
+        if (done) break;
+      }
+      if (quad) hit = QuadMin(hit, q);
+      if (!active || hit > 1e3) return 0;
+      if (quad || mip > 0) {
+        // Steps hit - 1 to hit + 2 on this pixel's own ray, at full resolution, in one round.
+        float4 c[4]; float d[4]; float t[4]; float w[4];
+        [unroll] for (uint k = 0; k < 4; k++) {
+          float f = (max(hit - 1 + k, 1) - 1 + jitter)/n; t[k] = s.z*f*f + .05;
+          float g = max(f - 1/n, 0); w[k] = s.z*(f*f - g*g);
+          c[k] = mul(float4(base + R*t[k], 1), m);
+          d[k] = KeptDepth(saturate(c[k].xy/c[k].w*float2(.5, -.5) + .5), sz.xy, 0);
+        }
+        float found = 1e4; before = -1;
+        [unroll] for (uint k2 = 0; k2 < 4; k2++) {
+          float behind = c[k2].w - KeptDistance(d[k2], pj);
+          if (found > 1e3 && hit - 1 + k2 <= n && c[k2].w > .01) {
+            if (d[k2] > 0 && behind > eps0 && before <= eps0 && behind < max(max(.3, t[k2]*.06), w[k2]*1.5) && t[k2] > max(.12, dist0*.03)) found = max(hit - 1 + k2, 1);
+            else before = d[k2] > 0 ? behind : -1;
+          }
+        }
+        if (found > 1e3) return 0;
+        hit = found;
+      }
+      // Refine between the last step in front and the crossing.
+      float fa = (hit - 2 + jitter)/n, fb = (hit - 1 + jitter)/n;
+      float a = hit < 2 ? 0 : s.z*fa*fa + .05, b = s.z*fb*fb + .05;
+      for (uint r = 0; r < (uint)pj.w; r++) {
+        float mid = (a + b)*.5; float4 c = mul(float4(base + R*mid, 1), m);
+        float dm = KeptDepth(saturate(c.xy/c.w*float2(.5, -.5) + .5), sz.xy, 0);
+        if (dm > 0 && c.w - KeptDistance(dm, pj) > 0) b = mid; else a = mid;
+      }
+      // The crossing between a (in front) and b (behind), by the depth error at both ends: a hit that only snapped to
+      // b moved in steps along the reflected surface and drew stair bands.
+      float4 ca = mul(float4(base + R*a, 1), m), cb = mul(float4(base + R*b, 1), m);
+      float da = KeptDepth(saturate(ca.xy/ca.w*float2(.5, -.5) + .5), sz.xy, 0), db = KeptDepth(saturate(cb.xy/cb.w*float2(.5, -.5) + .5), sz.xy, 0);
+      float ea = da > 0 ? ca.w - KeptDistance(da, pj) : -1, eb = db > 0 ? cb.w - KeptDistance(db, pj) : 0;
+      if (ea < 0 && eb > ea) b = a + (b - a)*saturate(-ea/(eb - ea));
+      float4 h = mul(float4(base + R*b, 1), m);
+      float2 uv = h.xy/h.w*float2(.5, -.5) + .5;
+      // The kept colour's mip covers the GGX lobe's footprint at the hit: the reflected lobe's half width at half
+      // maximum, 2 atan(0.644 alpha), alpha = r^2, as a cone along the ray, its diameter in kept-frame pixels.
+      float ra = clamp(rough, .04, 1); ra *= ra;
+      float3 side = normalize(cross(R, abs(R.y) < .99 ? float3(0, 1, 0) : float3(1, 0, 0)));
+      float4 h2 = mul(float4(base + R*b + side*(b*tan(2*atan(.644*ra))), 1), m);
+      float spread = length((h2.xy/h2.w*float2(.5, -.5) + .5 - uv)*sz.xy)*2;
+      float3 col = ReflectColour.SampleLevel(ReflectSampler, uv, log2(max(spread, 1))).rgb;
+      float2 e = min(uv, 1 - uv);
+      float fade = saturate(min(e.x, e.y)*12)*saturate((s.y - rough)/(s.y*.35))*saturate(1 - (b/s.z)*(b/s.z));
+      return float4(pow(max(col, 0), 2.2)/max(TimeExposure.y, 1e-4), fade);
+    }
+    // The probes are read along the game's dominant direction, R bent toward the normal by 0.75 r^2.
+    float4 Reflections(float3 world, float3 R, float rough, float3 n) {
+      if (StudioParams[14].w > .5) return 0;
+      float rr = clamp(rough, .04, 1);
+      float4 p = StudioParams[19].x > .5 ? ProbeReflection(world, normalize(lerp(R, n, .75*rr*rr)), rough, n) : 0;
+      float4 s = ScreenReflection(world, R, rough);
+      ReflSsr = s;
+      float cover = s.a + (1 - s.a)*p.a;
+      return cover > 0 ? float4((s.rgb*s.a + p.rgb*p.a*(1 - s.a))/cover, cover) : 0;
+    }
+    // Ambient occlusion (GameRender/AmbientOcclusion.cs): the last drawn frame's occlusion at half resolution (t112: x the
+    // visibility, y the texel's distance), read through the kept frame's camera (StudioParams[21..25]) with a depth-aware upsample.
+    // StudioParams[28] = (1 while valid, diffuse strength, specular strength, debug view), [29] = (width, height, 1: min with the sky maps).
+    Texture2D<float2> AoTex : register(t112);
+    float AoAt(float3 world) {
+      float4 c = mul(float4(world + Origin.xyz - StudioParams[21].xyz, 1), float4x4(StudioParams[22], StudioParams[23], StudioParams[24], StudioParams[25]));
+      if (c.w <= .01) return 1;
+      float2 uv = c.xy/c.w*float2(.5, -.5) + .5;
+      if (any(uv <= 0) || any(uv >= 1)) return 1;
+      float2 size = StudioParams[29].xy, t = uv*size - .5, f = frac(t), g = (floor(t) + 1)/size;
+      // The 2 x 2 texels around the pixel, in Gather's order (0, 1), (1, 1), (1, 0), (0, 0): bilinear weights times depth agreement.
+      float4 vis = AoTex.GatherRed(ReflectSampler, g), dist = AoTex.GatherGreen(ReflectSampler, g);
+      float4 w = (float4((1 - f.x)*f.y, f.x*f.y, f.x*(1 - f.y), (1 - f.x)*(1 - f.y)) + .01)*saturate(1 - abs(dist - c.w)/(c.w*.05 + .05));
+      float sum = dot(w, 1);
+      return sum > 1e-3 ? dot(w, vis)/sum : 1;
+    }
+    // Light()'s ambient terms, kept as they are added: ambient diffuse, the sky's diffuse and its sky-map visibility, the fallback
+    // reflections with their EnvBRDF; AoSo the specular occlusion once computed.
+    static float3 AoAmb = 0, AoSkyD = 0, AoFall = 0, AoEnv = 0;
+    static float AoSkyV = 1, AoSo = 1;
+    // The GI's terms (GlobalIllumination/GlobalIllumination.cs) for the occlusion's cut: the bounce added, the share of the night ambient kept.
+    static float3 AoGi = 0;
+    static float AoGiNight = 1;
+    // Specular occlusion (Lagarde and de Rousiers 2014, Moving Frostbite to PBR), scaled by the specular strength.
+    float AoSpecular(float ao, float NoV, float rough) { return lerp(1, saturate(pow(NoV + ao, exp2(-16*rough - 1)) - 1 + ao), StudioParams[28].z); }
+    // The share the occlusion takes off: the sky's diffuse by min with the sky maps (or by product), the fallback reflections
+    // but not the screen reflection's hit.
+    float3 AoCut(float ao) {
+      float aoD = pow(ao, StudioParams[28].y);
+      float sky = StudioParams[29].z > .5 ? min(AoSkyV, aoD) : AoSkyV*aoD;
+      return AoAmb*(1 - aoD) + AoGi*(1 - aoD) + AoSkyD*(AoSkyV - sky) + (AoFall - ReflSsr.rgb*ReflSsr.a*AoEnv)*(1 - AoSo);
+    }
+    float3 AoShow(float ao) { return ao*(.5/max(TimeExposure.y, 1e-4)); }
+    // Keepers: each returns the term it is given, as Light() adds it, and keeps its parts for AoCut.
+    float3 AoKeepSky(float3 d, float v) { AoSkyD = d; AoSkyV = v; return d*v; }
+    float3 AoKeepFall(float3 r, float3 env) { AoEnv = env; AoFall = r*env; return AoFall; }
+    float3 AoKeepAmb(float3 d) { AoAmb = d; return d; }
+    // Global illumination (GlobalIllumination/GlobalIllumination.cs): the game's probes at half resolution (t113, t114), read through
+    // the kept frame's camera with a depth-aware upsample. StudioParams[30] = (1 while valid, bounce gain, debug view, night sky
+    // share), [31] = (width, height, 0, 0). Returns the coverage; gi = (sun bounce, sky visibility over an open field's).
+    Texture2D<float4> GiTex : register(t113);
+    Texture2D<float2> GiInfo : register(t114);
+    float GiAt(float3 world, out float4 gi) {
+      gi = float4(0, 0, 0, 1);
+      float4 c = mul(float4(world + Origin.xyz - StudioParams[21].xyz, 1), float4x4(StudioParams[22], StudioParams[23], StudioParams[24], StudioParams[25]));
+      if (c.w <= .01) return 0;
+      float2 uv = c.xy/c.w*float2(.5, -.5) + .5;
+      if (any(uv <= 0) || any(uv >= 1)) return 0;
+      float2 size = StudioParams[31].xy, t = uv*size - .5, f = frac(t), g = (floor(t) + 1)/size;
+      // The 2 x 2 texels in Gather's order (0, 1), (1, 1), (1, 0), (0, 0): bilinear weights times depth agreement, then coverage.
+      float4 dist = GiInfo.GatherRed(ReflectSampler, g), cover = GiInfo.GatherGreen(ReflectSampler, g);
+      float4 w = (float4((1 - f.x)*f.y, f.x*f.y, f.x*(1 - f.y), (1 - f.x)*(1 - f.y)) + .01)*saturate(1 - abs(dist - c.w)/(c.w*.05 + .1));
+      float sum = dot(w, 1);
+      float4 wc = w*cover; float k = dot(wc, 1);
+      if (sum < 1e-3 || k < 1e-4) return 0;
+      gi = float4(dot(wc, GiTex.GatherRed(ReflectSampler, g)), dot(wc, GiTex.GatherGreen(ReflectSampler, g)), dot(wc, GiTex.GatherBlue(ReflectSampler, g)), dot(wc, GiTex.GatherAlpha(ReflectSampler, g)))/k;
+      return k/sum;
+    }
+    // debug.gi_view: 1 the bounce on a white surface, 2 the sky visibility in grey.
+    float3 GiShow(float4 gi, float cover) { return StudioParams[30].z > 1.5 ? lerp(1, gi.a, cover)*(.5/max(TimeExposure.y, 1e-4)) : gi.rgb*(cover*StudioParams[30].y); }
+    // The probes' dimming (ProbeReflection): the luma of the ambient a white surface at the pixel gets, in the probe's own unit,
+    // Studio's stand-in for the game's GI diffuse. By day the open sky's ambient cube (b.sky0, b.sky1) times the pixel's sky
+    // visibility; with the GI on, its visibility, the ground half's share given way to the bounce, as in Light(). In the
+    // lights-only view the night ambient, the light the probe was relit with.
+    float ProbeLocalAmbient(float3 world, float3 n, ReflectionProbe b) {
+      float3 Y = float3(.299, .587, .114);
+      if (LightInfo.y > .5) return dot(AmbientOr(StudioParams[3].z > .5 ? float3(.024,.024,.022) : float3(.02,.024,.035)), Y);
+      float open = AmbientCube(n, b.sky0, b.sky1.xy), v = SkyVisibility(world, n);
+      [branch] if (StudioParams[30].x > .5) {
+        float4 gi; float cover = GiAt(world, gi);
+        float up = n.y*.5 + .5, sky = dot(Lin(Zenith.rgb)*1.6 + Lin(Horizon.rgb)*.6, Y)*up, ground = dot(Lin(Ground.rgb)*.8, Y)*(1 - up);
+        return open*lerp(v, min(v, gi.a), cover)*(1 - cover*ground/max(sky + ground, 1e-6)) + dot(gi.rgb, Y)*StudioParams[30].y*cover;
+      }
+      return open*v;
+    }
+    float3 SunSky(float3 n, float3 V, float NoV, float a, float rough, float3 diffuse, float3 f0, float3 R, float3 world) {
+      float3 L = Sun.xyz; float NoL = saturate(dot(n,L)); float3 H = normalize(V+L);
+      float3 spec = D_GGX(saturate(dot(n,H)),a)*V_Smith(NoV,NoL,a)*F_Schlick(f0,saturate(dot(V,H)));
+      float3 skyIrradiance = lerp(Lin(Ground.rgb)*.8, Lin(Zenith.rgb)*1.6 + Lin(Horizon.rgb)*.6, n.y*.5+.5);
+      float aa = a; float3 rig = 0;
+      if (StudioParams[14].w > .5) {
+        aa = max(a, .035);
+        spec = D_GGX(saturate(dot(n,H)), aa)*V_Smith(NoV, NoL, aa)*F_Schlick(f0, saturate(dot(V,H)));
+        rig = PreviewRig(n, V, NoV, aa, diffuse, f0);
+      }
+      return (diffuse/PI + spec)*SunColor.rgb*NoL*(NoL > 0 ? SunShadow(world + n*(.04 + .12*(1 - NoL))) : 1) + rig + AoKeepSky(diffuse*skyIrradiance, SkyVisibility(world, n)) + AoKeepFall(lerp(SkyLinear(R)*(1-rough*.5), Refl.rgb, Refl.a), EnvBRDF(f0, rough, NoV));
+    }
     float3 Light(float3 albedo, float3 n, float rough, float metal, float3 world) {
       float3 V = normalize(EyeFog.xyz - world); float NoV = saturate(dot(n,V)) + 1e-4;
       float3 diffuse = albedo*(1-metal); float3 f0 = lerp(.04, albedo, metal);
       float a = max(rough*rough, .003);
       float3 R = reflect(-V, n);
       float3 c = 0;
-      if (LightInfo.y > .5) {
-        c = diffuse*float3(.02,.024,.035) + SkyLinear(R)*EnvBRDF(f0, rough, NoV)*.5;
+      Refl = Reflections(world, R, rough, n);
+      if (StudioParams[19].w > 1.5) return ProbeDimShow(world, n);
+      if (StudioParams[19].w > .5) return ProbeDebug(world);
+      if (LightInfo.y > .5 || StudioParams[1].z > .5) {
+        c = LightInfo.y > .5 ? diffuse*AmbientOr(StudioParams[3].z > .5 ? float3(.024,.024,.022) : float3(.02,.024,.035)) + lerp(SkyLinear(R)*.5*(StudioParams[3].z > .5 ? StudioParams[4].z : 1)*(StudioParams[18].y > .5 ? StudioParams[18].z : 1), Refl.rgb, Refl.a)*EnvBRDF(f0, rough, NoV) : SunSky(n, V, NoV, a, rough, diffuse, f0, R, world)*max(StudioParams[1].w, 1);
+        // Global illumination (GlobalIllumination/GlobalIllumination.cs): off, this branch is all that runs.
+        [branch] if (StudioParams[30].x > .5) {
+          float4 gi; float cover = GiAt(world, gi);
+          if (StudioParams[30].z > .5) return GiShow(gi, cover);
+          if (LightInfo.y > .5) {
+            AoGiNight = 1 - cover*StudioParams[30].w*(1 - gi.a);
+            c -= diffuse*AmbientOr(StudioParams[3].z > .5 ? float3(.024,.024,.022) : float3(.02,.024,.035))*(1 - AoGiNight);
+            // The lamps' bounce (the only light the probes gather at night).
+            AoGi = diffuse*gi.rgb*(StudioParams[30].y*cover);
+            c += AoGi;
+          } else {
+            // The sky term's two halves (SunSky): the ground half gives way to the bounce, the sky half takes the probes' sky visibility.
+            float up = n.y*.5 + .5;
+            float3 ground = diffuse*Lin(Ground.rgb)*.8*(1 - up), sky = diffuse*(Lin(Zenith.rgb)*1.6 + Lin(Horizon.rgb)*.6)*up;
+            float3 before = AoSkyD*AoSkyV;
+            AoSkyV = lerp(AoSkyV, min(AoSkyV, gi.a), cover);
+            AoSkyD = sky + ground*(1 - cover);
+            AoGi = diffuse*gi.rgb*(StudioParams[30].y*cover);
+            c += (AoSkyD*AoSkyV + AoGi - before)*max(StudioParams[1].w, 1);
+          }
+        }
+        // The lights-only terms are taken again inside the branch: off, nothing of the occlusion runs.
+        float3 f0L = f0;
+        [branch] if (StudioParams[28].x > .5) {
+          float ao = AoAt(world); if (StudioParams[28].w > .5) return AoShow(ao);
+          AoSo = AoSpecular(ao, NoV, rough);
+          f0L *= lerp(1, ao, StudioParams[29].w);
+          if (LightInfo.y > .5) { AoSkyD = 0; AoEnv = EnvBRDF(f0, rough, NoV); AoAmb = diffuse*AmbientOr(StudioParams[3].z > .5 ? float3(.024,.024,.022) : float3(.02,.024,.035))*AoGiNight;
+            AoFall = lerp(SkyLinear(R)*.5*(StudioParams[3].z > .5 ? StudioParams[4].z : 1)*(StudioParams[18].y > .5 ? StudioParams[18].z : 1), Refl.rgb, Refl.a)*AoEnv; }
+          else AoAmb = 0;
+          c -= AoCut(ao)*(LightInfo.y > .5 ? 1 : max(StudioParams[1].w, 1));
+        }
         // The nearest 160 lights (sorted by the host), with a light Blinn-Phong highlight:
         // every textured pixel runs this loop.
         uint count=min((uint)LightInfo.x, 160u);
         float power = clamp(2/(a*a) - 2, 1, 2048), norm = (power + 8)/(8*PI);
-        for (uint i=0;i<count;i++) {
-          PreviewLight l=PreviewLights[i];
-          float3 L=l.position-world; float d2=dot(L,L);
+        bool roomOn = LightInfo.y > .5 && StudioParams[18].y > .5; float3 envAcc = 0;
+        uint pc=PixelChannels(world);
+        if(LightInfo.w<0) { float s=2; for(uint k=0;k<count;k++){ PreviewLight q=PreviewLights[k]; if(q.pad.z>.5 && length(q.position-world)<q.radius) s=min(s,LightShadow(q,world)); } return s>1.5?float3(.3,.3,.3):float3(1-s,s,0); }
+        uint2 lc=LightCell(world,count);
+        for (uint j=0;j<lc.y;j++) {
+          uint li=LightIndex[lc.x+j]; PreviewLight l=PreviewLights[li];
+          if((LightChannelOf(l)&pc)==0) continue;
+          float3 L=ShapeVector(li,l.position,world); float d2=dot(L,L);
           if (d2>=l.radius*l.radius) continue;
           float d=sqrt(d2); L/=max(d,1e-3);
-          float w=saturate(1-d2*d2/(l.radius*l.radius*l.radius*l.radius)); w*=w;
-          float cone=1; if (l.spot>.5) cone=saturate((dot(-L,l.direction)-l.cosOuter)/max(l.cosInner-l.cosOuter,1e-3));
+          float w=saturate(1-d2*d2/(l.radius*l.radius*l.radius*l.radius)); w*=w; w*=LightShadowSoft(li,l,world);
+          float cone=Emission(li,l,L); if (l.spot>.5) cone=saturate((dot(-L,l.direction)-l.cosOuter)/max(l.cosInner-l.cosOuter,1e-3));
           float NoL=saturate(dot(n,L));
-          float spec=pow(saturate(dot(n,normalize(V+L))), power)*norm;
-          c += (diffuse/PI + f0*spec)*l.color*(w/(d2+1))*NoL*cone*PI;
+          float spec=AreaSpec(li, l, world, n, V, R, a, L, power, norm);
+          if (roomOn) envAcc += l.color*(w*Falloff(li,max(d,1.)))*cone*(dot(n,L)*.5+.5);
+          c += (diffuse/PI*ShapeDiffuse(li) + f0L*spec*ShapeSpecular(li))*l.color*(w*Falloff(li,d))*NoL*cone*PI;
         }
-        return c;
+        if (roomOn) { float3 room = EnvBRDF(f0, rough, NoV)*envAcc*StudioParams[18].w*(1 - Refl.a); c += room; [branch] if (StudioParams[28].x > .5) c -= room*(1 - AoSo); }
+        return LightInfo.y > .5 ? c : c/max(StudioParams[1].w, 1);
       }
       float3 L = Sun.xyz; float NoL = saturate(dot(n,L)); float3 H = normalize(V+L);
       float3 spec = D_GGX(saturate(dot(n,H)),a)*V_Smith(NoV,NoL,a)*F_Schlick(f0,saturate(dot(V,H)));
       c = (diffuse/PI + spec)*SunColor.rgb*NoL;
       float3 skyIrradiance = lerp(Lin(Ground.rgb)*.8, Lin(Zenith.rgb)*1.6 + Lin(Horizon.rgb)*.6, n.y*.5+.5);
-      c += diffuse*skyIrradiance + SkyLinear(R)*EnvBRDF(f0, rough, NoV)*(1-rough*.5);
+      c += AoKeepAmb(diffuse*skyIrradiance) + AoKeepFall(lerp(SkyLinear(R)*(1-rough*.5), Refl.rgb, Refl.a), EnvBRDF(f0, rough, NoV));
+      [branch] if (StudioParams[28].x > .5) { float ao = AoAt(world); if (StudioParams[28].w > .5) return AoShow(ao); AoSo = AoSpecular(ao, NoV, rough); c -= AoCut(ao); }
       return c;
     }
     float3 Aces(float3 x) { return saturate((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14)); }
-    float3 Display(float3 c) { return pow(Aces(c*TimeExposure.y), 1/2.2); }
-    float3 Selected(float3 c, float4 color) { return color.w > 1.5 ? lerp(c, color.rgb*1.4, .55) : c; }
+    Texture3D<float4> GradeLut : register(t125);
+    SamplerState GradeSampler : register(s6);
+    float3 GameGrade(float3 x) {
+      float3 s = saturate(x);
+      float3 l = StudioParams[5].x > 1.5 ? (x > .010591 ? .247190*log10(5.555556*x + .052272) + .385537 : 5.367655*x + .092809)
+        : StudioParams[5].x > .5 ? (s <= .0031308 ? 12.92*s : 1.055*pow(s, 1/2.4) - .055) : s;
+      float3 o = saturate(GradeLut.SampleLevel(GradeSampler, l*(31./32) + .5/32, 0).rgb);
+      return StudioParams[5].y > .5 ? o : (o <= .0031308 ? 12.92*o : 1.055*pow(o, 1/2.4) - .055);
+    }
+    float3 Display(float3 c) { return StudioParams[4].x > .5 ? GameGrade(max(c*TimeExposure.y, 0)) : pow(Aces(c*TimeExposure.y), 1/2.2); }
+    float3 Selected(float3 c, float4 color) { float t = SelectionTint(); return color.w > 1.5 ? c*lerp(1, color.rgb*1.5, t) + color.rgb*(t*.04) : c; }
 
     // Tangent frame from screen-space derivatives (no tangents in the vertex data).
     float3 Perturb(float3 N, float3 p, float2 uv, float3 tn) {
@@ -746,6 +1276,14 @@ public sealed partial class D3DRenderer
     }
     float3 TangentNormal(float4 s, float strength) { float2 xy = (s.xy*2-1)*strength; return normalize(float3(xy, sqrt(saturate(1-dot(xy,xy))) + 1e-3)); }
 
+    // Materials/MaterialAnimation.cs: a blinking (mode 1) or flickering (mode 2) light;
+    // Layers[2].tile = (mode, cycles per second, lowest level, phase in cycles), Layers[2].color.z = the blink's smoothness.
+    float AnimBlink() {
+      float4 b = Layers[2].tile;
+      if (b.x < .5) return 1;
+      if (b.x < 1.5) { float w = sin((TimeExposure.x*b.y + b.w)*6.2831853)*.5 + .5; float k = max(Layers[2].color.z, .02)*.5; return lerp(b.z, 1, smoothstep(.5 - k, .5 + k, w)); }
+      return lerp(b.z, 1, frac(sin((floor(TimeExposure.x*b.y*.1) + b.w)*12.9898)*43758.5453));
+    }
     // Screens: the picture top-down; an atlas shows one frame at a time.
     float2 ScreenUv(float2 uv) {
       if (Aux.w > .5) uv.y = 1 - uv.y;
@@ -758,11 +1296,11 @@ public sealed partial class D3DRenderer
     }
 
     // Multilayer levels: (In.x, In.y, Out.x, Out.y).
-    float Level(float x, float4 l) { return lerp(l.w, l.z, saturate((x - l.y)/max(l.x - l.y, 1e-4))); }
+    float Level(float x, float4 l) { return saturate(saturate(x*l.x + l.y)*l.z + l.w); }
 
     struct Surface { float3 albedo; float alpha; float3 n; float rough; float metal; float3 emissive; };
     Surface Standard(MOut v, bool front) {
-      float2 uv = ScreenUv(v.uv*UvXform.xy + UvXform.zw);
+      float2 uv = ScreenUv(v.uv*UvXform.xy + UvXform.zw + frac(TimeExposure.x*Layers[2].color.xy));
       uint f = Flags.x;
       float4 base = (f & 1) ? BaseTex.Sample(S, uv) : float4(1,1,1,1);
       if (f & 256) base.rgb = v.color.rgb;
@@ -806,7 +1344,7 @@ public sealed partial class D3DRenderer
         float3 e = EmissiveColor.rgb*Misc.z;
         if (Flags.z == 4) { e *= (f & 1) ? base.rgb : 1; s.albedo *= .15; }   // emissive kinds: the texture is the light
         else if (f & 16) e *= EmissiveTex.Sample(S, uv).rgb;
-        s.emissive = e*(LightInfo.y > .5 ? 1.6 : 1);
+        s.emissive = e*(LightInfo.y > .5 && StudioParams[3].z < .5 ? 1.6 : 1)*AnimBlink()*(StudioParams[4].x > .5 ? StudioParams[4].y : 1);
       }
       return s;
     }
@@ -853,7 +1391,7 @@ public sealed partial class D3DRenderer
 
     float4 MultilayerPS(MOut v, bool front:SV_IsFrontFace):SV_TARGET {
       float2 uv = v.uv; float2 dx = ddx(uv), dy = ddy(uv);
-      float3 albedo = .5; float2 nxy = 0; float rough = .5, metal = 0;
+      float3 albedo = .5; float2 nxy = 0; float2 mbAcc = 0; float rough = .5, metal = 0;
       // Terrain (UVs from the position, scale in UvXform.x): the layers seen from above, and from
       // the sides where the ground is steep; UVs from above alone stretch them into streaks down
       // slopes. Its detail normals are then bent in world space (dN), not by a UV tangent frame.
@@ -867,6 +1405,14 @@ public sealed partial class D3DRenderer
         [branch] if ((uint)i < count) {
           Layer l = Layers[i];
           float w = i == 0 ? 1 : ((Flags.x & 32) ? MaskArray.SampleGrad(S, float3(uv, i), dx, dy) : 0);
+          float2 mbn = 0;
+          [branch] if (i > 0 && (l.flags.x & 16)) {
+            float mbTile = asfloat(l.flags.y); float2 cn = f16tof32(uint2(l.flags.z, l.flags.z >> 16)); float2 mbo = f16tof32(uint2(l.flags.w, l.flags.w >> 16));
+            float4 mb = LayerMicro[i].SampleGrad(S, uv*mbTile + mbo, dx*mbTile, dy*mbTile);
+            float c = max(cn.x, 1e-5);
+            w = saturate(((1 - c)*(mb.a + w - 1) + c*w)/c);
+            mbn = w < 1 ? (mb.xy*2 - 1)*cn.y : 0;
+          }
           w *= l.color.w;
           [branch] if (w > .002) {
             LayerSample s = (LayerSample)0, t; float3 d = 0;
@@ -874,10 +1420,11 @@ public sealed partial class D3DRenderer
             [branch] if (tw.x > 0) { t = SampleLayer(l, LayerColor[i], LayerNormal[i], LayerRough[i], LayerMetal[i], sx, sxdx, sxdy); AddLayerSample(s, t, tw.x); d += float3(0, t.n.y, t.n.x)*tw.x; }
             [branch] if (tw.z > 0) { t = SampleLayer(l, LayerColor[i], LayerNormal[i], LayerRough[i], LayerMetal[i], sz, szdx, szdy); AddLayerSample(s, t, tw.z); d += float3(t.n.x, t.n.y, 0)*tw.z; }
             w = saturate(w);
-            albedo = lerp(albedo, s.c, w); nxy = lerp(nxy, s.n, w); dN = lerp(dN, d, w); rough = lerp(rough, s.r, w); metal = lerp(metal, s.m, w);
+            albedo = lerp(albedo, s.c, w); nxy = lerp(nxy, s.n, w); mbAcc = lerp(mbAcc, mbn, w); dN = lerp(dN, d, w); rough = lerp(rough, s.r, w); metal = lerp(metal, s.m, w);
           }
         }
       }
+      nxy += mbAcc;
       if (Flags.x & 4096) albedo *= TerrainTint.SampleGrad(S, uv, dx, dy).rgb*2;
       float3 N = normalize(v.normal); if (!front) N = -N;
       if (Flags.x & 64) {
@@ -893,6 +1440,76 @@ public sealed partial class D3DRenderer
       float3 c = Light(albedo, N, saturate(rough), saturate(metal), v.world);
       SunDisk = 1;
       return float4(Display(Selected(Fog(c, v.world), v.color)), 1);
+    }
+
+    // The game's holograms (hologram.mt, particles_hologram.mt on a mesh), approximated.
+    float HoloHash(float x) { return frac(sin(x*12.9898)*43758.5453); }
+    float4 HologramPS(MOut v, bool front:SV_IsFrontFace):SV_TARGET {
+      ClipFar(v.world);
+      float2 uv = v.uv*UvXform.xy + UvXform.zw;
+      float3 n = normalize(v.normal); if (!front) n = -n;
+      float3 V = normalize(EyeFog.xyz - v.world);
+      float NoV = saturate(abs(dot(n, V)));
+      float4 surf = Layers[0].color, shad = Layers[0].tile, edge = Layers[0].rough, dots = Layers[0].metal;
+      float4 scan = Layers[1].color, flick = Layers[1].tile, muv = Layers[1].rough;
+      float fade = AirFade(v.world);
+      float h = v.world.y + Origin.y;
+      if (flick.w > .5) {
+        float4 t = (Flags.x & 1) ? BaseTex.Sample(S, uv*muv.xy + frac(TimeExposure.x*muv.zw)) : 1;
+        float shape = t.a;
+        float2 gd = frac(uv*max(dots.w, 1)) - .5;
+        float3 cc = surf.rgb*max(shad.w, 1)*.12*lerp(.5, 1, smoothstep(.45, .2, length(gd)));
+        cc *= lerp(.6, 1, step(frac(h*12 - TimeExposure.x*.35), .6));
+        float cover = saturate(shape*surf.w)*fade*HologramStrength();
+        return float4(Display(Selected(cc, v.color))*cover, cover*saturate(1 - flick.z));
+      }
+      float lit = LightInfo.y > .5 ? .7 : saturate(dot(n, Sun.xyz))*.5 + .5;
+      float3 c;
+      if (Flags.x & 1) {
+        // With a diffuse map the colour is the map times DotsColor, as the community Blender
+        // importer reads hologram.mt: the paper lantern (near-white SurfaceColor, red DotsColor)
+        // is red and keeps its pattern. Most holograms carry the same SurfaceColor and DotsColor.
+        float3 tex = BaseTex.Sample(S, uv).rgb;
+        c = lerp(shad.rgb, dots.rgb, saturate(lit + shad.w*.3))*tex;
+      }
+      else c = lerp(shad.rgb, surf.rgb, saturate(lit + shad.w*.3));
+      float rim = pow(1 - NoV, 2);
+      c += edge.rgb*rim*edge.w*.35;
+      float s = frac(h*max(scan.x, 1)/40 - TimeExposure.x*.35);
+      c *= lerp(.35, 1, step(s, lerp(.25, .85, saturate((scan.y + 4)/5))));
+      float2 g = frac(uv*max(dots.w, 1)/4) - .5;
+      c += dots.rgb*smoothstep(.3, .15, length(g))*saturate(scan.w*(.3 + rim))*.5;
+      if (HoloHash(floor(TimeExposure.x*14) + dots.w) < flick.x) c *= max(flick.y, .15);
+      c *= (1 + scan.z)*1.6;
+      // Under the game's LUT the emissive gain applies, as on emissive surfaces and screens:
+      // the LUT keeps the range Studio's ACES curve flattened, and the surface burned white.
+      if (StudioParams[4].x > .5) c *= StudioParams[4].y;
+      float cover = saturate(surf.w)*fade*HologramStrength();
+      return float4(Display(Selected(c, v.color))*cover, cover*.6*saturate(1 - flick.z));
+    }
+
+    // The game's transparent screens (parallaxscreen_transparent.mt), approximated.
+    // Layers[3].color = IntensityPerLayer; Layers[3].tile = (LayersSeparation, additive). Up to four copies of
+    // the picture, each deeper along the view; the picture's alpha is the coverage.
+    float4 ScreenTransparentPS(MOut v, bool front:SV_IsFrontFace):SV_TARGET {
+      ClipFar(v.world);
+      if (StudioParams[0].w > .5) return float4(1, 0, 1, 1);
+      float2 uv = v.uv*UvXform.xy + UvXform.zw + frac(TimeExposure.x*Layers[2].color.xy);
+      float3 n = normalize(v.normal); if (!front) n = -n;
+      float3 V = normalize(EyeFog.xyz - v.world);
+      float3 tv = float3(dot(-V, normalize(ddx(v.world))), dot(-V, normalize(ddy(v.world))), dot(-V, n));
+      float2 shift = tv.xy/max(abs(tv.z), .25)*Layers[3].tile.x;
+      float4 w = Layers[3].color; float3 c = 0; float a = 0;
+      [unroll] for (int i = 0; i < 4; i++) {
+        [branch] if (w[i] > 0) { float4 t = (Flags.x & 1) ? BaseTex.Sample(S, ScreenUv(uv + shift*i)) : 1; c += t.rgb*w[i]; a += t.a*w[i]; }
+      }
+      c *= EmissiveColor.rgb*Misc.z*(LightInfo.y > .5 ? 1.6 : 1)*AnimBlink();
+      float fade = AirFade(v.world)*HologramStrength();
+      a = saturate(a*BaseScale.a)*fade;
+      // Alpha blend: the picture shows by its coverage (WolvenKit's port feeds it to the BSDF alpha);
+      // additive: the whole light adds, nothing behind darkens.
+      bool additive = Layers[3].tile.y > .5;
+      return float4(Display(Selected(c*(StudioParams[4].x > .5 ? StudioParams[4].y : 1), v.color))*(additive ? fade : a), additive ? 0 : a);
     }
 
     // Glass: the sky and the sun reflected (Fresnel), the tint over what is behind.

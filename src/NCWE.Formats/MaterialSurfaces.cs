@@ -20,7 +20,7 @@ namespace NCWE.Formats;
 public sealed partial class GameArchiveIndex
 {
     // Masked: the instance the surface uses, or one it derives from, cuts its alpha out (CMaterialInstance.enableMask).
-    private sealed record MaterialChain(string Template, Dictionary<string, IRedType> Values) { public bool Masked { get; init; } }
+    internal sealed record MaterialChain(string Template, Dictionary<string, IRedType> Values) { public bool Masked { get; init; } }
     private sealed record SurfaceLayerTemplate(ulong Color, ulong Normal, ulong Roughness, ulong Metalness, float Tiling,
         Dictionary<string, Vector3> ColorScales, Dictionary<string, float> NormalStrengths,
         Dictionary<string, Vector2> RoughIn, Dictionary<string, Vector2> RoughOut, Dictionary<string, Vector2> MetalIn, Dictionary<string, Vector2> MetalOut);
@@ -387,8 +387,17 @@ public sealed partial class GameArchiveIndex
     public static bool IsHiddenTemplate(string template) => !IsLayeredTemplate(template) && HiddenTemplates.Any(template.Contains);
     private static readonly string[] EmissiveTemplates = ["neon_tubes", "signages", "parallaxscreen", "television_ad", "hologram", "neon_parallax", "diode_pavements", "animated_ceiling"];
 
-    // cutUnmasked: an instance that is not masked still cuts at the threshold it carries (road bakes).
+    // Every classified material hands its chain to HologramCapture, which keeps the hologram, animation and
+    // transparent-screen parameters Studio's own classification does not.
     private SurfaceMaterial? Classify(MaterialChain chain, string key, bool cutUnmasked = false)
+    {
+        var material = ClassifyChain(chain, key, cutUnmasked);
+        HologramCapture.Capture(material, chain);
+        return material;
+    }
+
+    // cutUnmasked: an instance that is not masked still cuts at the threshold it carries (road bakes).
+    private SurfaceMaterial? ClassifyChain(MaterialChain chain, string key, bool cutUnmasked)
     {
         string t = chain.Template; var v = chain.Values;
         if (t.Length == 0) return null;
@@ -575,9 +584,11 @@ public sealed partial class GameArchiveIndex
                     float strength = t is not null && (t.NormalStrengths.TryGetValue(Name(layer.NormalStrength), out var s) || t.NormalStrengths.TryGetValue("null", out s)) ? s : 1;
                     var roughIn = Levels(t?.RoughIn, layer.RoughLevelsIn); var roughOut = Levels(t?.RoughOut, layer.RoughLevelsOut);
                     var metalIn = Levels(t?.MetalIn, layer.MetalLevelsIn); var metalOut = Levels(t?.MetalOut, layer.MetalLevelsOut);
-                    layers.Add(new(t?.Color ?? 0, t?.Normal ?? 0, t?.Roughness ?? 0, t?.Metalness ?? 0, color, (float)layer.MatTile * (t?.Tiling ?? 1),
+                    var built = new MaterialLayer(t?.Color ?? 0, t?.Normal ?? 0, t?.Roughness ?? 0, t?.Metalness ?? 0, color, (float)layer.MatTile * (t?.Tiling ?? 1),
                         new((float)layer.OffsetU, (float)layer.OffsetV), (float)layer.Opacity, strength,
-                        new(roughIn.X, roughIn.Y, roughOut.X, roughOut.Y), new(metalIn.X, metalIn.Y, metalOut.X, metalOut.Y)));
+                        new(roughIn.X, roughIn.Y, roughOut.X, roughOut.Y), new(metalIn.X, metalIn.Y, metalOut.X, metalOut.Y));
+                    LayerMicroblendCapture.Capture(built, layer);
+                    layers.Add(built);
                 }
                 return layers.ToArray();
             });

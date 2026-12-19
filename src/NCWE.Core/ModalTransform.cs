@@ -20,7 +20,7 @@ public sealed class ModalTransform
     public bool Plane { get; private set; }
     // The object's own axes rather than the world's. A scale is always along the object's axes.
     public bool Local { get; private set; }
-    public string Typed { get; private set; } = "";
+    public string Typed { get; internal set; } = "";
     // The pivot as the transform started.
     public Matrix4x4 Start { get; }
     // What the last update came to: the move in game metres, the turn in degrees (counter-clockwise

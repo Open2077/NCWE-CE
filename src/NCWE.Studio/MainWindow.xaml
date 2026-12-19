@@ -10,7 +10,7 @@
     xmlns:uved="using:NCWE.Studio.UvEditor"
     Title="NCWE Studio — Night City World Editor">
 
-    <Grid x:Name="Root" Background="{StaticResource ShellBackgroundBrush}" AllowDrop="True" DragOver="OnRootDragOver" Drop="OnRootDrop">
+    <Grid x:Name="Root" x:FieldModifier="internal" Background="{StaticResource ShellBackgroundBrush}" AllowDrop="True" DragOver="OnRootDragOver" Drop="OnRootDrop">
         <Grid.RowDefinitions>
             <RowDefinition Height="34" />
             <RowDefinition Height="*" />
@@ -27,7 +27,7 @@
                 <ColumnDefinition x:Name="CaptionColumn" Width="140" />
             </Grid.ColumnDefinitions>
             <Image Source="ms-appx:///Assets/ncwe-logo.png" Height="20" Stretch="Uniform" VerticalAlignment="Center" Margin="10,0,6,0" AutomationProperties.Name="NCWE" />
-            <MenuBar x:Name="MainMenu" Grid.Column="1" VerticalAlignment="Center" Height="30">
+            <MenuBar x:Name="MainMenu" x:FieldModifier="internal" Grid.Column="1" VerticalAlignment="Center" Height="30">
                 <MenuBarItem Title="File">
                     <MenuFlyoutItem Text="Home screen" Click="OnShowHome"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE80F;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                     <MenuFlyoutSeparator />
@@ -130,7 +130,7 @@
                     <!-- How placing and transforming behave (MainWindow.Preferences). -->
                     <MenuFlyoutSubItem Text="Preferences">
                         <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutSubItem.Icon>
-                        <ToggleMenuFlyoutItem x:Name="AlignPlacedMenu" Text="Line up placed objects with their neighbour" IsChecked="True" Click="OnAlignPlacedMenu"
+                        <ToggleMenuFlyoutItem x:Name="AlignPlacedMenu" x:FieldModifier="internal" Text="Line up placed objects with their neighbour" IsChecked="True" Click="OnAlignPlacedMenu"
                                               ToolTipService.ToolTip="An object placed beside another turns parallel to it and slides until their edges meet: floor tiles and wall panels come out joined. Hold Alt while clicking to place one exactly where you click."><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE71B;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                         <ToggleMenuFlyoutItem x:Name="BlenderKeysMenu" Text="Blender shortcuts (G move, R turn, S scale)" Click="OnBlenderKeysMenu"
                                               ToolTipService.ToolTip="With an object selected, G moves, R turns and S scales it with the mouse alone, without the gizmo. X, Y or Z keeps it to one axis (Shift: the plane without it), digits type the exact amount, a click or Enter keeps the result, the right button or Esc drops it."><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE765;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
@@ -151,33 +151,33 @@
                     <MenuFlyoutSeparator />
                     <MenuFlyoutSubItem Text="Shading">
                         <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE790;" /></MenuFlyoutSubItem.Icon>
-                        <RadioMenuFlyoutItem x:Name="ShadeMaterial" Text="Game materials (textures near the camera)" GroupName="Shading" Tag="Material" Click="OnShadingMenu" />
-                        <RadioMenuFlyoutItem x:Name="ShadeTinted" Text="Tint by resource" GroupName="Shading" Tag="Tinted" Click="OnShadingMenu" />
-                        <RadioMenuFlyoutItem x:Name="ShadeClay" Text="Clay" GroupName="Shading" Tag="Clay" Click="OnShadingMenu" />
-                        <RadioMenuFlyoutItem x:Name="ShadeType" Text="By node type" GroupName="Shading" Tag="NodeType" Click="OnShadingMenu" />
+                        <RadioMenuFlyoutItem x:Name="ShadeMaterial" x:FieldModifier="internal" Text="Game materials (textures near the camera)" GroupName="Shading" Tag="Material" Click="OnShadingMenu" />
+                        <RadioMenuFlyoutItem x:Name="ShadeTinted" x:FieldModifier="internal" Text="Tint by resource" GroupName="Shading" Tag="Tinted" Click="OnShadingMenu" />
+                        <RadioMenuFlyoutItem x:Name="ShadeClay" x:FieldModifier="internal" Text="Clay" GroupName="Shading" Tag="Clay" Click="OnShadingMenu" />
+                        <RadioMenuFlyoutItem x:Name="ShadeType" x:FieldModifier="internal" Text="By node type" GroupName="Shading" Tag="NodeType" Click="OnShadingMenu" />
                         <MenuFlyoutSeparator />
-                        <ToggleMenuFlyoutItem x:Name="SurfacesMenu" Text="Road textures (Material shading)" IsChecked="True" Click="OnSurfacesMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE913;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
-                        <ToggleMenuFlyoutItem x:Name="DecalsMenu" Text="Decals (Material shading)" IsChecked="True" Click="OnDecalsMenu"
+                        <ToggleMenuFlyoutItem x:Name="SurfacesMenu" x:FieldModifier="internal" Text="Road textures (Material shading)" IsChecked="True" Click="OnSurfacesMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE913;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
+                        <ToggleMenuFlyoutItem x:Name="DecalsMenu" x:FieldModifier="internal" Text="Decals (Material shading)" IsChecked="True" Click="OnDecalsMenu"
                                               ToolTipService.ToolTip="Graffiti, stains, markings and signs the game projects onto walls and ground, drawn as it draws them."><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B9;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                     </MenuFlyoutSubItem>
-                    <ToggleMenuFlyoutItem x:Name="WireframeMenu" Text="Wireframe" Click="OnWireframeMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE80A;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
-                    <ToggleMenuFlyoutItem x:Name="GameFacesMenu" Text="Faces as the game draws them (backs hidden)" Click="OnGameFacesMenu"
+                    <ToggleMenuFlyoutItem x:Name="WireframeMenu" x:FieldModifier="internal" Text="Wireframe" Click="OnWireframeMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE80A;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
+                    <ToggleMenuFlyoutItem x:Name="GameFacesMenu" x:FieldModifier="internal" Text="Faces as the game draws them (backs hidden)" Click="OnGameFacesMenu"
                                           ToolTipService.ToolTip="On: a surface the game draws from its front only (most walls, floors and props) is not drawn from behind, so a facade seen from inside a room is not there, as in game; leaves, cloth and glass keep both sides. Off: both sides of everything."><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE7FC;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                     <MenuFlyoutSeparator />
                     <!-- What is drawn over the scene to work with it. -->
                     <MenuFlyoutSubItem Text="Overlays">
                         <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE890;" /></MenuFlyoutSubItem.Icon>
                         <ToggleMenuFlyoutItem x:Name="SelectionBoundsMenu" Text="Selection and hover boxes" IsChecked="True" Click="OnSelectionBoundsMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B3;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
-                        <ToggleMenuFlyoutItem x:Name="CollisionMenu" Text="Collision shapes" Click="OnCollisionMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE81E;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
+                        <ToggleMenuFlyoutItem x:Name="CollisionMenu" x:FieldModifier="internal" Text="Collision shapes" Click="OnCollisionMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE81E;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                         <ToggleMenuFlyoutItem x:Name="TrafficMenu" Text="Traffic paths around the camera" Click="OnTrafficMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE7EC;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
-                        <ToggleMenuFlyoutItem x:Name="NavigationMenu" Text="Navigation mesh around the camera" Click="OnNavigationMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F0;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
+                        <ToggleMenuFlyoutItem x:Name="NavigationMenu" x:FieldModifier="internal" Text="Navigation mesh around the camera" Click="OnNavigationMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F0;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                         <ToggleMenuFlyoutItem x:Name="SectorBoundsMenu" Text="Sector bounds" Click="OnSectorBoundsMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xECA5;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                         <ToggleMenuFlyoutItem x:Name="PlaceholderMenu" Text="Show unsupported placeholders" Click="OnPlaceholderMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE9CE;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                     </MenuFlyoutSubItem>
                     <MenuFlyoutSubItem Text="Icons">
                         <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE707;" /></MenuFlyoutSubItem.Icon>
                         <!-- The project's own elements, then the game's: each with its distance. -->
-                        <ToggleMenuFlyoutItem x:Name="ProjectIconsMenu" Text="Your project's elements" IsChecked="True" Click="OnProjectIconsMenu"
+                        <ToggleMenuFlyoutItem x:Name="ProjectIconsMenu" x:FieldModifier="internal" Text="Your project's elements" IsChecked="True" Click="OnProjectIconsMenu"
                                               ToolTipService.ToolTip="The icons of the lights, effects, sounds, decals and doors you added. Off: only the selected ones show, and the Elements tool, which works on them, still shows them all."><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8EC;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                         <MenuFlyoutSubItem Text="Their distance">
                             <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE81D;" /></MenuFlyoutSubItem.Icon>
@@ -188,8 +188,8 @@
                             <RadioMenuFlyoutItem x:Name="ProjectIconRange150" Text="150 m" GroupName="ProjectIconRange" Tag="150" Click="OnProjectIconRangeMenu" />
                         </MenuFlyoutSubItem>
                         <MenuFlyoutSeparator />
-                        <ToggleMenuFlyoutItem x:Name="MarkersMenu" Text="The game's lights, sounds and effects" Click="OnMarkersMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xEA80;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
-                        <ToggleMenuFlyoutItem x:Name="DoorIconsMenu" Text="The game's doors" Click="OnDoorIconsMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A1;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
+                        <ToggleMenuFlyoutItem x:Name="MarkersMenu" x:FieldModifier="internal" Text="The game's lights, sounds and effects" Click="OnMarkersMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xEA80;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
+                        <ToggleMenuFlyoutItem x:Name="DoorIconsMenu" x:FieldModifier="internal" Text="The game's doors" Click="OnDoorIconsMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A1;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                         <MenuFlyoutItem Text="Distance of the game's icons" IsEnabled="False" />
                         <RadioMenuFlyoutItem x:Name="IconRange25" Text="25 m" GroupName="IconRange" Tag="25" Click="OnIconRangeMenu" />
                         <RadioMenuFlyoutItem x:Name="IconRange50" Text="50 m" GroupName="IconRange" Tag="50" Click="OnIconRangeMenu" />
@@ -212,14 +212,14 @@
                         <RadioMenuFlyoutItem x:Name="DrawDistance800" Text="800 m" GroupName="DrawDistance" Tag="800" Click="OnDrawDistanceMenu" />
                         <RadioMenuFlyoutItem x:Name="DrawDistanceOther" Text="Other distance…" GroupName="DrawDistance" Tag="other" Click="OnDrawDistanceMenu" />
                     </MenuFlyoutSubItem>
-                    <ToggleMenuFlyoutItem x:Name="AtmosphereMenu" Text="Sky and distance fog" Click="OnAtmosphereMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE753;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
-                    <ToggleMenuFlyoutItem x:Name="NightMenu" Text="Night lighting preview (lights)" Click="OnNightMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE708;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
+                    <ToggleMenuFlyoutItem x:Name="AtmosphereMenu" x:FieldModifier="internal" Text="Sky and distance fog" Click="OnAtmosphereMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE753;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
+                    <ToggleMenuFlyoutItem x:Name="NightMenu" x:FieldModifier="internal" Text="Night lighting preview (lights)" Click="OnNightMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE708;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                     <MenuFlyoutSubItem x:Name="VariantsMenu" Text="Quest variants"
                                        ToolTipService.ToolTip="Places have states that quests switch on and off (barriers, story props, wrecks). The world is shown as the game starts it; show the others here.">
                         <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE7C1;" /></MenuFlyoutSubItem.Icon>
                     </MenuFlyoutSubItem>
                     <MenuFlyoutSeparator />
-                    <ToggleMenuFlyoutItem x:Name="PlayEffectsMenu" Text="Play visual effects around the camera" IsChecked="True" Click="OnPlayEffectsMenu"
+                    <ToggleMenuFlyoutItem x:Name="PlayEffectsMenu" x:FieldModifier="internal" Text="Play visual effects around the camera" IsChecked="True" Click="OnPlayEffectsMenu"
                                           ToolTipService.ToolTip="The particle systems and effects of the game and of the project near the camera play in the view (fire, smoke, steam, sparks, dust), simulated from the game's own files. Screen effects, trails, beams and distortion are not drawn."><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xECAD;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                     <ToggleMenuFlyoutItem x:Name="HearGameSoundsMenu" Text="Hear the game's sounds around the camera" Click="OnHearGameSoundsMenu"
                                           ToolTipService.ToolTip="The game's sound emitters near the camera play the event they play in game (ambiences, machines, crowds), each from its place. Rooms, reverb and what the game mixes by situation are not reproduced."><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE767;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
@@ -239,7 +239,7 @@
                         <RadioMenuFlyoutItem x:Name="LoadingArea1000" Text="1 000 m" GroupName="LoadingHold" Tag="1000" Click="OnLoadingMenu" />
                         <RadioMenuFlyoutItem x:Name="LoadingAreaOther" Text="Other distance…" GroupName="LoadingHold" Tag="other" Click="OnLoadingMenu" />
                     </MenuFlyoutSubItem>
-                    <ToggleMenuFlyoutItem x:Name="PreflightMenu" Text="Preload surroundings in the background" IsChecked="True" Click="OnPreflightMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE9F5;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
+                    <ToggleMenuFlyoutItem x:Name="PreflightMenu" x:FieldModifier="internal" Text="Preload surroundings in the background" IsChecked="True" Click="OnPreflightMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE9F5;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                     <MenuFlyoutItem Text="Prepare cache for the whole city" Click="OnPrepareCity"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE826;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                 </MenuBarItem>
                 <MenuBarItem Title="Window">
@@ -260,7 +260,7 @@
                         <MenuFlyoutItem.KeyboardAccelerators><KeyboardAccelerator Modifiers="Control" Key="L" /></MenuFlyoutItem.KeyboardAccelerators>
                     </MenuFlyoutItem>
                     <MenuFlyoutSeparator />
-                    <ToggleMenuFlyoutItem x:Name="ToolbarVerticalMenu" Text="Vertical floating toolbar" Click="OnToolbarVerticalMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE784;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
+                    <ToggleMenuFlyoutItem x:Name="ToolbarVerticalMenu" x:FieldModifier="internal" Text="Vertical floating toolbar" Click="OnToolbarVerticalMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE784;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                     <MenuFlyoutItem Text="Reset floating toolbar position" Click="OnResetToolbar"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE777;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                 </MenuBarItem>
                 <MenuBarItem Title="Collaborate">
@@ -295,29 +295,29 @@
             <Grid x:Name="DragRegion" Grid.Column="2" Background="Transparent" />
             <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8" Margin="0,0,12,0">
                 <!-- Mode: the world, or one of NCWE's studios taking the workspace (Window ▸ VFX editor Ctrl+Shift+V, Animation studio Ctrl+Shift+A) -->
-                <DropDownButton x:Name="ModeButton" Padding="9,3" MinHeight="26" VerticalAlignment="Center"
+                <DropDownButton x:Name="ModeButton" x:FieldModifier="internal" Padding="9,3" MinHeight="26" VerticalAlignment="Center"
                                 ToolTipService.ToolTip="Switch between the world and NCWE's studios (VFX, animation)">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon x:Name="ModeGlyph" Glyph="&#xE909;" FontSize="12" />
-                        <TextBlock x:Name="ModeText" Text="World" FontSize="12.5" />
+                        <FontIcon x:Name="ModeGlyph" x:FieldModifier="internal" Glyph="&#xE909;" FontSize="12" />
+                        <TextBlock x:Name="ModeText" x:FieldModifier="internal" Text="World" FontSize="12.5" />
                     </StackPanel>
                     <DropDownButton.Flyout>
                         <MenuFlyout Placement="BottomEdgeAlignedRight">
-                            <RadioMenuFlyoutItem x:Name="ModeWorldItem" Text="World" GroupName="StudioMode" IsChecked="True" Click="OnModeWorld" ToolTipService.ToolTip="The world being built: the city, your objects, the export">
+                            <RadioMenuFlyoutItem x:Name="ModeWorldItem" x:FieldModifier="internal" Text="World" GroupName="StudioMode" IsChecked="True" Click="OnModeWorld" ToolTipService.ToolTip="The world being built: the city, your objects, the export">
                                 <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE909;" /></RadioMenuFlyoutItem.Icon>
                             </RadioMenuFlyoutItem>
                             <MenuFlyoutSeparator />
-                            <RadioMenuFlyoutItem x:Name="ModeVfxItem" Text="VFX studio  (Ctrl+Shift+V)" GroupName="StudioMode" Click="OnModeVfx" ToolTipService.ToolTip="Make and edit visual effects in a scene of their own (particles, curves, time line)">
+                            <RadioMenuFlyoutItem x:Name="ModeVfxItem" x:FieldModifier="internal" Text="VFX studio  (Ctrl+Shift+V)" GroupName="StudioMode" Click="OnModeVfx" ToolTipService.ToolTip="Make and edit visual effects in a scene of their own (particles, curves, time line)">
                                 <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE945;" /></RadioMenuFlyoutItem.Icon>
                             </RadioMenuFlyoutItem>
-                            <RadioMenuFlyoutItem x:Name="ModeAnimationItem" Text="Animation studio  (Ctrl+Shift+A)" GroupName="StudioMode" Click="OnModeAnimation" ToolTipService.ToolTip="Import and edit animations (FBX, glTF, BVH...) on the game's characters, build Open77 locomotion styles, export Open77 packages">
+                            <RadioMenuFlyoutItem x:Name="ModeAnimationItem" x:FieldModifier="internal" Text="Animation studio  (Ctrl+Shift+A)" GroupName="StudioMode" Click="OnModeAnimation" ToolTipService.ToolTip="Import and edit animations (FBX, glTF, BVH...) on the game's characters, build Open77 locomotion styles, export Open77 packages">
                                 <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE805;" /></RadioMenuFlyoutItem.Icon>
                             </RadioMenuFlyoutItem>
                         </MenuFlyout>
                     </DropDownButton.Flyout>
                 </DropDownButton>
                 <Rectangle Width="1" Height="16" Fill="{StaticResource HairlineBrush}" VerticalAlignment="Center" Margin="2,0,2,0" />
-                <Ellipse x:Name="DirtyDot" Width="7" Height="7" Fill="{StaticResource AccentBrush}" Visibility="Collapsed" VerticalAlignment="Center" />
+                <Ellipse x:Name="DirtyDot" x:FieldModifier="internal" Width="7" Height="7" Fill="{StaticResource AccentBrush}" Visibility="Collapsed" VerticalAlignment="Center" />
                 <Grid VerticalAlignment="Center">
                     <Button x:Name="ProjectTitleButton" Style="{StaticResource TitleBarLinkStyle}" Padding="8,0" Click="OnProjectTitleClick"
                             PointerEntered="OnProjectTitleEnter" PointerExited="OnProjectTitleExit" ToolTipService.ToolTip="Rename the world">
@@ -331,14 +331,14 @@
                 </Grid>
                 <Rectangle Width="1" Height="16" Fill="{StaticResource HairlineBrush}" VerticalAlignment="Center" Margin="6,0,0,0" />
                 <!-- Live collaboration: start or join; in a session, its state and who is in it -->
-                <Button x:Name="CollabButton" Style="{StaticResource TitleBarLinkStyle}" Padding="8,0" Click="OnCollabButton"
+                <Button x:Name="CollabButton" x:FieldModifier="internal" Style="{StaticResource TitleBarLinkStyle}" Padding="8,0" Click="OnCollabButton"
                         ToolTipService.ToolTip="Build this world together, live (Open//77 account)">
                     <StackPanel Orientation="Horizontal" Spacing="7">
                         <Grid VerticalAlignment="Center">
-                            <FontIcon x:Name="CollabIcon" Glyph="&#xE716;" FontSize="13" Foreground="{StaticResource TextSecondaryBrush}" />
-                            <Ellipse x:Name="CollabDot" Width="7" Height="7" Fill="#3DDC84" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-3,0" Visibility="Collapsed" />
+                            <FontIcon x:Name="CollabIcon" x:FieldModifier="internal" Glyph="&#xE716;" FontSize="13" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <Ellipse x:Name="CollabDot" x:FieldModifier="internal" Width="7" Height="7" Fill="#3DDC84" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-3,0" Visibility="Collapsed" />
                         </Grid>
-                        <TextBlock x:Name="CollabLabel" Text="Collaborate" FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" MaxWidth="200" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="CollabLabel" x:FieldModifier="internal" Text="Collaborate" FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" MaxWidth="200" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                 </Button>
                 <!-- Open//77 account: sign in (cloud saves and collaboration need it), or who is signed in -->
@@ -369,20 +369,20 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition x:Name="UvEditorColumn" Width="0" />
                 <ColumnDefinition Width="Auto" />
-                <ColumnDefinition x:Name="SidebarColumn" Width="380" />
+                <ColumnDefinition x:Name="SidebarColumn" x:FieldModifier="internal" Width="380" />
             </Grid.ColumnDefinitions>
 
             <!-- Viewport and its floating chrome -->
-            <Grid x:Name="ViewportArea" Grid.Column="0" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,1,0,1" Background="#141518">
-                <ContentControl x:Name="ViewportFocus" IsTabStop="True" UseSystemFocusVisuals="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
-                    <SwapChainPanel x:Name="Viewport" />
+            <Grid x:Name="ViewportArea" x:FieldModifier="internal" Grid.Column="0" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,1,0,1" Background="#141518">
+                <ContentControl x:Name="ViewportFocus" x:FieldModifier="internal" IsTabStop="True" UseSystemFocusVisuals="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                    <SwapChainPanel x:Name="Viewport" x:FieldModifier="internal" />
                 </ContentControl>
 
-                <Canvas x:Name="ToolbarCanvas">
+                <Canvas x:Name="ToolbarCanvas" x:FieldModifier="internal">
                     <!-- Floating toolbar: drag it by the grip; horizontal or vertical (grip's menu, double-click, Window menu). -->
-                    <Border x:Name="FloatingToolbar" Style="{StaticResource FloatingCardStyle}" Padding="2" Canvas.Left="300" Canvas.Top="8">
-                        <StackPanel x:Name="ToolbarItems" Orientation="Horizontal" Spacing="4">
-                            <local:GripBorder x:Name="ToolbarGrip" Width="18" Background="Transparent" ToolTipService.ToolTip="Drag to move the toolbar · double-click or right-click: horizontal or vertical" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                    <Border x:Name="FloatingToolbar" x:FieldModifier="internal" Style="{StaticResource FloatingCardStyle}" Padding="2" Canvas.Left="300" Canvas.Top="8">
+                        <StackPanel x:Name="ToolbarItems" x:FieldModifier="internal" Orientation="Horizontal" Spacing="4">
+                            <local:GripBorder x:Name="ToolbarGrip" x:FieldModifier="internal" Width="18" Background="Transparent" ToolTipService.ToolTip="Drag to move the toolbar · double-click or right-click: horizontal or vertical" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                                               DoubleTapped="OnToolbarGripDoubleTapped">
                                 <local:GripBorder.ContextFlyout>
                                     <MenuFlyout>
@@ -394,38 +394,38 @@
                                 </local:GripBorder.ContextFlyout>
                                 <FontIcon x:Name="ToolbarGripIcon" Glyph="&#xE784;" FontSize="14" Foreground="{StaticResource TextTertiaryBrush}" />
                             </local:GripBorder>
-                            <ToggleButton x:Name="FlyModeButton" Style="{StaticResource BarToggleStyle}" Click="OnFlyMode" ToolTipService.ToolTip="Fly freely (Tab toggles)">
+                            <ToggleButton x:Name="FlyModeButton" x:FieldModifier="internal" Style="{StaticResource BarToggleStyle}" Click="OnFlyMode" ToolTipService.ToolTip="Fly freely (Tab toggles)">
                                 <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE709;" FontSize="14" /><TextBlock Text="Fly" /></StackPanel>
                             </ToggleButton>
-                            <ToggleButton x:Name="WalkModeButton" Style="{StaticResource BarToggleStyle}" Click="OnWalkMode" ToolTipService.ToolTip="Walk on the ground like in game (Tab toggles)">
+                            <ToggleButton x:Name="WalkModeButton" x:FieldModifier="internal" Style="{StaticResource BarToggleStyle}" Click="OnWalkMode" ToolTipService.ToolTip="Walk on the ground like in game (Tab toggles)">
                                 <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE805;" FontSize="14" /><TextBlock Text="Walk" /></StackPanel>
                             </ToggleButton>
                             <Rectangle Width="1" Height="20" Fill="{StaticResource HairlineBrush}" Margin="4,0" VerticalAlignment="Center" />
                             <!-- The edit layer: one button that opens the list (a fifth layer would not fit as buttons). -->
-                            <Button x:Name="LayerButton" Style="{StaticResource BarButtonStyle}" ToolTipService.ToolTip="Edit layer: what clicks, rectangles and the gizmo work on">
+                            <Button x:Name="LayerButton" x:FieldModifier="internal" Style="{StaticResource BarButtonStyle}" ToolTipService.ToolTip="Edit layer: what clicks, rectangles and the gizmo work on">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon x:Name="LayerButtonIcon" Glyph="&#xF158;" FontSize="13" />
-                                    <TextBlock x:Name="LayerButtonText" Text="Scene" />
+                                    <FontIcon x:Name="LayerButtonIcon" x:FieldModifier="internal" Glyph="&#xF158;" FontSize="13" />
+                                    <TextBlock x:Name="LayerButtonText" x:FieldModifier="internal" Text="Scene" />
                                     <FontIcon Glyph="&#xE70D;" FontSize="9" Foreground="{StaticResource TextTertiaryBrush}" VerticalAlignment="Center" />
                                 </StackPanel>
                                 <Button.Flyout>
                                     <MenuFlyout Placement="BottomEdgeAlignedLeft">
-                                        <RadioMenuFlyoutItem x:Name="SceneLayerButton" GroupName="EditLayer" Text="Scene" Tag="Scene" IsChecked="True" Click="OnLayerClick" ToolTipService.ToolTip="Edit the scene: meshes, entities, elements">
+                                        <RadioMenuFlyoutItem x:Name="SceneLayerButton" x:FieldModifier="internal" GroupName="EditLayer" Text="Scene" Tag="Scene" IsChecked="True" Click="OnLayerClick" ToolTipService.ToolTip="Edit the scene: meshes, entities, elements">
                                             <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xF158;" /></RadioMenuFlyoutItem.Icon>
                                         </RadioMenuFlyoutItem>
-                                        <RadioMenuFlyoutItem x:Name="CollisionLayerButton" GroupName="EditLayer" Text="Collision" Tag="Collision" Click="OnLayerClick" ToolTipService.ToolTip="Edit collision: clicks, rectangles and the gizmo work on collision">
+                                        <RadioMenuFlyoutItem x:Name="CollisionLayerButton" x:FieldModifier="internal" GroupName="EditLayer" Text="Collision" Tag="Collision" Click="OnLayerClick" ToolTipService.ToolTip="Edit collision: clicks, rectangles and the gizmo work on collision">
                                             <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE81E;" /></RadioMenuFlyoutItem.Icon>
                                         </RadioMenuFlyoutItem>
-                                        <RadioMenuFlyoutItem x:Name="OcclusionLayerButton" GroupName="EditLayer" Text="Occlusion" Tag="Occlusion" Click="OnLayerClick" ToolTipService.ToolTip="Edit occlusion: occluders, and the occlusion settings of meshes">
+                                        <RadioMenuFlyoutItem x:Name="OcclusionLayerButton" x:FieldModifier="internal" GroupName="EditLayer" Text="Occlusion" Tag="Occlusion" Click="OnLayerClick" ToolTipService.ToolTip="Edit occlusion: occluders, and the occlusion settings of meshes">
                                             <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE7B3;" /></RadioMenuFlyoutItem.Icon>
                                         </RadioMenuFlyoutItem>
-                                        <RadioMenuFlyoutItem x:Name="NavigationLayerButton" GroupName="EditLayer" Text="Navigation" Tag="Navigation" Click="OnLayerClick" ToolTipService.ToolTip="Edit navigation: where characters and vehicles find their way, and the zones that change it">
+                                        <RadioMenuFlyoutItem x:Name="NavigationLayerButton" x:FieldModifier="internal" GroupName="EditLayer" Text="Navigation" Tag="Navigation" Click="OnLayerClick" ToolTipService.ToolTip="Edit navigation: where characters and vehicles find their way, and the zones that change it">
                                             <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F0;" /></RadioMenuFlyoutItem.Icon>
                                         </RadioMenuFlyoutItem>
-                                        <RadioMenuFlyoutItem x:Name="InteriorLayerButton" GroupName="EditLayer" Text="Interiors" Tag="Interior" Click="OnLayerClick" ToolTipService.ToolTip="Edit interior zones: where the game sounds like a room and keeps the weather out">
+                                        <RadioMenuFlyoutItem x:Name="InteriorLayerButton" x:FieldModifier="internal" GroupName="EditLayer" Text="Interiors" Tag="Interior" Click="OnLayerClick" ToolTipService.ToolTip="Edit interior zones: where the game sounds like a room and keeps the weather out">
                                             <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE80F;" /></RadioMenuFlyoutItem.Icon>
                                         </RadioMenuFlyoutItem>
-                                        <RadioMenuFlyoutItem x:Name="ZoneLayerButton" GroupName="EditLayer" Text="Zones" Tag="Zone" Click="OnLayerClick" ToolTipService.ToolTip="Edit gameplay zones: where the player may not draw a weapon, run or drive, and the game's security areas">
+                                        <RadioMenuFlyoutItem x:Name="ZoneLayerButton" x:FieldModifier="internal" GroupName="EditLayer" Text="Zones" Tag="Zone" Click="OnLayerClick" ToolTipService.ToolTip="Edit gameplay zones: where the player may not draw a weapon, run or drive, and the game's security areas">
                                             <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE83D;" /></RadioMenuFlyoutItem.Icon>
                                         </RadioMenuFlyoutItem>
                                     </MenuFlyout>
@@ -434,42 +434,42 @@
                             <Rectangle Width="1" Height="20" Fill="{StaticResource HairlineBrush}" Margin="4,0" VerticalAlignment="Center" />
                             <StackPanel Orientation="Horizontal">
                                 <FontIcon Glyph="&#xEC4A;" FontSize="14" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
-                                <Slider x:Name="SpeedSlider" Width="110" Minimum="0" Maximum="100" VerticalAlignment="Center" Margin="6,0,0,0"
+                                <Slider x:Name="SpeedSlider" x:FieldModifier="internal" Width="110" Minimum="0" Maximum="100" VerticalAlignment="Center" Margin="6,0,0,0"
                                         ValueChanged="OnSpeedChanged" ToolTipService.ToolTip="Fly speed (mouse wheel over the viewport)" IsThumbToolTipEnabled="False" />
-                                <TextBlock x:Name="SpeedLabel" Text="25 m/s" Width="58" Style="{StaticResource ValueStyle}" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                <TextBlock x:Name="SpeedLabel" x:FieldModifier="internal" Text="25 m/s" Width="58" Style="{StaticResource ValueStyle}" VerticalAlignment="Center" Margin="6,0,0,0" />
                             </StackPanel>
-                            <Button x:Name="FieldOfViewButton" Style="{StaticResource BarButtonStyle}" Click="OnFieldOfViewReset" ToolTipService.ToolTip="Field of view: Ctrl + mouse wheel over the viewport. Click to reset to 45°">
-                                <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE722;" FontSize="14" /><TextBlock x:Name="FieldOfViewLabel" Text="45°" MinWidth="26" Style="{StaticResource ValueStyle}" /></StackPanel>
+                            <Button x:Name="FieldOfViewButton" x:FieldModifier="internal" Style="{StaticResource BarButtonStyle}" Click="OnFieldOfViewReset" ToolTipService.ToolTip="Field of view: Ctrl + mouse wheel over the viewport. Click to reset to 45°">
+                                <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE722;" FontSize="14" /><TextBlock x:Name="FieldOfViewLabel" x:FieldModifier="internal" Text="45°" MinWidth="26" Style="{StaticResource ValueStyle}" /></StackPanel>
                             </Button>
                             <Rectangle Width="1" Height="20" Fill="{StaticResource HairlineBrush}" Margin="4,0" VerticalAlignment="Center" />
-                            <ToggleButton x:Name="LocalSpaceButton" Style="{StaticResource BarToggleStyle}" Click="OnSpaceToggle" ToolTipService.ToolTip="Gizmo axes: local object space or world space">
+                            <ToggleButton x:Name="LocalSpaceButton" x:FieldModifier="internal" Style="{StaticResource BarToggleStyle}" Click="OnSpaceToggle" ToolTipService.ToolTip="Gizmo axes: local object space or world space">
                                 <TextBlock x:Name="SpaceLabel" Text="Local" />
                             </ToggleButton>
-                            <ToggleButton x:Name="SnapButton" Style="{StaticResource BarToggleStyle}" Click="OnSnapToggle" ToolTipService.ToolTip="Snap moves and rotations to steps">
+                            <ToggleButton x:Name="SnapButton" x:FieldModifier="internal" Style="{StaticResource BarToggleStyle}" Click="OnSnapToggle" ToolTipService.ToolTip="Snap moves and rotations to steps">
                                 <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE80A;" FontSize="14" /><TextBlock Text="Snap" /></StackPanel>
                             </ToggleButton>
-                            <ToggleButton x:Name="SnapObjectsButton" Style="{StaticResource BarToggleStyle}" Click="OnSnapObjectsToggle"
+                            <ToggleButton x:Name="SnapObjectsButton" x:FieldModifier="internal" Style="{StaticResource BarToggleStyle}" Click="OnSnapObjectsToggle"
                                           ToolTipService.ToolTip="Snap to objects: a move lines the selection up with the faces of nearby objects (hold Alt to move freely). Hold V and drag for vertex-to-vertex or onto a surface.">
                                 <FontIcon Glyph="&#xE71B;" FontSize="14" />
                             </ToggleButton>
-                            <DropDownButton x:Name="PivotButton" Height="28" Padding="8,0" CornerRadius="0" Background="Transparent" BorderThickness="0" FontSize="12"
+                            <DropDownButton x:Name="PivotButton" x:FieldModifier="internal" Height="28" Padding="8,0" CornerRadius="0" Background="Transparent" BorderThickness="0" FontSize="12"
                                             ToolTipService.ToolTip="Pivot of several selected objects: what they turn and scale around">
-                                <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE81D;" FontSize="13" /><TextBlock x:Name="PivotLabel" Text="Active" /></StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE81D;" FontSize="13" /><TextBlock x:Name="PivotLabel" x:FieldModifier="internal" Text="Active" /></StackPanel>
                                 <DropDownButton.Flyout>
                                     <MenuFlyout Placement="Bottom">
-                                        <RadioMenuFlyoutItem x:Name="PivotActive" Text="Active object (the last selected)" GroupName="Pivot" Tag="Active" Click="OnPivotMode" />
-                                        <RadioMenuFlyoutItem x:Name="PivotCenter" Text="Selection centre" GroupName="Pivot" Tag="Center" Click="OnPivotMode" />
-                                        <RadioMenuFlyoutItem x:Name="PivotIndividual" Text="Each object's own origin" GroupName="Pivot" Tag="Individual" Click="OnPivotMode" />
+                                        <RadioMenuFlyoutItem x:Name="PivotActive" x:FieldModifier="internal" Text="Active object (the last selected)" GroupName="Pivot" Tag="Active" Click="OnPivotMode" />
+                                        <RadioMenuFlyoutItem x:Name="PivotCenter" x:FieldModifier="internal" Text="Selection centre" GroupName="Pivot" Tag="Center" Click="OnPivotMode" />
+                                        <RadioMenuFlyoutItem x:Name="PivotIndividual" x:FieldModifier="internal" Text="Each object's own origin" GroupName="Pivot" Tag="Individual" Click="OnPivotMode" />
                                     </MenuFlyout>
                                 </DropDownButton.Flyout>
                             </DropDownButton>
                             <Rectangle Width="1" Height="20" Fill="{StaticResource HairlineBrush}" Margin="4,0" VerticalAlignment="Center" />
-                            <ComboBox x:Name="DistanceBox" Width="136" Height="32" VerticalAlignment="Center" SelectionChanged="OnDistanceChanged" ToolTipService.ToolTip="How far around the camera the world is streamed">
+                            <ComboBox x:Name="DistanceBox" x:FieldModifier="internal" Width="136" Height="32" VerticalAlignment="Center" SelectionChanged="OnDistanceChanged" ToolTipService.ToolTip="How far around the camera the world is streamed">
                                 <ComboBoxItem Content="Near view" />
                                 <ComboBoxItem Content="Medium view" />
                                 <ComboBoxItem Content="Far view" />
                             </ComboBox>
-                            <DropDownButton x:Name="MaterialsButton" Height="28" Padding="8,0" CornerRadius="0" Background="Transparent" BorderThickness="0" FontSize="12"
+                            <DropDownButton x:Name="MaterialsButton" x:FieldModifier="internal" Height="28" Padding="8,0" CornerRadius="0" Background="Transparent" BorderThickness="0" FontSize="12"
                                             ToolTipService.ToolTip="Game materials: textures, normal maps, glass, water and lights on what is near the camera">
                                 <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE790;" FontSize="13" /><TextBlock x:Name="MaterialsLabel" Text="120 m" /></StackPanel>
                                 <DropDownButton.Flyout>
@@ -482,7 +482,7 @@
                                             <Grid ColumnSpacing="8">
                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="70" /><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                                 <TextBlock Text="Distance" Style="{StaticResource PropLabelStyle}" />
-                                                <Slider x:Name="MaterialRangeSlider" Grid.Column="1" Minimum="20" Maximum="600" StepFrequency="10" ValueChanged="OnMaterialRange" />
+                                                <Slider x:Name="MaterialRangeSlider" x:FieldModifier="internal" Grid.Column="1" Minimum="20" Maximum="600" StepFrequency="10" ValueChanged="OnMaterialRange" />
                                                 <TextBlock x:Name="MaterialRangeText" Grid.Column="2" Style="{StaticResource ValueStyle}" VerticalAlignment="Center" Width="44" />
                                             </Grid>
                                             <Grid ColumnSpacing="8">
@@ -499,10 +499,10 @@
                                     </Flyout>
                                 </DropDownButton.Flyout>
                             </DropDownButton>
-                            <ToggleButton x:Name="WireframeButton" Style="{StaticResource BarToggleStyle}" Click="OnWireframeToggle" ToolTipService.ToolTip="Wireframe">
+                            <ToggleButton x:Name="WireframeButton" x:FieldModifier="internal" Style="{StaticResource BarToggleStyle}" Click="OnWireframeToggle" ToolTipService.ToolTip="Wireframe">
                                 <FontIcon Glyph="&#xE81E;" FontSize="14" />
                             </ToggleButton>
-                            <ToggleButton x:Name="AtmosphereButton" Style="{StaticResource BarToggleStyle}" Click="OnAtmosphereToggle" ToolTipService.ToolTip="Sky and distance fog">
+                            <ToggleButton x:Name="AtmosphereButton" x:FieldModifier="internal" Style="{StaticResource BarToggleStyle}" Click="OnAtmosphereToggle" ToolTipService.ToolTip="Sky and distance fog">
                                 <FontIcon Glyph="&#xE706;" FontSize="14" />
                             </ToggleButton>
                         </StackPanel>
@@ -510,19 +510,19 @@
                 </Canvas>
 
                 <!-- Toolbox, top left -->
-                <Border x:Name="ToolBox" Style="{StaticResource FloatingCardStyle}" Padding="2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8,8,0,0">
+                <Border x:Name="ToolBox" x:FieldModifier="internal" Style="{StaticResource FloatingCardStyle}" Padding="2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8,8,0,0">
                     <StackPanel Spacing="1">
-                        <ToggleButton x:Name="SelectTool" Style="{StaticResource ToolButtonStyle}" Content="&#xE7C9;" Click="OnToolClick" Tag="Select" ToolTipService.ToolTip="Select  (1)" />
-                        <ToggleButton x:Name="MoveTool" Style="{StaticResource ToolButtonStyle}" Content="&#xE7C2;" Click="OnToolClick" Tag="Move" ToolTipService.ToolTip="Move  (2)" />
-                        <ToggleButton x:Name="RotateTool" Style="{StaticResource ToolButtonStyle}" Content="&#xE7AD;" Click="OnToolClick" Tag="Rotate" ToolTipService.ToolTip="Rotate  (3)" />
-                        <ToggleButton x:Name="ScaleTool" Style="{StaticResource ToolButtonStyle}" Content="&#xE740;" Click="OnToolClick" Tag="Scale" ToolTipService.ToolTip="Scale  (4)" />
-                        <ToggleButton x:Name="PlaceTool" Style="{StaticResource ToolButtonStyle}" Content="&#xE710;" Click="OnToolClick" Tag="Place" ToolTipService.ToolTip="Place the prop chosen in Add  (5)" />
-                        <ToggleButton x:Name="RoadTool" Style="{StaticResource ToolButtonStyle}" Content="&#xE804;" Click="OnToolClick" Tag="Road" ToolTipService.ToolTip="Roads: draw, bend and edit roads  (6)" />
-                        <ToggleButton x:Name="ElementTool" Style="{StaticResource ToolButtonStyle}" Content="&#xE781;" Click="OnToolClick" Tag="Element" ToolTipService.ToolTip="Elements: place and edit lights, effects, sounds and decals  (7)" />
-                        <ToggleButton x:Name="TrafficTool" Style="{StaticResource ToolButtonStyle}" Content="&#xE819;" Click="OnToolClick" Tag="Traffic" ToolTipService.ToolTip="Traffic paths: see, edit, link, delete and draw the lanes vehicles and pedestrians follow  (8)" />
-                        <ToggleButton x:Name="ElevatorTool" Style="{StaticResource ToolButtonStyle}" Content="&#xE8CB;" Click="OnToolClick" Tag="Elevator" ToolTipService.ToolTip="Elevators: place an elevator, then click on each level of the building where it stops  (9)" />
-                        <ToggleButton x:Name="TerrainTool" Style="{StaticResource ToolButtonStyle}" Content="&#xE909;" Click="OnToolClick" Tag="Terrain" ToolTipService.ToolTip="Terrain: raise, dig, smooth and flatten the ground, make mountains, cut holes and paint its materials  (0)" />
-                        <ToggleButton x:Name="MeshEditToolButton" Style="{StaticResource ToolButtonStyle}" Content="&#xE70F;" Click="OnMeshEditToggle" ToolTipService.ToolTip="Edit mesh: open walls for windows and doors, move vertices and faces, change UVs of the selected mesh  (M)" />
+                        <ToggleButton x:Name="SelectTool" x:FieldModifier="internal" Style="{StaticResource ToolButtonStyle}" Content="&#xE7C9;" Click="OnToolClick" Tag="Select" ToolTipService.ToolTip="Select  (1)" />
+                        <ToggleButton x:Name="MoveTool" x:FieldModifier="internal" Style="{StaticResource ToolButtonStyle}" Content="&#xE7C2;" Click="OnToolClick" Tag="Move" ToolTipService.ToolTip="Move  (2)" />
+                        <ToggleButton x:Name="RotateTool" x:FieldModifier="internal" Style="{StaticResource ToolButtonStyle}" Content="&#xE7AD;" Click="OnToolClick" Tag="Rotate" ToolTipService.ToolTip="Rotate  (3)" />
+                        <ToggleButton x:Name="ScaleTool" x:FieldModifier="internal" Style="{StaticResource ToolButtonStyle}" Content="&#xE740;" Click="OnToolClick" Tag="Scale" ToolTipService.ToolTip="Scale  (4)" />
+                        <ToggleButton x:Name="PlaceTool" x:FieldModifier="internal" Style="{StaticResource ToolButtonStyle}" Content="&#xE710;" Click="OnToolClick" Tag="Place" ToolTipService.ToolTip="Place the prop chosen in Add  (5)" />
+                        <ToggleButton x:Name="RoadTool" x:FieldModifier="internal" Style="{StaticResource ToolButtonStyle}" Content="&#xE804;" Click="OnToolClick" Tag="Road" ToolTipService.ToolTip="Roads: draw, bend and edit roads  (6)" />
+                        <ToggleButton x:Name="ElementTool" x:FieldModifier="internal" Style="{StaticResource ToolButtonStyle}" Content="&#xE781;" Click="OnToolClick" Tag="Element" ToolTipService.ToolTip="Elements: place and edit lights, effects, sounds and decals  (7)" />
+                        <ToggleButton x:Name="TrafficTool" x:FieldModifier="internal" Style="{StaticResource ToolButtonStyle}" Content="&#xE819;" Click="OnToolClick" Tag="Traffic" ToolTipService.ToolTip="Traffic paths: see, edit, link, delete and draw the lanes vehicles and pedestrians follow  (8)" />
+                        <ToggleButton x:Name="ElevatorTool" x:FieldModifier="internal" Style="{StaticResource ToolButtonStyle}" Content="&#xE8CB;" Click="OnToolClick" Tag="Elevator" ToolTipService.ToolTip="Elevators: place an elevator, then click on each level of the building where it stops  (9)" />
+                        <ToggleButton x:Name="TerrainTool" x:FieldModifier="internal" Style="{StaticResource ToolButtonStyle}" Content="&#xE909;" Click="OnToolClick" Tag="Terrain" ToolTipService.ToolTip="Terrain: raise, dig, smooth and flatten the ground, make mountains, cut holes and paint its materials  (0)" />
+                        <ToggleButton x:Name="MeshEditToolButton" x:FieldModifier="internal" Style="{StaticResource ToolButtonStyle}" Content="&#xE70F;" Click="OnMeshEditToggle" ToolTipService.ToolTip="Edit mesh: open walls for windows and doors, move vertices and faces, change UVs of the selected mesh  (M)" />
                         <Button Style="{StaticResource IconButtonStyle}" Width="32" Height="32" FontSize="15" Content="&#xE8F1;" Click="OnOpenLibrary" ToolTipService.ToolTip="Library window: big cards, favorites, appearances  (Ctrl+L)" />
                         <Rectangle Height="1" Fill="{StaticResource HairlineBrush}" Margin="4,3" />
                         <Button Style="{StaticResource IconButtonStyle}" Width="32" Height="32" Content="&#xE71E;" Click="OnFrameSelection" ToolTipService.ToolTip="Focus selection  (F)" />
@@ -566,10 +566,10 @@
                         </StackPanel>
                     </Border>
                     <!-- Streaming indicator -->
-                    <Border x:Name="StreamingCard" Background="#B3141518" Padding="8,4" HorizontalAlignment="Right" Margin="0" IsHitTestVisible="False" Visibility="Collapsed">
+                    <Border x:Name="StreamingCard" x:FieldModifier="internal" Background="#B3141518" Padding="8,4" HorizontalAlignment="Right" Margin="0" IsHitTestVisible="False" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Spacing="10">
-                            <ProgressRing x:Name="StreamingRing" Width="12" Height="12" IsActive="True" Foreground="{StaticResource CyanBrush}" />
-                            <TextBlock x:Name="StreamingText" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                            <ProgressRing x:Name="StreamingRing" x:FieldModifier="internal" Width="12" Height="12" IsActive="True" Foreground="{StaticResource CyanBrush}" />
+                            <TextBlock x:Name="StreamingText" x:FieldModifier="internal" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -627,18 +627,18 @@
             <uved:UvEditorPane x:Name="UvEditor" Grid.Column="2" Visibility="Collapsed" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1,1,0,1" />
 
             <!-- Sidebar resize handle -->
-            <local:SizerGrid x:Name="SidebarSizer" Grid.Column="3" Width="4" Background="{StaticResource ShellBackgroundBrush}" />
+            <local:SizerGrid x:Name="SidebarSizer" x:FieldModifier="internal" Grid.Column="3" Width="4" Background="{StaticResource ShellBackgroundBrush}" />
 
             <!-- ===== Right sidebar: the outliner over the property panels ===== -->
-            <Grid x:Name="Sidebar" Grid.Column="4" Background="{StaticResource SidebarBackgroundBrush}" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1,1,0,1">
+            <Grid x:Name="Sidebar" x:FieldModifier="internal" Grid.Column="4" Background="{StaticResource SidebarBackgroundBrush}" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1,1,0,1">
                 <Grid.RowDefinitions>
-                    <RowDefinition x:Name="OutlinerRowDef" Height="340" MinHeight="150" />
+                    <RowDefinition x:Name="OutlinerRowDef" x:FieldModifier="internal" Height="340" MinHeight="150" />
                     <RowDefinition Height="5" />
                     <RowDefinition Height="*" MinHeight="220" />
                 </Grid.RowDefinitions>
 
                 <!-- ===== Outliner ===== -->
-                <Grid x:Name="OutlinerPane">
+                <Grid x:Name="OutlinerPane" x:FieldModifier="internal">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="36" />
                         <RowDefinition Height="Auto" />
@@ -711,7 +711,7 @@
 
                     <!-- Project hierarchy -->
                     <Grid x:Name="ProjectTreePane" Grid.Row="2">
-                        <ListView x:Name="OutlinerList" SelectionMode="None" IsItemClickEnabled="False" CanDragItems="True" AllowDrop="True" Padding="0,0,0,8"
+                        <ListView x:Name="OutlinerList" x:FieldModifier="internal" SelectionMode="None" IsItemClickEnabled="False" CanDragItems="True" AllowDrop="True" Padding="0,0,0,8"
                                   DragItemsStarting="OnOutlinerDragStarting" DragOver="OnOutlinerListDragOver" Drop="OnOutlinerListDrop"
                                   KeyDown="OnOutlinerKey" RightTapped="OnOutlinerBackgroundRightTapped" IsTabStop="True">
                             <ListView.ItemContainerStyle>
@@ -800,7 +800,7 @@
                 </Grid>
 
                 <!-- Outliner / properties splitter -->
-                <local:SizerGrid x:Name="OutlinerSizer" Grid.Row="1" Vertical="True" Background="{StaticResource ShellBackgroundBrush}" />
+                <local:SizerGrid x:Name="OutlinerSizer" x:FieldModifier="internal" Grid.Row="1" Vertical="True" Background="{StaticResource ShellBackgroundBrush}" />
 
                 <!-- ===== Property panels ===== -->
                 <Grid Grid.Row="2">
@@ -809,25 +809,25 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
                     <Border Background="{StaticResource PaneHeaderBrush}" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,0,0,1">
-                        <ComboBox x:Name="SidebarTabs" Margin="10,8" MinHeight="36" HorizontalAlignment="Stretch"
+                        <ComboBox x:Name="SidebarTabs" x:FieldModifier="internal" Margin="10,8" MinHeight="36" HorizontalAlignment="Stretch"
                                   HorizontalContentAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnSidebarTab"
                                   AutomationProperties.Name="Choose a panel" ToolTipService.ToolTip="Choose a panel">
-                            <ComboBoxItem x:Name="InspectorTab" Tag="Inspector" AutomationProperties.Name="Inspector">
+                            <ComboBoxItem x:Name="InspectorTab" x:FieldModifier="internal" Tag="Inspector" AutomationProperties.Name="Inspector">
                                 <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE90F;" FontSize="16" /><TextBlock Text="Inspector" VerticalAlignment="Center" /></StackPanel>
                             </ComboBoxItem>
-                            <ComboBoxItem x:Name="AddTab" Tag="Add" AutomationProperties.Name="Add">
+                            <ComboBoxItem x:Name="AddTab" x:FieldModifier="internal" Tag="Add" AutomationProperties.Name="Add">
                                 <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE710;" FontSize="16" /><TextBlock Text="Add" VerticalAlignment="Center" /></StackPanel>
                             </ComboBoxItem>
-                            <ComboBoxItem x:Name="NifTab" Tag="NIF" AutomationProperties.Name="NIF" ToolTipService.ToolTip="Interactions (NIF)">
+                            <ComboBoxItem x:Name="NifTab" x:FieldModifier="internal" Tag="NIF" AutomationProperties.Name="NIF" ToolTipService.ToolTip="Interactions (NIF)">
                                 <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE768;" FontSize="16" /><TextBlock Text="NIF" VerticalAlignment="Center" /></StackPanel>
                             </ComboBoxItem>
-                            <ComboBoxItem x:Name="PopulationTab" Tag="Population" AutomationProperties.Name="Population">
+                            <ComboBoxItem x:Name="PopulationTab" x:FieldModifier="internal" Tag="Population" AutomationProperties.Name="Population">
                                 <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE716;" FontSize="16" /><TextBlock Text="Population" VerticalAlignment="Center" /></StackPanel>
                             </ComboBoxItem>
-                            <ComboBoxItem x:Name="WorldTab" Tag="World" AutomationProperties.Name="World">
+                            <ComboBoxItem x:Name="WorldTab" x:FieldModifier="internal" Tag="World" AutomationProperties.Name="World">
                                 <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE909;" FontSize="16" /><TextBlock Text="World" VerticalAlignment="Center" /></StackPanel>
                             </ComboBoxItem>
-                            <ComboBoxItem x:Name="ProjectTab" Tag="Project" AutomationProperties.Name="Project">
+                            <ComboBoxItem x:Name="ProjectTab" x:FieldModifier="internal" Tag="Project" AutomationProperties.Name="Project">
                                 <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE8B7;" FontSize="16" /><TextBlock Text="Project" VerticalAlignment="Center" /></StackPanel>
                             </ComboBoxItem>
                             <ComboBoxItem x:Name="LiveTab" Tag="Live" AutomationProperties.Name="Collaborate" ToolTipService.ToolTip="Live: collaboration session, who is in it, the chat">
@@ -837,7 +837,7 @@
                     </Border>
 
                     <!-- ===== Inspector ===== -->
-                    <ScrollViewer x:Name="InspectorPanel" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="InspectorPanel" x:FieldModifier="internal" Grid.Row="1" VerticalScrollBarVisibility="Auto">
                         <StackPanel>
                             <!-- Mesh edit mode: vertices, faces, openings and UVs of the edited mesh (MainWindow.MeshEdit) -->
                             <StackPanel x:Name="MeshEditPanel" Visibility="Collapsed">
@@ -963,7 +963,7 @@
                                                 <TextBlock FontSize="12" TextWrapping="Wrap" Text="• Plants follow the ground you sculpt and leave the holes you cut; objects standing on it move with it when the stroke ends (Ctrl+Z undoes both)." />
                                             </StackPanel>
                                         </Border>
-                                        <VariableSizedWrapGrid x:Name="TerrainBrushGrid" Orientation="Horizontal" ItemWidth="78" ItemHeight="58" />
+                                        <VariableSizedWrapGrid x:Name="TerrainBrushGrid" x:FieldModifier="internal" Orientation="Horizontal" ItemWidth="78" ItemHeight="58" />
                                         <Grid ColumnSpacing="8">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="86" /><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Size" Style="{StaticResource PropLabelStyle}" />
@@ -1046,7 +1046,7 @@
                                         <Grid ColumnSpacing="8">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="86" /><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Shown within" Style="{StaticResource PropLabelStyle}" />
-                                            <Slider x:Name="TrafficRangeSlider" Grid.Column="1" Minimum="20" Maximum="1000" StepFrequency="10" ValueChanged="OnTrafficRange"
+                                            <Slider x:Name="TrafficRangeSlider" x:FieldModifier="internal" Grid.Column="1" Minimum="20" Maximum="1000" StepFrequency="10" ValueChanged="OnTrafficRange"
                                                     ToolTipService.ToolTip="Only the lanes this close to the camera are drawn and pickable: lower it if the editor slows down" />
                                             <TextBlock x:Name="TrafficRangeText" Grid.Column="2" Style="{StaticResource HintStyle}" VerticalAlignment="Center" MinWidth="46" />
                                         </Grid>
@@ -1137,7 +1137,7 @@
                                     </StackPanel>
                                 </local:PanelSection>
                             </StackPanel>
-                            <StackPanel x:Name="InspectorEmpty" Padding="28,36,28,20" Spacing="8">
+                            <StackPanel x:Name="InspectorEmpty" x:FieldModifier="internal" Padding="28,36,28,20" Spacing="8">
                                 <FontIcon Glyph="&#xE7C9;" FontSize="28" Foreground="{StaticResource TextTertiaryBrush}" />
                                 <TextBlock Text="Nothing selected" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Center" />
                                 <TextBlock Style="{StaticResource HintStyle}" TextAlignment="Center"
@@ -1205,28 +1205,28 @@
                                 </Border>
 
                                 <!-- Transform -->
-                                <local:PanelSection x:Name="TransformSection" Header="Transform">
-                                    <StackPanel x:Name="TransformEditor" Spacing="6">
+                                <local:PanelSection x:Name="TransformSection" x:FieldModifier="internal" Header="Transform">
+                                    <StackPanel x:Name="TransformEditor" x:FieldModifier="internal" Spacing="6">
                                         <Grid ColumnSpacing="4">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="58" /><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Position" Style="{StaticResource PropLabelStyle}" />
-                                            <Grid Grid.Column="1"><NumberBox x:Name="PosX" SpinButtonPlacementMode="Hidden" SmallChange="0.1" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="X (m, east)" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisXBrush}" /></Grid>
-                                            <Grid Grid.Column="2"><NumberBox x:Name="PosY" SpinButtonPlacementMode="Hidden" SmallChange="0.1" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="Y (m, north)" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisYBrush}" /></Grid>
-                                            <Grid Grid.Column="3"><NumberBox x:Name="PosZ" SpinButtonPlacementMode="Hidden" SmallChange="0.1" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="Z (m, up)" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisZBrush}" /></Grid>
+                                            <Grid Grid.Column="1"><NumberBox x:Name="PosX" x:FieldModifier="internal" SpinButtonPlacementMode="Hidden" SmallChange="0.1" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="X (m, east)" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisXBrush}" /></Grid>
+                                            <Grid Grid.Column="2"><NumberBox x:Name="PosY" x:FieldModifier="internal" SpinButtonPlacementMode="Hidden" SmallChange="0.1" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="Y (m, north)" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisYBrush}" /></Grid>
+                                            <Grid Grid.Column="3"><NumberBox x:Name="PosZ" x:FieldModifier="internal" SpinButtonPlacementMode="Hidden" SmallChange="0.1" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="Z (m, up)" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisZBrush}" /></Grid>
                                         </Grid>
                                         <Grid ColumnSpacing="4">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="58" /><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Rotation" Style="{StaticResource PropLabelStyle}" />
-                                            <Grid Grid.Column="1"><NumberBox x:Name="RotYaw" SpinButtonPlacementMode="Hidden" SmallChange="1" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="Yaw (°, about Z)" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisZBrush}" /></Grid>
-                                            <Grid Grid.Column="2"><NumberBox x:Name="RotPitch" SpinButtonPlacementMode="Hidden" SmallChange="1" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="Pitch (°, about X)" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisXBrush}" /></Grid>
-                                            <Grid Grid.Column="3"><NumberBox x:Name="RotRoll" SpinButtonPlacementMode="Hidden" SmallChange="1" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="Roll (°, about Y)" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisYBrush}" /></Grid>
+                                            <Grid Grid.Column="1"><NumberBox x:Name="RotYaw" x:FieldModifier="internal" SpinButtonPlacementMode="Hidden" SmallChange="1" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="Yaw (°, about Z)" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisZBrush}" /></Grid>
+                                            <Grid Grid.Column="2"><NumberBox x:Name="RotPitch" x:FieldModifier="internal" SpinButtonPlacementMode="Hidden" SmallChange="1" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="Pitch (°, about X)" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisXBrush}" /></Grid>
+                                            <Grid Grid.Column="3"><NumberBox x:Name="RotRoll" x:FieldModifier="internal" SpinButtonPlacementMode="Hidden" SmallChange="1" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="Roll (°, about Y)" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisYBrush}" /></Grid>
                                         </Grid>
                                         <Grid ColumnSpacing="4">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="58" /><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Scale" Style="{StaticResource PropLabelStyle}" />
-                                            <Grid Grid.Column="1"><NumberBox x:Name="ScaleX" SpinButtonPlacementMode="Hidden" SmallChange="0.05" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="Scale X" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisXBrush}" /></Grid>
-                                            <Grid Grid.Column="2"><NumberBox x:Name="ScaleY" SpinButtonPlacementMode="Hidden" SmallChange="0.05" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="Scale Y" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisYBrush}" /></Grid>
-                                            <Grid Grid.Column="3"><NumberBox x:Name="ScaleZ" SpinButtonPlacementMode="Hidden" SmallChange="0.05" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="Scale Z" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisZBrush}" /></Grid>
+                                            <Grid Grid.Column="1"><NumberBox x:Name="ScaleX" x:FieldModifier="internal" SpinButtonPlacementMode="Hidden" SmallChange="0.05" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="Scale X" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisXBrush}" /></Grid>
+                                            <Grid Grid.Column="2"><NumberBox x:Name="ScaleY" x:FieldModifier="internal" SpinButtonPlacementMode="Hidden" SmallChange="0.05" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="Scale Y" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisYBrush}" /></Grid>
+                                            <Grid Grid.Column="3"><NumberBox x:Name="ScaleZ" x:FieldModifier="internal" SpinButtonPlacementMode="Hidden" SmallChange="0.05" ValueChanged="OnTransformEdited" ToolTipService.ToolTip="Scale Z" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisZBrush}" /></Grid>
                                         </Grid>
                                         <Grid ColumnSpacing="6" Margin="0,4,0,0">
                                             <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
@@ -1248,9 +1248,9 @@
                                 </local:PanelSection>
 
                                 <!-- Arrange: align, distribute, duplicate in series -->
-                                <local:PanelSection x:Name="ArrangeSection" Header="Arrange" Key="InspectorArrange">
+                                <local:PanelSection x:Name="ArrangeSection" x:FieldModifier="internal" Header="Arrange" Key="InspectorArrange">
                                     <StackPanel Spacing="10">
-                                        <StackPanel x:Name="AlignPanel" Spacing="4">
+                                        <StackPanel x:Name="AlignPanel" x:FieldModifier="internal" Spacing="4">
                                             <TextBlock Style="{StaticResource HintStyle}" TextWrapping="Wrap" Text="Line the others up with the last selected; spread three or more evenly." />
                                             <Grid x:Name="AlignGrid" ColumnSpacing="4" RowSpacing="4">
                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="22" /><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
@@ -1267,7 +1267,7 @@
                                                 <Grid Grid.Column="2"><NumberBox x:Name="SeriesY" SpinButtonPlacementMode="Hidden" SmallChange="0.1" Value="0" ToolTipService.ToolTip="North (m)" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisYBrush}" /></Grid>
                                                 <Grid Grid.Column="3"><NumberBox x:Name="SeriesZ" SpinButtonPlacementMode="Hidden" SmallChange="0.1" Value="0" ToolTipService.ToolTip="Up (m)" /><Rectangle Width="2" HorizontalAlignment="Left" Margin="0,4" Fill="{StaticResource AxisZBrush}" /></Grid>
                                                 <TextBlock Grid.Row="1" Text="Copies" Style="{StaticResource PropLabelStyle}" />
-                                                <NumberBox x:Name="SeriesCount" Grid.Row="1" Grid.Column="1" SpinButtonPlacementMode="Compact" Minimum="1" Maximum="500" Value="3" ToolTipService.ToolTip="How many copies" />
+                                                <NumberBox x:Name="SeriesCount" x:FieldModifier="internal" Grid.Row="1" Grid.Column="1" SpinButtonPlacementMode="Compact" Minimum="1" Maximum="500" Value="3" ToolTipService.ToolTip="How many copies" />
                                                 <NumberBox x:Name="SeriesTurn" Grid.Row="1" Grid.Column="2" SpinButtonPlacementMode="Hidden" SmallChange="5" Value="0" ToolTipService.ToolTip="Each copy turns this many degrees (about Z, around the selection) from the previous" />
                                                 <TextBlock Grid.Row="1" Grid.Column="3" Text="° turn" Style="{StaticResource HintStyle}" VerticalAlignment="Center" />
                                             </Grid>
@@ -1303,8 +1303,8 @@
                                 <local:PanelSection x:Name="ProbeSection" Header="ENV probe" Visibility="Collapsed">
                                     <StackPanel x:Name="ProbeEditor" Spacing="6" />
                                 </local:PanelSection>
-                                <local:PanelSection x:Name="LightSection" Header="Light">
-                                    <StackPanel x:Name="LightEditor" Spacing="8">
+                                <local:PanelSection x:Name="LightSection" x:FieldModifier="internal" Header="Light">
+                                    <StackPanel x:Name="LightEditor" x:FieldModifier="internal" Spacing="8">
                                         <Grid ColumnSpacing="8">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="86" /><ColumnDefinition /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Type" Style="{StaticResource PropLabelStyle}" />
@@ -1605,10 +1605,10 @@
                                 </local:PanelSection>
 
                                 <!-- The selected mesh's material slots, one row each with its picker (MainWindow.MaterialSlots.cs) -->
-                                <local:PanelSection x:Name="MaterialsSection" Header="Materials" Key="Materials" Visibility="Collapsed">
+                                <local:PanelSection x:Name="MaterialsSection" x:FieldModifier="internal" Header="Materials" Key="Materials" Visibility="Collapsed">
                                     <StackPanel Spacing="6">
-                                        <TextBlock x:Name="MaterialsHint" Style="{StaticResource HintStyle}" TextWrapping="Wrap" />
-                                        <StackPanel x:Name="MaterialTiles" Spacing="4" />
+                                        <TextBlock x:Name="MaterialsHint" x:FieldModifier="internal" Style="{StaticResource HintStyle}" TextWrapping="Wrap" />
+                                        <StackPanel x:Name="MaterialTiles" x:FieldModifier="internal" Spacing="4" />
                                     </StackPanel>
                                 </local:PanelSection>
 
@@ -1748,7 +1748,7 @@
                     </ScrollViewer>
 
                     <!-- ===== Add ===== -->
-                    <Grid x:Name="AddPanel" Grid.Row="1" Visibility="Collapsed">
+                    <Grid x:Name="AddPanel" x:FieldModifier="internal" Grid.Row="1" Visibility="Collapsed">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
@@ -1758,9 +1758,13 @@
                         <!-- Categories -->
                         <Grid x:Name="AddCategoryBar" Padding="8,8,8,6" ColumnSpacing="4" RowSpacing="4">
                             <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
-                            <ToggleButton x:Name="AddProbesButton" Grid.Row="2" Grid.ColumnSpan="3" Style="{StaticResource TileToggleStyle}" Tag="Probes" Click="OnAddCategory" Content="ENV probes" />
-                            <Button Grid.Row="2" Grid.Column="3" Grid.ColumnSpan="3" Content="3D text…" Click="OnCreateText" HorizontalAlignment="Stretch" />
+                            <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                            <ToggleButton x:Name="AddProbesButton" Grid.Row="2" Grid.ColumnSpan="3" Style="{StaticResource TileToggleStyle}" MinHeight="36" Padding="8,6" Tag="Probes" Click="OnAddCategory" ToolTipService.ToolTip="ENV reflection probes of the game: place one and set its influence">
+                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center"><FontIcon Glyph="&#xE774;" FontSize="15" /><TextBlock Text="ENV probes" FontSize="12" VerticalAlignment="Center" /></StackPanel>
+                            </ToggleButton>
+                            <Button Grid.Row="2" Grid.Column="3" Grid.ColumnSpan="3" Style="{StaticResource TileButtonStyle}" MinHeight="36" Padding="8,6" Click="OnCreateText" ToolTipService.ToolTip="3D text made of the game's letter meshes">
+                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center"><FontIcon Glyph="&#xE8D2;" FontSize="15" /><TextBlock Text="3D text…" FontSize="12" VerticalAlignment="Center" /></StackPanel>
+                            </Button>
                             <ToggleButton x:Name="AddPropsButton" Style="{StaticResource TileToggleStyle}" Tag="Props" Click="OnAddCategory" ToolTipService.ToolTip="Props and entities of the game">
                                 <StackPanel Spacing="3"><FontIcon Glyph="&#xF158;" FontSize="15" /><Viewbox StretchDirection="DownOnly" Height="15" HorizontalAlignment="Center"><TextBlock Text="Props" FontSize="11" /></Viewbox></StackPanel>
                             </ToggleButton>
@@ -1802,7 +1806,7 @@
                         <Grid x:Name="AddSearchRow" Grid.Row="1" Padding="8,0,8,6" ColumnSpacing="6" RowSpacing="4">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-                            <TextBox x:Name="AddSearch" PlaceholderText="Search…" TextChanged="OnAddSearch" />
+                            <TextBox x:Name="AddSearch" x:FieldModifier="internal" PlaceholderText="Search…" TextChanged="OnAddSearch" />
                             <ComboBox x:Name="RoadFamilyFilter" Grid.Column="1" SelectedIndex="0" SelectionChanged="OnRoadFamilyFilter" MinWidth="110" Visibility="Collapsed">
                                 <x:String>All types</x:String>
                                 <x:String>With sidewalks</x:String>
@@ -1886,12 +1890,12 @@
                                 </DataTemplate>
                             </ListView.ItemTemplate>
                         </ListView>
-                        <Grid x:Name="PrefabPane" Grid.Row="2" Visibility="Collapsed">
+                        <Grid x:Name="PrefabPane" x:FieldModifier="internal" Grid.Row="2" Visibility="Collapsed">
                             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition /></Grid.RowDefinitions>
                             <Button Margin="8,0,8,8" Style="{StaticResource ActionRowStyle}" Click="OnSavePrefab" ToolTipService.ToolTip="Saves the selected objects (meshes, lights, effects, doors, collision) as one reusable group">
                                 <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE710;" FontSize="13" Foreground="{StaticResource AccentBrush}" /><TextBlock Text="Save the selection as a prefab…" /></StackPanel>
                             </Button>
-                            <GridView x:Name="PrefabGrid" Grid.Row="1" SelectionMode="Single" SelectionChanged="OnPrefabSelected" DoubleTapped="OnPrefabDoubleTapped" RightTapped="OnPrefabRightTapped" Padding="8,0,4,8">
+                            <GridView x:Name="PrefabGrid" x:FieldModifier="internal" Grid.Row="1" SelectionMode="Single" SelectionChanged="OnPrefabSelected" DoubleTapped="OnPrefabDoubleTapped" RightTapped="OnPrefabRightTapped" Padding="8,0,4,8">
                                 <GridView.ItemTemplate>
                                     <DataTemplate x:DataType="local:PrefabCard">
                                         <Grid Width="116" Height="138" RowSpacing="3" ToolTipService.ToolTip="{x:Bind Tip}">
@@ -2039,7 +2043,7 @@
                     </Grid>
 
                     <!-- ===== Native interactions ===== -->
-                    <Grid x:Name="NifPanel" Grid.Row="1" Visibility="Collapsed">
+                    <Grid x:Name="NifPanel" x:FieldModifier="internal" Grid.Row="1" Visibility="Collapsed">
                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition /></Grid.RowDefinitions>
                         <ScrollViewer HorizontalScrollBarVisibility="Hidden" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled">
                             <SelectorBar x:Name="NifWorkspaceTabs" Margin="4,0" SelectionChanged="OnNifWorkspace">
@@ -2081,7 +2085,7 @@
                     </Grid>
 
                     <!-- ===== Population workspace ===== -->
-                    <Grid x:Name="PopulationPanel" Grid.Row="1" Visibility="Collapsed">
+                    <Grid x:Name="PopulationPanel" x:FieldModifier="internal" Grid.Row="1" Visibility="Collapsed">
                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition /></Grid.RowDefinitions>
                         <ScrollViewer HorizontalScrollBarVisibility="Hidden" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled">
                         <SelectorBar x:Name="PopulationWorkspaceTabs" Margin="4,0" SelectionChanged="OnPopulationWorkspace">
@@ -2166,7 +2170,7 @@
                     </Grid>
 
                     <!-- ===== World ===== -->
-                    <ScrollViewer x:Name="WorldPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="WorldPanel" x:FieldModifier="internal" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                         <StackPanel>
                             <local:PanelSection Header="Map" Key="WorldMap">
                                 <local:PanelSection.HeaderActions>
@@ -2196,7 +2200,7 @@
                                 <StackPanel Spacing="8">
                                     <Grid ColumnSpacing="6">
                                         <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                        <TextBox x:Name="BookmarkName" PlaceholderText="Name this view" KeyDown="OnBookmarkKey" />
+                                        <TextBox x:Name="BookmarkName" x:FieldModifier="internal" PlaceholderText="Name this view" KeyDown="OnBookmarkKey" />
                                         <Button Grid.Column="1" Click="OnAddBookmark" ToolTipService.ToolTip="Bookmark the current view" Padding="10,4"><FontIcon Glyph="&#xE718;" FontSize="13" /></Button>
                                     </Grid>
                                     <ListView x:Name="BookmarkList" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnBookmarkClick" MaxHeight="240" Margin="-12,0">
@@ -2235,7 +2239,7 @@
                                                Text="The layer decides what clicks, Shift+drag rectangles and the gizmo work on. In the Collision and Occlusion layers the Inspector shows what is drawn (range, filters, colours) and how to add shapes." />
                                     <ToggleSwitch x:Name="NightSwitch" Header="Night lighting preview" OffContent="Daylight" OnContent="Night: the lights around you are lit" Toggled="OnNightSwitch" />
                                     <CheckBox x:Name="ShowCollisionBox" Content="Show collision in the Scene layer" Click="OnShowCollisionBox" />
-                                    <CheckBox x:Name="ShowOccludersBox" Content="Show occluders in the Scene layer" Click="OnShowOccludersBox" />
+                                    <CheckBox x:Name="ShowOccludersBox" x:FieldModifier="internal" Content="Show occluders in the Scene layer" Click="OnShowOccludersBox" />
                                 </StackPanel>
                             </local:PanelSection>
                             <local:PanelSection Header="Streaming" Key="WorldStreaming">
@@ -2253,7 +2257,7 @@
                     </ScrollViewer>
 
                     <!-- ===== Project ===== -->
-                    <ScrollViewer x:Name="ProjectPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="ProjectPanel" x:FieldModifier="internal" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                         <StackPanel>
                             <StackPanel Padding="14,14,14,12" Spacing="8" Background="{StaticResource PaneHeaderBrush}" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,0,0,1">
                                 <TextBox x:Name="ProjectNameBox" FontSize="16" FontWeight="SemiBold" Background="Transparent" BorderThickness="0" Padding="2,2" Margin="-2,0"
@@ -2316,7 +2320,7 @@
                     </ScrollViewer>
 
                     <!-- ===== Live collaboration ===== -->
-                    <ScrollViewer x:Name="LivePanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="LivePanel" x:FieldModifier="internal" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                         <StackPanel>
                             <StackPanel Padding="14,14,14,12" Spacing="8" Background="{StaticResource PaneHeaderBrush}" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,0,0,1">
                                 <Grid ColumnSpacing="9">
@@ -2426,12 +2430,12 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <FontIcon x:Name="StatusIcon" Glyph="&#xE73E;" FontSize="12" Foreground="{StaticResource SuccessBrush}" />
-                <TextBlock x:Name="StatusText" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="StatusText" x:FieldModifier="internal" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
                 <HyperlinkButton x:Name="DismissError" Content="Dismiss" FontSize="12" Padding="4,0" Visibility="Collapsed" Click="OnDismissError" />
             </StackPanel>
-            <TextBlock x:Name="CameraText" Grid.Column="1" Style="{StaticResource ValueStyle}" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" FontSize="11.5" />
-            <TextBlock x:Name="SceneText" Grid.Column="2" Style="{StaticResource ValueStyle}" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" FontSize="11.5" />
-            <TextBlock x:Name="FpsText" Grid.Column="3" Style="{StaticResource ValueStyle}" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" FontSize="11.5" />
+            <TextBlock x:Name="CameraText" x:FieldModifier="internal" Grid.Column="1" Style="{StaticResource ValueStyle}" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" FontSize="11.5" />
+            <TextBlock x:Name="SceneText" x:FieldModifier="internal" Grid.Column="2" Style="{StaticResource ValueStyle}" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" FontSize="11.5" />
+            <TextBlock x:Name="FpsText" x:FieldModifier="internal" Grid.Column="3" Style="{StaticResource ValueStyle}" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" FontSize="11.5" />
         </Grid>
 
         <!-- ===== Add ▸ Effects: the effect under a resting pointer, played in a card beside its row ===== -->
@@ -2493,7 +2497,7 @@
                                     </StackPanel>
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="HomeOpenButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="14,10" Click="OnHomeOpen">
+                            <Button x:Name="HomeOpenButton" x:FieldModifier="internal" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="14,10" Click="OnHomeOpen">
                                 <StackPanel Orientation="Horizontal" Spacing="12">
                                     <FontIcon Glyph="&#xE838;" FontSize="18" VerticalAlignment="Center" />
                                     <StackPanel Spacing="1">

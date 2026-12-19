@@ -84,7 +84,12 @@ public sealed partial class MainWindow
     }
 
     private void OnHomeClose(object sender, RoutedEventArgs e) => CloseHome();
-    private void OnShowHome(object sender, RoutedEventArgs e) => ShowHome();
+    private void OnShowHome(object sender, RoutedEventArgs e)
+    {
+        // The Assets mode's scratch document refuses project actions.
+        if (!RenderMenu.AssetsAllowsProjectAction(nameof(OnShowHome))) return;
+        ShowHome();
+    }
 
     private async void OnHomeNew(object sender, RoutedEventArgs e)
     {

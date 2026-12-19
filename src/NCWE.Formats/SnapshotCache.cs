@@ -13,7 +13,11 @@ namespace NCWE.Formats;
 public sealed class SnapshotCache
 {
     // Bump when SectorReader/StreamingCatalogReader output or the record shapes change.
-    public const string Conversion = "ncwe-snapshot-v32-wk9.1.1-cp2.5";
+    // v33: the game's fog, light channel, GI and performance volumes carry a debug marker (editable whole nodes), and
+    // each sector's conversion also records its meshes' shadow flags.
+    // v34: a cooked placement's appearance is looked up among its mesh's appearances when its name hash is not read yet
+    // (it read "default" when the sector was converted before any file naming the appearance).
+    public const string Conversion = "ncwe-snapshot-v34-wk9.1.1-cp2.5";
     private static readonly JsonSerializerOptions Options = new() { IncludeFields = true, NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals };
     private readonly string _directory;
     public string Directory => _directory;

@@ -40,13 +40,19 @@ internal sealed partial class StudioSession
             foreach (var part in parts)
             {
                 if (!_assets.TryGetValue(part.Mesh.Hash, out var partMesh)) continue;
-                var b = item.Transform.Apply(part.Local).TransformBounds(partMesh.Bounds);
+                var placed = item.Transform.Apply(part.Local);
+                var b = SpaceMode.TransformBounds(ref placed, partMesh.Bounds);
                 min = Vector3.Min(min, b.Min); max = Vector3.Max(max, b.Max);
             }
             if (float.IsFinite(min.X)) view = new(min, max);
         }
-        else if (item.Mesh is not null && _assets.TryGetValue(MeshKeyFor(item.Id, item.Mesh), out var mesh)) view = item.Transform.TransformBounds(mesh.Bounds);
-        return view is { } v ? GameBox(v) : null;
+        else if (item.Mesh is not null && _assets.TryGetValue(MeshKeyFor(item.Id, item.Mesh), out var mesh))
+        {
+            var itemTransform = item.Transform;
+            view = SpaceMode.TransformBounds(ref itemTransform, mesh.Bounds);
+        }
+        // In Local, the boxes are taken in the lead's frame (SpaceMode).
+        return view is { } v ? SpaceMode.GameBox(v) : null;
     }
 
     internal static Bounds3 GameBox(Bounds3 view)
@@ -270,6 +276,8 @@ internal sealed partial class StudioSession
     // Several copies of a prefab in one undo step.
     public IReadOnlyList<string>? PlacePrefabs(Prefab prefab, IReadOnlyList<PlacementTransform> places, string undoName, bool select = true)
     {
+        // A prefab placed from the Prefabs panel gets a group of its own (PrefabGroup).
+        PrefabGroup.Begin(prefab);
         var objects = new List<AuthoredPlacement>(); var elements = new List<AuthoredElement>(); var collisions = new List<AuthoredCollision>();
         var materials = prefab.Materials.IsDefault ? [] : prefab.Materials;
         // Element and collision names stay unique, also between the copies of one batch.
@@ -297,7 +305,10 @@ internal sealed partial class StudioSession
                 default: throw new InvalidDataException("Unknown prefab item: " + item.Kind);
             }
         }
-        return AddBatch(objects, elements, collisions, undoName, select, materials);
+        var placed = AddBatch(objects, elements, collisions, undoName, select, materials);
+        // No group name or linked flag is left for the next placement.
+        PrefabGroup.End();
+        return placed;
 
         // The slots wearing a material the prefab or the project has (an older prefab's may be gone).
         ImmutableArray<SlotMaterial> Worn(ImmutableArray<SlotMaterial> slots) => slots.IsDefaultOrEmpty ? []

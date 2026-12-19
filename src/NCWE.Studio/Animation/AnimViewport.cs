@@ -35,7 +35,21 @@ internal sealed class AnimViewport : IDisposable
     private double _lastTime, _fpsSince;
     private int _fpsFrames;
 
-    public bool Active { get; set; }
+    // The preview draws on the frame clock only while it is active.
+    private bool _active;
+    public bool Active
+    {
+        get => _active;
+        set
+        {
+            if (_active != value)
+            {
+                if (value) CompositionTarget.Rendering += OnRendering;
+                else CompositionTarget.Rendering -= OnRendering;
+            }
+            _active = value;
+        }
+    }
     public bool ShowGrid { get; set; } = true;
     public bool ShowSkeleton { get; set; } = true;
     public bool ShowCharacter { get; set; } = true;
@@ -100,7 +114,6 @@ internal sealed class AnimViewport : IDisposable
         _panel.PointerCaptureLost += (_, _) => _dragging = false;
         _panel.PointerWheelChanged += (_, e) => _camera.Zoom(e.GetCurrentPoint(_panel).Properties.MouseWheelDelta / 120f);
         LoadModel();
-        CompositionTarget.Rendering += OnRendering;
     }
 
     private void LoadModel()

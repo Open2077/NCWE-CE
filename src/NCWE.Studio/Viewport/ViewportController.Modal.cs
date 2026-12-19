@@ -22,7 +22,7 @@ internal sealed partial class ViewportController
     // Automation: the pointer is moved by the pipe (the real mouse is somebody else's).
     private bool _modalSimulated;
     private Vector2 _modalPending;
-    private string _modalReadout = "";
+    internal string _modalReadout = "";
 
     private bool ModalSelectionOk => _modalMesh
         ? Session.MeshEditing && Session.MeshTool == MeshEditTool.Select && Session.MeshSelectionCenter is not null
@@ -61,6 +61,8 @@ internal sealed partial class ViewportController
     // A key pressed while a transform runs: every key is its own until it ends.
     public bool ModalKey(VirtualKey key, bool shift)
     {
+        // “/” and “*” after S, and C during S (scaling from one side).
+        if (ModalHooks.Key(this, key, shift)) return true;
         if (Modal is not { } modal) return false;
         switch (key)
         {
@@ -129,7 +131,8 @@ internal sealed partial class ViewportController
         bool alt = !_modalSimulated && NativeInput.IsVirtualKeyDown(NativeInput.VkMenu);
         // Ctrl held turns the snap on, or off when it is on (the toolbar's Snap).
         float? step = Snap == control ? null : modal.Kind switch { ModalKind.Rotate => RotateSnap, ModalKind.Scale => .1f, _ => _modalMesh ? Math.Min(TranslateSnap, .05f) : TranslateSnap };
-        var next = modal.Update(frame, ViewportPixels, delta, shift, step);
+        // Scaling from one side keeps the fixed face in place.
+        var next = ModalHooks.Anchor(modal.Update(frame, ViewportPixels, delta, shift, step), this);
         // A move lines up with the faces of nearby objects, as the gizmo's does (Alt: freely).
         if (modal.Kind == ModalKind.Move && !_modalMesh && SnapObjects && !alt && !modal.Local && modal.TypedValue is null)
         {
@@ -146,8 +149,8 @@ internal sealed partial class ViewportController
 
     private static readonly string[] AxisNames = ["X", "Y", "Z"];
     // An axis is drawn both ways from the pivot, as far as it stays in front of the camera.
-    private static readonly float[] AxisSides = [-1, 1], AxisReaches = [4000, 800, 160, 32, 6];
-    private static readonly Vector4[] AxisColors = [new(1f, .36f, .36f, 1), new(.5f, .92f, .42f, 1), new(.42f, .64f, 1f, 1)];
+    internal static readonly float[] AxisSides = [-1, 1], AxisReaches = [4000, 800, 160, 32, 6];
+    internal static readonly Vector4[] AxisColors = [new(1f, .36f, .36f, 1), new(.5f, .92f, .42f, 1), new(.42f, .64f, 1f, 1)];
 
     // "Moving · along X · 2.50 m": the kind, what keeps it and the amount.
     private static string ModalReadout(ModalTransform modal, Vector3 moved)
@@ -171,6 +174,8 @@ internal sealed partial class ViewportController
 
     private void DrawModal(ImDrawListPtr draw, ModalTransform modal, CameraFrame frame, Matrix4x4 now)
     {
+        // The G, R, S modal draws its key strip instead of Studio's box.
+        if (ModalHooks.DrawModal(this, draw, modal, frame, now)) return;
         var viewport = ViewportPixels; var viewProjection = frame.ViewProjection;
         // A move's axes follow the pivot; a turn and a scale keep theirs where the pivot is.
         var pivot = now.Translation - frame.Origin;

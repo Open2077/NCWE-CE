@@ -22,7 +22,9 @@ public sealed class SurfaceDiskCache
     // v6: the alpha test is the masked instances' only, on the texture's alpha alone (building proxies kept their walls).
     // v7: vehicle bodies (vehicle_destr_blendshape.mt) are layered surfaces, no longer hidden.
     // v8: the Earth, its moon and the stars of the orbital station wear their templates' pictures (they were grey spheres).
-    public const string Conversion = "ncwe-surface-v8";
+    // v9: after the materials, a block of what they carry beyond their JSON (layer microblends, hologram looks,
+    // animation, transparent screens, template names; SurfaceSideCache).
+    public const string Conversion = "ncwe-surface-v9";
     private const string VersionPrefix = "ncwe-surface-";
     private const uint Magic = 0x3153434E; // "NCS1"
     private static readonly JsonSerializerOptions Options = new() { IncludeFields = true, NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };
@@ -92,14 +94,20 @@ public sealed class SurfaceDiskCache
                 uvs[i] = array;
             }
             int json = reader.ReadInt32();
-            if (json < 0 || json != stream.Length - stream.Position) throw new InvalidDataException("Invalid cached material data.");
-            var appearances = JsonSerializer.Deserialize<Dictionary<string, SurfaceMaterial?[]>>(bytes.AsSpan((int)stream.Position, json), Options)
+            if (json < 0 || json > stream.Length - stream.Position - 4) throw new InvalidDataException("Invalid cached material data.");
+            int materialsAt = (int)stream.Position;
+            stream.Position += json;
+            int captures = reader.ReadInt32();
+            if (captures < 0 || captures != stream.Length - stream.Position) throw new InvalidDataException("Invalid cached material captures.");
+            var appearances = JsonSerializer.Deserialize<Dictionary<string, SurfaceMaterial?[]>>(bytes.AsSpan(materialsAt, json), Options)
                 ?? throw new InvalidDataException("Missing cached materials.");
             if (appearances.Values.Any(m => m.Length != parts)) throw new InvalidDataException("Cached materials do not match the parts.");
+            var surface = new MeshSurface(mesh, uvs, counts, new Dictionary<string, SurfaceMaterial?[]>(appearances, StringComparer.Ordinal));
+            if (!SurfaceSideCache.Attach(surface, bytes.AsSpan((int)stream.Position, captures))) throw new InvalidDataException("Cached material captures do not match the materials.");
             Interlocked.Increment(ref _hits);
             if (DateTime.UtcNow - info.LastWriteTimeUtc > TimeSpan.FromHours(12))
                 try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch (Exception touch) when (touch is IOException or UnauthorizedAccessException) { }
-            return new(mesh, uvs, counts, new Dictionary<string, SurfaceMaterial?[]>(appearances, StringComparer.Ordinal));
+            return surface;
         }
         catch (UnauthorizedAccessException) { Interlocked.Increment(ref _misses); return null; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or ArgumentException or NotSupportedException or OverflowException)
@@ -113,6 +121,9 @@ public sealed class SurfaceDiskCache
 
     public void Store(string key, MeshSurface surface)
     {
+        // What the materials carry beyond their JSON (SurfaceSideCache); a surface whose captures cannot be
+        // written is not stored, and is read from the archives again next time.
+        if (SurfaceSideCache.Serialize(surface) is not { } captures) return;
         var path = Path.Combine(_directory, key + ".surface");
         var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
         try
@@ -130,6 +141,7 @@ public sealed class SurfaceDiskCache
                 }
                 var json = JsonSerializer.SerializeToUtf8Bytes(surface.Appearances.ToDictionary(e => e.Key, e => e.Value, StringComparer.Ordinal), Options);
                 writer.Write(json.Length); writer.Write(json);
+                writer.Write(captures.Length); writer.Write(captures);
             }
             var digest = SHA256.HashData(data.GetBuffer().AsSpan(0, checked((int)data.Length)));
             data.Write(digest);

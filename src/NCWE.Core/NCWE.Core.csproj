@@ -3,4 +3,10 @@
     <!-- The game's two player rigs (joint names, parents, rest pose) for the animation studio. -->
     <EmbeddedResource Include="Animation\Rigs\*.rig.json" LogicalName="NCWE.Core.Animation.Rigs.%(Filename)%(Extension)" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The projects above read Core's internal members (Studio's state, hooks and feed states). -->
+    <InternalsVisibleTo Include="NCWE.Formats" />
+    <InternalsVisibleTo Include="NCWE.Render" />
+    <InternalsVisibleTo Include="NCWE.Studio" />
+  </ItemGroup>
 </Project>

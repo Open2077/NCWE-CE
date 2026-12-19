@@ -28,7 +28,7 @@ public sealed partial class D3DRenderer
     private void CreateLightGradientPipeline()
     {
         string source = (SampleCount > 1 ? "#define PARTICLE_MSAA 1\n" : "") + MaterialShader + ParticleShader + LightGradientShader;
-        _gradientPs = Device.CreatePixelShader(Compiler.Compile(source, "LightGradientPS", "NCWE.LightGradient", "ps_5_0").Span);
+        _gradientPs = Device.CreatePixelShader(ShaderCache.Compile(source, "LightGradientPS", "NCWE.LightGradient", "ps_5_0").Span);
         // The game's blend (one, one minus the source's alpha), the light screened over the picture.
         var blend = new BlendDescription();
         blend.RenderTarget[0] = new RenderTargetBlendDescription

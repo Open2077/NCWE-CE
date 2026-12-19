@@ -327,7 +327,7 @@ public sealed partial class MainWindow
         s.ArmElement(new(Loc.F("{0} light", kind), ElementProperties.Preset(ElementKind.Light, kind)));
     }
 
-    private static readonly (string Name, string Detail, LightKind Type, float Kelvin, Vector3 Color, float Lumen, float Radius)[] LightPresets =
+    internal static readonly (string Name, string Detail, LightKind Type, float Kelvin, Vector3 Color, float Lumen, float Radius)[] LightPresets =
     [
         (Loc.T("Warm ceiling light"), Loc.T("2700 K · 300 lm · 5 m"), LightKind.Point, 2700, Vector3.One, 300, 5),
         (Loc.T("Cool ceiling light"), Loc.T("5000 K · 300 lm · 5 m"), LightKind.Point, 5000, Vector3.One, 300, 5),

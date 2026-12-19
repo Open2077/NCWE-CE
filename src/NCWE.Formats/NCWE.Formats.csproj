@@ -23,4 +23,8 @@
     <PackageReference Include="DotRecast.Recast" Version="2026.3.1" />
     <Content Include="$(NuGetPackageRoot)wolvenkit.core/9.1.1-ncwe25.2/content/wwtools.dll" Link="wwtools.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Studio reads Formats' internal members (material captures, sector reading). -->
+    <InternalsVisibleTo Include="NCWE.Studio" />
+  </ItemGroup>
 </Project>

@@ -57,7 +57,7 @@ internal sealed partial class StudioSession
     }
 
     // The game mesh read with every attribute (once per mesh, on a worker).
-    private Task<EditableSource> EditSource(ulong hash)
+    internal Task<EditableSource> EditSource(ulong hash)
     {
         if (!_editSources.TryGetValue(hash, out var task))
         {

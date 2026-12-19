@@ -43,8 +43,8 @@ public sealed partial class D3DRenderer
     private void CreatePuppetPipeline()
     {
         if (_puppetVs is not null) return;
-        var vs = Compiler.Compile(PuppetShader, "VS", "NCWE.Puppet", "vs_5_0");
-        var ps = Compiler.Compile(PuppetShader, "PS", "NCWE.Puppet", "ps_5_0");
+        var vs = ShaderCache.Compile(PuppetShader, "VS", "NCWE.Puppet", "vs_5_0");
+        var ps = ShaderCache.Compile(PuppetShader, "PS", "NCWE.Puppet", "ps_5_0");
         _puppetVs = Device.CreateVertexShader(vs.Span); _puppetPs = Device.CreatePixelShader(ps.Span);
         _puppetLayout = Device.CreateInputLayout([
             new("POSITION", 0, Format.R32G32B32_Float, 0, 0), new("NORMAL", 0, Format.R32G32B32_Float, 12, 0),
@@ -95,7 +95,7 @@ public sealed partial class D3DRenderer
         Context.RSSetState(Wireframe ? _wireframe : _rasterizer);
         Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList); Context.IASetInputLayout(_puppetLayout);
         Context.VSSetShader(_puppetVs); Context.PSSetShader(_puppetPs);
-        Context.VSSetConstantBuffer(0, _constants); Context.PSSetConstantBuffer(1, _lighting); Context.PSSetShaderResource(3, _previewLightView);
+        Context.VSSetConstantBuffer(0, _constants); Context.PSSetConstantBuffer(1, _lighting); Context.PSSetShaderResource(3, _previewLightView); BindStudioResources(Context);
         foreach (var instance in Puppets)
         {
             if (!ReferenceEquals(instance.Model.Skeleton, instance.Pose.Skeleton)) throw new InvalidDataException("Puppet pose belongs to another model.");

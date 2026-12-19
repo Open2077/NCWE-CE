@@ -256,6 +256,11 @@ public sealed class NeighborhoodStreamer
     private bool _stopped, _preferMesh;
     private long _tick, _generation, _revision, _completed, _cancelled, _stale, _evicted, _sectorBytes;
     private Vector3 _position;
+
+    // What the ready state compares each frame to tell whether Metrics needs building again.
+    internal (long Generation, int Work, int PendingMeshes, int WantedMeshes, int Cached) ChangeKey =>
+        (_generation, _work.Count, _pendingMeshes.Count, _wantedMeshes.Count, _cache.Count);
+
     private IReadOnlyCollection<ScenePlacement> _authored = [];
     public StreamingBudgets Budgets { get; }
     public IReadOnlyDictionary<ulong, SectorSnapshot> Sectors => _sectors;

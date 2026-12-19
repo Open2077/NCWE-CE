@@ -14,13 +14,15 @@ namespace NCWE.Studio;
 // nodes, entity templates as entity elements (doors as door elements).
 public sealed partial class MainWindow
 {
-    private LibraryWindow? _library;
+    internal LibraryWindow? _library;
     internal LibraryWindow? Library => _library;
 
     private void OnOpenLibrary(object sender, RoutedEventArgs e) => OpenLibrary();
 
     internal LibraryWindow? OpenLibrary()
     {
+        // A docked Library shows its dock instead of the window.
+        if (LibraryDock.Opening(this)) return _library;
         if (Session is not { } s) return null;
         if (s.Index is not { } index) { s.Status = Loc.T("Open the game first: the library lists its props and entities."); return null; }
         if (_library is null)

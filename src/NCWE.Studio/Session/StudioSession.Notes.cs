@@ -112,7 +112,8 @@ internal sealed partial class StudioSession
     }
 
     // Moves the camera onto a note (the outliner's click on it).
-    public void FrameNote(ProjectNote note) => FrameFromAbove(note.Points, $"Note {note.Number}", 15);
+    // An Objects note is framed where its objects are now (NoteHandles.PointsOf).
+    public void FrameNote(ProjectNote note) => FrameFromAbove(NoteHandles.PointsOf(note), $"Note {note.Number}", 15);
 
     // The note picked in the outliner or the view: highlighted, and removed by Delete. Picking a
     // note clears the object selection; picking objects clears the note.
@@ -123,6 +124,8 @@ internal sealed partial class StudioSession
         if (id is not null && !Document.Notes.ContainsKey(id)) id = null;
         SelectedNoteId = id;
         if (id is not null) Select(null);
+        // The picked note's card, to edit it after placing.
+        NoteHandles.Selected(this);
     }
 
     // Delete with a note picked (and no objects): removes that note, one undo step.
@@ -140,7 +143,7 @@ internal sealed partial class StudioSession
     {
         var marks = new List<NoteMark>();
         foreach (var note in Document.Notes.Values)
-            if (!note.Resolved) marks.Add(new NoteMark(note.Number, note.Kind, note.Points.ToArray(), note.Text, false, note.Id == SelectedNoteId));
+            if (!note.Resolved) marks.Add(new NoteMark(note.Number, note.Kind, NoteHandles.PointsOf(note).ToArray(), note.Text, false, note.Id == SelectedNoteId));
         if (NoteDraftActive) marks.Add(DraftMark());
         return marks;
     }
@@ -188,7 +191,7 @@ internal sealed partial class StudioSession
         return twice;
     }
 
-    private void Complete(NoteKind kind, Vector3[] points, string[] ids)
+    internal void Complete(NoteKind kind, Vector3[] points, string[] ids)
     {
         if (kind == NoteKind.Box && points.Length == 2)
         {

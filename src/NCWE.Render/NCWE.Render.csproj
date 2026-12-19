@@ -7,4 +7,8 @@
     <PackageReference Include="Vortice.D3DCompiler" Version="3.8.3" />
     <PackageReference Include="ImGui.NET" Version="1.91.6.1" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Studio reads the renderer's internal members (render switches and counters). -->
+    <InternalsVisibleTo Include="NCWE.Studio" />
+  </ItemGroup>
 </Project>

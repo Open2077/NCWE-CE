@@ -121,11 +121,11 @@ public sealed partial class EditorDocument
         foreach (var item in items)
             if (!item.Materials.IsDefaultOrEmpty && item.Materials.Any(s => !known.Contains(s.Material)))
                 throw new InvalidOperationException("An added object wears a material the project does not have.");
-        if (missing.Count == 0) return AddBatch(items, elements, collisions, name);
+        if (missing.Count == 0) return AddBatch(items, elements, collisions, name, TakeGroup());
         int depth = _undo.Count;
         SetMaterials(missing, name);
         IReadOnlyList<string> created;
-        try { created = AddBatch(items, elements, collisions, name); }
+        try { created = AddBatch(items, elements, collisions, name, TakeGroup()); }
         catch { DropLastStep(depth); throw; }
         if (created.Count == 0) { DropLastStep(depth); return created; }
         // The materials and the objects: one step.

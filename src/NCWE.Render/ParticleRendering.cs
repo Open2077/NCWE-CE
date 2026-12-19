@@ -64,7 +64,8 @@ public sealed partial class D3DRenderer
 {
     public bool ShowParticles { get; set; } = true;
     // What the frame draws; set by the host after it has stepped its effects.
-    public IReadOnlyList<ParticleBatch> Particles { get; set; } = [];
+    private IReadOnlyList<ParticleBatch> _particleBatches = [];
+    public IReadOnlyList<ParticleBatch> Particles { get => GameWorldOff ? [] : _particleBatches; set => _particleBatches = value; }
     public int ParticlesDrawn { get; private set; }
     public int ParticleDraws { get; private set; }
     // How bright the game's emissive values come out on the editor's display.
@@ -108,15 +109,15 @@ public sealed partial class D3DRenderer
     {
         if (Marshal.SizeOf<ParticleInstance>() != ParticleStride) throw new InvalidOperationException("Invalid particle instance layout.");
         string source = (SampleCount > 1 ? "#define PARTICLE_MSAA 1\n" : "") + MaterialShader + ParticleShader;
-        var vs = Compiler.Compile(source, "ParticleVS", "NCWE.Particles", "vs_5_0");
+        var vs = ShaderCache.Compile(source, "ParticleVS", "NCWE.Particles", "vs_5_0");
         _particleVs = Device.CreateVertexShader(vs.Span);
-        _particlePs = Device.CreatePixelShader(Compiler.Compile(source, "ParticlePS", "NCWE.Particles", "ps_5_0").Span);
+        _particlePs = Device.CreatePixelShader(ShaderCache.Compile(source, "ParticlePS", "NCWE.Particles", "ps_5_0").Span);
         var elements = new InputElementDescription[4];
         for (int i = 0; i < elements.Length; i++) elements[i] = new("PRT", (uint)i, Format.R32G32B32A32_Float, (uint)(i * 16), 0, InputClassification.PerInstanceData, 1);
         _particleLayout = Device.CreateInputLayout(elements, vs.Span);
-        var meshVs = Compiler.Compile(source, "ParticleMeshVS", "NCWE.Particles", "vs_5_0");
+        var meshVs = ShaderCache.Compile(source, "ParticleMeshVS", "NCWE.Particles", "vs_5_0");
         _particleMeshVs = Device.CreateVertexShader(meshVs.Span);
-        _particleMeshPs = Device.CreatePixelShader(Compiler.Compile(source, "ParticleMeshPS", "NCWE.Particles", "ps_5_0").Span);
+        _particleMeshPs = Device.CreatePixelShader(ShaderCache.Compile(source, "ParticleMeshPS", "NCWE.Particles", "ps_5_0").Span);
         var meshElements = new InputElementDescription[6];
         meshElements[0] = new("POSITION", 0, Format.R32G32B32_Float, 0, 0); meshElements[1] = new("NORMAL", 0, Format.R32G32B32_Float, 12, 0);
         for (int i = 0; i < 4; i++) meshElements[2 + i] = new("PRT", (uint)i, Format.R32G32B32A32_Float, (uint)(i * 16), 1, InputClassification.PerInstanceData, 1);
@@ -249,7 +250,7 @@ public sealed partial class D3DRenderer
         Matrix4x4.Invert(frame.View, out var inverseView);
         var right = new Vector3(inverseView.M11, inverseView.M12, inverseView.M13); var up = new Vector3(inverseView.M21, inverseView.M22, inverseView.M23);
         var forward = -new Vector3(inverseView.M31, inverseView.M32, inverseView.M33);
-        Context.UpdateSubresource(new ParticleFrame { Right = new(right, 0), Up = new(up, 0), Forward = new(forward, 0), Info = new(ParticleExposure, SampleCount, LightGradientExposure, 0) }, _particleFrame);
+        Context.UpdateSubresource(new ParticleFrame { Right = new(right, 0), Up = new(up, 0), Forward = new(forward, 0), Info = new(ParticleExposure, SampleCount, LightGradientExposure, ParticleAmbientScale) }, _particleFrame);
     }
 
     // Called after the world's transparent surfaces. Leaves the pipeline for the caller to restore.
@@ -307,7 +308,7 @@ public sealed partial class D3DRenderer
         Context.VSSetConstantBuffer(0, _instanceFrame); Context.PSSetConstantBuffer(0, _instanceFrame);
         Context.VSSetConstantBuffer(5, _particleFrame); Context.PSSetConstantBuffer(5, _particleFrame);
         Context.VSSetConstantBuffer(6, _particleMaterial); Context.PSSetConstantBuffer(6, _particleMaterial);
-        Context.PSSetConstantBuffer(1, _lighting); Context.PSSetShaderResource(3, _previewLightView);
+        Context.PSSetConstantBuffer(1, _lighting); Context.PSSetShaderResource(3, _previewLightView); BindStudioResources(Context);
 
         if (meshRuns.Count > 0)
         {
@@ -449,9 +450,23 @@ public sealed partial class D3DRenderer
     }
 
     // What the editor's light does to smoke: sun and sky by day, the night preview's faint sky.
-    float3 ParticleLight() {
-      if (LightInfo.y > .5) return float3(.05, .06, .085);
-      return SunColor.rgb*.32 + Lin(Zenith.rgb)*.9 + Lin(Horizon.rgb)*.5;
+    float3 ParticleLamps(float3 world) {
+      if (StudioParams[3].z < .5) return 0;
+      float3 c = 0; uint count = min((uint)LightInfo.x, 160u); uint2 lc = LightCell(world, count);
+      for (uint j = 0; j < lc.y; j++) {
+        uint li = LightIndex[lc.x + j]; PreviewLight l = PreviewLights[li];
+        float3 L = l.position - world; float d2 = dot(L, L);
+        if (d2 >= l.radius*l.radius) continue;
+        float d = sqrt(d2); L /= max(d, 1e-3);
+        float w = saturate(1 - d2*d2/(l.radius*l.radius*l.radius*l.radius)); w *= w;
+        float cone = l.spot > .5 ? saturate((dot(-L, l.direction) - l.cosOuter)/max(l.cosInner - l.cosOuter, 1e-3)) : 1;
+        c += l.color*(w*Falloff(li, d))*cone*StudioParams[4].w;
+      }
+      return c;
+    }
+    float3 ParticleLight(float3 world) {
+      if (LightInfo.y > .5) return float3(.05, .06, .085)*(ParticleInfo.w > 0 ? ParticleInfo.w : 1) + ParticleLamps(world);
+      return SunColor.rgb*.32 + Lin(Zenith.rgb)*.9 + Lin(Horizon.rgb)*.5 + ParticleLamps(world);
     }
 
     // One frame of a sheet: column from the frame number, rows counted from the picture's top
@@ -499,7 +514,7 @@ public sealed partial class D3DRenderer
         float3 k = float3(saturate(abs(h6 - 3) - 1), saturate(2 - abs(h6 - 2)), saturate(2 - abs(h6 - 4)));
         float unpremultiply = (1/(alpha + .009) - 1)*PB.y + 1;
         float3 fire = max(0, ((k - 1)*sat + 1)*hi*2*unpremultiply);
-        float3 lit = PE.x < 1 ? lerp(ParticleLight(), 1, PE.x)*smoke : smoke;
+        float3 lit = PE.x < 1 ? lerp(ParticleLight(v.world), LightInfo.y > .5 && ParticleInfo.w > 0 ? ParticleInfo.w : 1, PE.x)*smoke : smoke;
         color = lit + fire*ParticleInfo.x;
         alpha -= .001;
       } else {

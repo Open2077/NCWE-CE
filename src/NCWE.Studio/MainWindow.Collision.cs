@@ -73,7 +73,7 @@ public sealed partial class MainWindow
     }
 
     private void OnShowCollisionBox(object sender, RoutedEventArgs e) { if (Session is { } s) s.ShowCollision = ShowCollisionBox.IsChecked == true; }
-    private void OnShowOccludersBox(object sender, RoutedEventArgs e) { if (Session is { } s) s.ShowOccluders = ShowOccludersBox.IsChecked == true; }
+    internal void OnShowOccludersBox(object sender, RoutedEventArgs e) { if (Session is { } s) s.ShowOccluders = ShowOccludersBox.IsChecked == true; }
 
     internal void ScrollCollisionPanel(double offset) => InspectorPanel.ChangeView(null, offset, null, true);
 

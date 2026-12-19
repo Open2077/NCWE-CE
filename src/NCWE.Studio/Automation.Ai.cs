@@ -334,6 +334,8 @@ internal sealed partial class Automation
 
     private static object Annotate(StudioSession s, ViewportController v, JsonElement c)
     {
+        // Turned boxes and objects' own boxes become line marks along their edges, so they turn with the piece.
+        c = AnnotateMarks.Prepare(s, c);
         int cleared = Flag(c, "clear") ? v.Ai.ClearAnnotations() : 0;
         double duration = Math.Max(0, Float(c, "duration", 30));
         int shown = 0;

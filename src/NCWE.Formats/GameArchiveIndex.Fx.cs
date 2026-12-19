@@ -18,7 +18,7 @@ public sealed partial class GameArchiveIndex
     {
         try
         {
-            using var file = ReadFile(depotPath);
+            using var file = FxArchiveReader.ReadFileToleratingDefaultValues(this, depotPath);
             return file?.RootChunk is CParticleSystem system ? ParticleReader.ReadSystem(system, depotPath, ReadMaterialInstance) : null;
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or InvalidCastException or ArgumentException or NullReferenceException) { return null; }
@@ -28,7 +28,7 @@ public sealed partial class GameArchiveIndex
     {
         try
         {
-            using var file = ReadFile(depotPath);
+            using var file = FxArchiveReader.ReadFileToleratingDefaultValues(this, depotPath);
             return file?.RootChunk is worldEffect effect ? ParticleReader.ReadEffect(effect, depotPath) : null;
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or InvalidCastException or ArgumentException or NullReferenceException) { return null; }

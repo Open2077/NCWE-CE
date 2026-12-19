@@ -15,12 +15,12 @@ public enum NavigationMode { Fly, Walk }
 // archive work only returns owned snapshots. The XAML shell polls this object.
 internal sealed partial class StudioSession : IDisposable
 {
-    private readonly D3DRenderer _renderer;
+    internal readonly D3DRenderer _renderer;
     private readonly CancellationTokenSource _shutdown = new();
-    private readonly Dictionary<ulong, MeshAsset> _assets = [];
+    internal readonly Dictionary<ulong, MeshAsset> _assets = [];
     private readonly Dictionary<ulong, string> _assetErrors = [];
     private readonly HashSet<ulong> _streamedSectors = [];
-    private NeighborhoodStreamer? _streamer;
+    internal NeighborhoodStreamer? _streamer;
     private CachedStreamingSource? _source;
     private Task _streamStop = Task.CompletedTask;
     private long _streamRevision = -1, _publishedRevision = -1;
@@ -33,7 +33,7 @@ internal sealed partial class StudioSession : IDisposable
     private double _restBuiltAt = double.NegativeInfinity;
     private object? _restChanges;
     private readonly bool _restThrottle = PerfSwitches.On("rest-throttle");
-    private bool _sceneDirty { get => _sceneDirtyFlag; set { _sceneDirtyFlag = value; if (value) _restDirty = true; } }
+    internal bool _sceneDirty { get => _sceneDirtyFlag; set { _sceneDirtyFlag = value; if (value) _restDirty = true; } }
     private ScenePlacement? _selected;
     private long _selectedRevision = -1;
     private string? _selectedFor;
@@ -44,7 +44,7 @@ internal sealed partial class StudioSession : IDisposable
     public StreamingCatalog? Catalog { get; private set; }
     public SectorSpatialIndex? Spatial { get; private set; }
     public EditorDocument Document { get; private set; } = new(ProjectData.Create(Loc.T("Untitled world")));
-    public string? ProjectPath { get; private set; }
+    public string? ProjectPath { get; internal set; }
     public string Status { get; set; } = Loc.T("Ready");
     public string Error { get; set; } = "";
     public bool Busy { get; private set; }
@@ -435,12 +435,14 @@ internal sealed partial class StudioSession : IDisposable
     // Bumped when the drawable set changed; _assetsVersion when the renderer's mesh table was
     // given a changed _assets (SetWorldAssets).
     private long _drawableVersion, _assetsVersion, _publishedAssetsVersion = -1;
-    private void SetWorldAssets() { _renderer.SetWorld(_assets); _assetsVersion++; _drawableWhole = true; _drawableCame.Clear(); _drawableGone.Clear(); }
+    // Each store of the mesh assets raises StudioEvents.MeshAssetsStored (the polling gates' change bit).
+    private void SetWorldAssets() { _renderer.SetWorld(_assets); _assetsVersion++; _drawableWhole = true; _drawableCame.Clear(); _drawableGone.Clear(); StudioEvents.MeshAssetsStored(); }
     private void SetWorldAssetsDelta()
     {
-        if (_assetsAdded.Count == 0 && _assetsRemoved.Count == 0) return;
+        if (_assetsAdded.Count == 0 && _assetsRemoved.Count == 0) { StudioEvents.MeshAssetsStored(); return; }
         _renderer.UpdateWorld(_assets, _assetsRemoved, _assetsAdded); _assetsVersion++;
         _drawableCame.AddRange(_assetsAdded); _drawableGone.AddRange(_assetsRemoved);
+        StudioEvents.MeshAssetsStored();
     }
     private readonly bool _worldDelta = PerfSwitches.On("world-delta"), _attachBudget = PerfSwitches.On("attach-budget");
     // Sectors the streamer holds that are not in the document yet (see Tick).
@@ -474,7 +476,7 @@ internal sealed partial class StudioSession : IDisposable
     private RenderGroupSet? _restSet;
     private object? _publishedEdits;
     private bool _publishedPlaceholders;
-    private List<RenderGroupSet> _published = [];
+    internal List<RenderGroupSet> _published = [];
     private HashSet<string> _renderedSelection = [];
     private bool _gridDirty = true;
     private double _gridBuilt = double.NegativeInfinity;
@@ -876,15 +878,16 @@ internal sealed partial class StudioSession : IDisposable
             foreach (var part in parts)
             {
                 ulong key = DoorPartKey(part.Mesh);
-                if (_assets.ContainsKey(key)) instances.Add(new(id, key, transform.Apply(part.Local).ViewMatrix, selected, Appearance: part.Mesh.Appearance));
+                if (_assets.ContainsKey(key)) instances.Add(SpaceMode.Placement(id, key, transform.Apply(part.Local).ViewMatrix, selected, appearance: part.Mesh.Appearance));
             }
             return;
         }
         if (mesh is not null && _assets.ContainsKey(MeshKeyFor(id, mesh)))
         {
-            if (offsets.IsDefaultOrEmpty) instances.Add(new(id, MeshKeyFor(id, mesh), transform.ViewMatrix, selected, Appearance: mesh.Appearance,
-                Proxy: NodeFamilies.IsProxy(Document.TryGetObject(id)?.Original?.Source.NodeType)));
-            else foreach (var offset in offsets) instances.Add(new(id, MeshKeyFor(id, mesh), transform.Apply(offset).ViewMatrix, selected, Appearance: mesh.Appearance));
+            // The selection's lead carries its marker (SpaceMode.Placement).
+            if (offsets.IsDefaultOrEmpty) instances.Add(SpaceMode.Placement(id, MeshKeyFor(id, mesh), transform.ViewMatrix, selected, appearance: mesh.Appearance,
+                proxy: NodeFamilies.IsProxy(Document.TryGetObject(id)?.Original?.Source.NodeType)));
+            else foreach (var offset in offsets) instances.Add(SpaceMode.Placement(id, MeshKeyFor(id, mesh), transform.Apply(offset).ViewMatrix, selected, appearance: mesh.Appearance));
         }
         // Markers are drawn as icons, not placeholders.
         else if (_showPlaceholders || (selected && mesh is not null)) instances.Add(Placeholder(id, transform, selected));
@@ -980,8 +983,8 @@ internal sealed partial class StudioSession : IDisposable
     // The last selected object is the primary: the gizmo and inspector edit it, and
     // the same rigid change is applied to the rest of the selection about its pivot.
 
-    private readonly List<string> _selection = [];
-    private readonly HashSet<string> _selectionSet = [];
+    internal readonly List<string> _selection = [];
+    internal readonly HashSet<string> _selectionSet = [];
     private Dictionary<string, PlacementTransform>? _previews;
     public IReadOnlyList<string> SelectedIds => _selection;
     public bool IsSelected(string id) => _selectionSet.Contains(id);
@@ -1010,18 +1013,24 @@ internal sealed partial class StudioSession : IDisposable
 
     public void ToggleSelect(string id)
     {
+        // A linked group is toggled whole.
+        if (LinkedGroups.Toggle(this, id)) return;
         if (_selectionSet.Remove(id)) _selection.Remove(id);
         else { _selectionSet.Add(id); _selection.Add(id); }
         SelectionChanged(_selection.LastOrDefault());
     }
 
-    private void SelectionChanged(string? primary, bool recordHistory = true, bool syncDocument = true)
+    internal void SelectionChanged(string? primary, bool recordHistory = true, bool syncDocument = true)
     {
+        // Every selection completes its linked groups.
+        primary = LinkedGroups.Expand(this, primary);
         if (syncDocument) Document.Select(_selection, recordHistory);
         SelectedId = primary; _previews = null; _sceneDirty = true; SelectionVersion++;
         if (primary is not null && SelectedLane is not null) SelectLane(null);
         // An object selected means the elevator is not (and the other way round, SelectElevator).
         if (primary is not null && SelectedElevatorId is not null) { SelectedElevatorId = null; SelectedElevatorFloor = -1; _elevatorPreview = null; ElevatorVersion++; }
+        // The lead of the selection, drawn in its own colour.
+        SpaceMode.Selection(this);
     }
 
     // One pass over the document; selections are small, the document is large.
@@ -1084,6 +1093,8 @@ internal sealed partial class StudioSession : IDisposable
 
     public void DuplicateSelected()
     {
+        // Ctrl+D repeats the last copy's offset when it can.
+        if (DuplicateRepeat.Handle(this)) return;
         if (SelectedElevator is not null) { DuplicateSelectedElevator(); return; }
         var targets = SelectedObjects().Where(o => o.CanEdit && !o.Deleted).Select(o => o.Id).ToArray();
         IReadOnlyList<string> created = [];
@@ -1148,9 +1159,11 @@ internal sealed partial class StudioSession : IDisposable
                 : Loc.F("Added {0}; its geometry streams in like the rest of the world.", Path.GetFileName(resource.Path));
             _lineUpPending = later ? (id!, resource.Hash, _now + 15) : null;
         }
+        // A collision box on every mesh placed from the Library.
+        DefaultCollision.Placed(this);
     }
 
-    private bool Apply(Action action)
+    internal bool Apply(Action action)
     {
         try { action(); Error = ""; _sceneDirty = true; return true; }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException) { Error = ex.Message; return false; }
@@ -1162,6 +1175,8 @@ internal sealed partial class StudioSession : IDisposable
     // The same goes for the light gradients in front of facades: a click goes through them.
     public string? Pick(Vector2 pixel, Vector2 viewport, bool additive = false, bool decals = false)
     {
+        // In the render volumes mode, a click picks the volume box under it.
+        if (GameVolumes.ClickPick(this, pixel, viewport, additive) is { } volume) return volume;
         // Navigation layer: the zones only (the mesh itself follows them).
         if (Layer == EditLayer.Navigation) { SelectNavZone(PickNavZone(pixel, viewport)); return SelectedNavZoneId; }
         if (Layer is EditLayer.Interior or EditLayer.Zone)
@@ -1465,6 +1480,8 @@ internal sealed partial class StudioSession : IDisposable
     // with stages of its own after the export's.
     public async Task<ExportResult?> ExportAsync(string folder, IProgress<ExportProgress>? stages = null, ExportTracker? tracker = null)
     {
+        // The guarded game volumes the project moved or deleted, to the log and the status.
+        VolumeGuard.Report(this);
         if (Busy || Index is null) { Error = Loc.T("Open the game and wait for the current operation to finish."); return null; }
         if (!HasWorldChanges && CustomSoundCount > 0)
         { Error = Loc.T("This project only has custom sounds: Open77 plays them, so they are exported with File ▸ Export for Open77 (an ArchiveXL mod cannot carry new sounds)."); return null; }

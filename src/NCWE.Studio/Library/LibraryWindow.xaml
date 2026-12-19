@@ -57,7 +57,7 @@
                 <TextBlock Text="Library" FontWeight="SemiBold" FontSize="13" />
                 <TextBlock Text="props and entities of the game" FontSize="12" Foreground="{StaticResource TextTertiaryBrush}" />
             </StackPanel>
-            <Grid x:Name="DragRegion" Grid.Column="1" Background="Transparent" />
+            <Grid x:Name="DragRegion" x:FieldModifier="internal" Grid.Column="1" Background="Transparent" />
         </Grid>
 
         <Grid Grid.Row="1">
@@ -72,7 +72,7 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,10,0,10">
                     <StackPanel Spacing="2">
                         <TextBlock Text="BROWSE" Style="{StaticResource SectionHeaderStyle}" Margin="16,4,0,4" CharacterSpacing="80" />
-                        <ListView x:Name="BrowseList" Style="{StaticResource NavListStyle}" ItemTemplate="{StaticResource NavTemplate}" SelectionChanged="OnNavSelected" />
+                        <ListView x:Name="BrowseList" x:FieldModifier="internal" Style="{StaticResource NavListStyle}" ItemTemplate="{StaticResource NavTemplate}" SelectionChanged="OnNavSelected" />
                         <Grid Margin="16,14,8,4">
                             <TextBlock Text="FAVORITES" Style="{StaticResource SectionHeaderStyle}" Margin="0" VerticalAlignment="Center" CharacterSpacing="80" />
                             <Button x:Name="NewFolderButton" Style="{StaticResource IconButtonStyle}" Width="24" Height="24" FontSize="11" Content="&#xE710;" HorizontalAlignment="Right" ToolTipService.ToolTip="New favorite folder">
@@ -87,9 +87,9 @@
                                 </Button.Flyout>
                             </Button>
                         </Grid>
-                        <ListView x:Name="FolderList" Style="{StaticResource NavListStyle}" ItemTemplate="{StaticResource NavTemplate}" SelectionChanged="OnNavSelected" RightTapped="OnFolderRightTapped" />
+                        <ListView x:Name="FolderList" x:FieldModifier="internal" Style="{StaticResource NavListStyle}" ItemTemplate="{StaticResource NavTemplate}" SelectionChanged="OnNavSelected" RightTapped="OnFolderRightTapped" />
                         <TextBlock Text="CATEGORIES" Style="{StaticResource SectionHeaderStyle}" Margin="16,14,0,4" CharacterSpacing="80" />
-                        <ListView x:Name="CategoryList" Style="{StaticResource NavListStyle}" ItemTemplate="{StaticResource NavTemplate}" SelectionChanged="OnNavSelected" />
+                        <ListView x:Name="CategoryList" x:FieldModifier="internal" Style="{StaticResource NavListStyle}" ItemTemplate="{StaticResource NavTemplate}" SelectionChanged="OnNavSelected" />
                     </StackPanel>
                 </ScrollViewer>
             </Border>
@@ -107,11 +107,11 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBox x:Name="SearchBox" Height="34" FontSize="14" VerticalContentAlignment="Center" PlaceholderText="Search props and entities: chair, neon sign, vending machine, door…" TextChanged="OnSearchChanged" KeyDown="OnSearchKey" />
+                    <TextBox x:Name="SearchBox" x:FieldModifier="internal" Height="34" FontSize="14" VerticalContentAlignment="Center" PlaceholderText="Search props and entities: chair, neon sign, vending machine, door…" TextChanged="OnSearchChanged" KeyDown="OnSearchKey" />
                     <StackPanel Grid.Column="1" Orientation="Horizontal" BorderBrush="{StaticResource StrongHairlineBrush}" BorderThickness="1">
-                        <ToggleButton x:Name="KindAll" Style="{StaticResource SegmentStyle}" Content="All" IsChecked="True" Click="OnKindFilter" Tag="All" />
-                        <ToggleButton x:Name="KindProps" Style="{StaticResource SegmentStyle}" Content="Props" Click="OnKindFilter" Tag="Props" ToolTipService.ToolTip="Meshes (.mesh): placed as world mesh nodes" />
-                        <ToggleButton x:Name="KindEntities" Style="{StaticResource SegmentStyle}" Content="Entities" Click="OnKindFilter" Tag="Entities" ToolTipService.ToolTip="Entity templates (.ent): doors, devices, vehicles, characters…" />
+                        <ToggleButton x:Name="KindAll" x:FieldModifier="internal" Style="{StaticResource SegmentStyle}" Content="All" IsChecked="True" Click="OnKindFilter" Tag="All" />
+                        <ToggleButton x:Name="KindProps" x:FieldModifier="internal" Style="{StaticResource SegmentStyle}" Content="Props" Click="OnKindFilter" Tag="Props" ToolTipService.ToolTip="Meshes (.mesh): placed as world mesh nodes" />
+                        <ToggleButton x:Name="KindEntities" x:FieldModifier="internal" Style="{StaticResource SegmentStyle}" Content="Entities" Click="OnKindFilter" Tag="Entities" ToolTipService.ToolTip="Entity templates (.ent): doors, devices, vehicles, characters…" />
                     </StackPanel>
                     <ComboBox x:Name="SortBox" Grid.Column="2" Height="32" MinWidth="128" SelectedIndex="0" SelectionChanged="OnSortChanged" ToolTipService.ToolTip="Sort">
                         <ComboBoxItem Content="Best match" />
@@ -126,7 +126,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="ScopeTitle" Text="Everything" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock x:Name="ScopeTitle" x:FieldModifier="internal" Text="Everything" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
                     <Button x:Name="FolderChip" Grid.Column="1" Visibility="Collapsed" Click="OnClearFolderFilter" Padding="8,3" CornerRadius="0" FontSize="12" ToolTipService.ToolTip="Stop showing only this folder">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE8B7;" FontSize="12" />
@@ -136,11 +136,11 @@
                     </Button>
                     <TextBlock x:Name="ResultCount" Grid.Column="2" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" TextWrapping="NoWrap" />
                     <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2">
-                        <ToggleButton x:Name="SmallCards" Style="{StaticResource ToolButtonStyle}" Content="&#xE80A;" FontSize="13" Click="OnCardSize" Tag="Small" ToolTipService.ToolTip="Small cards" />
-                        <ToggleButton x:Name="LargeCards" Style="{StaticResource ToolButtonStyle}" Content="&#xE8A9;" FontSize="13" Click="OnCardSize" Tag="Large" IsChecked="True" ToolTipService.ToolTip="Large cards" />
+                        <ToggleButton x:Name="SmallCards" x:FieldModifier="internal" Style="{StaticResource ToolButtonStyle}" Content="&#xE80A;" FontSize="13" Click="OnCardSize" Tag="Small" ToolTipService.ToolTip="Small cards" />
+                        <ToggleButton x:Name="LargeCards" x:FieldModifier="internal" Style="{StaticResource ToolButtonStyle}" Content="&#xE8A9;" FontSize="13" Click="OnCardSize" Tag="Large" IsChecked="True" ToolTipService.ToolTip="Large cards" />
                     </StackPanel>
                 </Grid>
-                <GridView x:Name="Cards" Grid.Row="2" Padding="16,0,8,16" SelectionMode="Extended" IsItemClickEnabled="False"
+                <GridView x:Name="Cards" x:FieldModifier="internal" Grid.Row="2" Padding="16,0,8,16" SelectionMode="Extended" IsItemClickEnabled="False"
                           CanDragItems="True" DragItemsStarting="OnCardsDragStarting" SelectionChanged="OnCardSelected" DoubleTapped="OnCardDoubleTapped"
                           RightTapped="OnCardRightTapped" ContainerContentChanging="OnCardContainerChanging" KeyDown="OnCardsKey">
                     <GridView.ItemContainerStyle>
@@ -309,7 +309,7 @@
                         <ColumnDefinition Width="240" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBox x:Name="SoundSearchBox" Height="34" FontSize="14" VerticalContentAlignment="Center" PlaceholderText="Search the game's sounds: rain, fridge, neon, crowd, door, explosion…" TextChanged="OnSoundSearchChanged" KeyDown="OnSoundSearchKey" />
+                    <TextBox x:Name="SoundSearchBox" x:FieldModifier="internal" Height="34" FontSize="14" VerticalContentAlignment="Center" PlaceholderText="Search the game's sounds: rain, fridge, neon, crowd, door, explosion…" TextChanged="OnSoundSearchChanged" KeyDown="OnSoundSearchKey" />
                     <ComboBox x:Name="SoundTagBox" Grid.Column="1" Height="32" HorizontalAlignment="Stretch" SelectionChanged="OnSoundTagChanged" ToolTipService.ToolTip="The game's own tags (where the sound belongs)" />
                     <Button x:Name="SoundStopButton" Grid.Column="2" Height="32" Click="OnSoundStop" IsEnabled="False" ToolTipService.ToolTip="Stop what is playing">
                         <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE71A;" FontSize="12" /><TextBlock Text="Stop" /></StackPanel>
@@ -346,7 +346,7 @@
             </Grid>
 
             <!-- Visual effects: the game's effects and particle systems, played in a viewer. -->
-            <Grid x:Name="EffectsPage" Grid.Column="1" Grid.ColumnSpan="2" Visibility="Collapsed" Background="{StaticResource ShellBackgroundBrush}">
+            <Grid x:Name="EffectsPage" x:FieldModifier="internal" Grid.Column="1" Grid.ColumnSpan="2" Visibility="Collapsed" Background="{StaticResource ShellBackgroundBrush}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="460" />
@@ -362,7 +362,7 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBox x:Name="EffectSearchBox" Height="34" FontSize="14" VerticalContentAlignment="Center" PlaceholderText="Search effects: fire, smoke, steam, sparks, explosion, rain, neon…" TextChanged="OnEffectSearchChanged" KeyDown="OnEffectSearchKey" />
+                        <TextBox x:Name="EffectSearchBox" x:FieldModifier="internal" Height="34" FontSize="14" VerticalContentAlignment="Center" PlaceholderText="Search effects: fire, smoke, steam, sparks, explosion, rain, neon…" TextChanged="OnEffectSearchChanged" KeyDown="OnEffectSearchKey" />
                         <StackPanel Grid.Column="1" Orientation="Horizontal">
                             <ToggleButton x:Name="EffectKindAll" Style="{StaticResource SegmentStyle}" Content="All" IsChecked="True" Click="OnEffectKind" Tag="All" />
                             <ToggleButton x:Name="EffectKindEffects" Style="{StaticResource SegmentStyle}" Content="Effects" Click="OnEffectKind" Tag="Effects" ToolTipService.ToolTip="Effects (.effect): particle systems, sounds and lights on a time line" />
@@ -433,7 +433,7 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock x:Name="StatusText" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+            <TextBlock x:Name="StatusText" x:FieldModifier="internal" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                        Text="Ctrl+F search · Enter place in front · F favorite · drag cards onto a folder or into the world" />
             <TextBlock x:Name="ThumbnailStatus" Grid.Column="1" FontSize="11" Foreground="{StaticResource TextTertiaryBrush}" VerticalAlignment="Center" />
         </Grid>

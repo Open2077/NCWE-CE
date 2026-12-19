@@ -23,9 +23,9 @@ public sealed partial class D3DRenderer
 
     private void CreateSurfacePipeline()
     {
-        var vs = Compiler.Compile(SurfaceShader, "VS", "NCWE.Surface", "vs_5_0");
-        var instanceVs = Compiler.Compile(SurfaceInstanceShader, "VS", "NCWE.SurfaceInstanced", "vs_5_0");
-        var ps = Compiler.Compile(SurfaceShader, "SurfacePS", "NCWE.Surface", "ps_5_0");
+        var vs = ShaderCache.Compile(SurfaceShader, "VS", "NCWE.Surface", "vs_5_0");
+        var instanceVs = ShaderCache.Compile(SurfaceInstanceShader, "VS", "NCWE.SurfaceInstanced", "vs_5_0");
+        var ps = ShaderCache.Compile(SurfaceShader, "SurfacePS", "NCWE.Surface", "ps_5_0");
         _surfaceVs = Device.CreateVertexShader(vs.Span); _surfaceInstanceVs = Device.CreateVertexShader(instanceVs.Span); _surfacePs = Device.CreatePixelShader(ps.Span);
         _surfaceLayout = Device.CreateInputLayout([new("POSITION", 0, Format.R32G32B32_Float, 0, 0), new("NORMAL", 0, Format.R32G32B32_Float, 12, 0),
             new("TEXCOORD", 1, Format.R32G32_Float, 0, 2)], vs.Span);
@@ -131,7 +131,7 @@ public sealed partial class D3DRenderer
       float4 texel=Surface.Sample(SurfaceSampler, v.uv);
       clip(texel.a-.5);
       float3 albedo=texel.rgb;
-      if(v.color.w>1.5) albedo=lerp(albedo, v.color.rgb, .55);
+      if(v.color.w>1.5) albedo=lerp(albedo, v.color.rgb, SelectionTint());
       return Shade(albedo, v.normal, v.world, front);
     }
     """;

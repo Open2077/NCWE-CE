@@ -36,7 +36,7 @@ internal sealed partial class StudioSession
     public bool IsPickable(string id) => IsShown(id) && !IsLocked(id);
 
     // The selection minus locked objects, for edits; tells the user when some were left out.
-    private IReadOnlyList<ScenePlacement> EditableSelection(string action)
+    internal IReadOnlyList<ScenePlacement> EditableSelection(string action)
     {
         var all = SelectedObjects().Where(o => o.CanEdit && !o.Deleted).ToArray();
         var free = all.Where(o => !IsLocked(o.Id)).ToArray();

@@ -199,8 +199,10 @@ public sealed partial class MainWindow
         };
     }
 
-    private async void OnSaveToCloud(object sender, RoutedEventArgs e)
+    internal async void OnSaveToCloud(object sender, RoutedEventArgs e)
     {
+        // The Assets mode's scratch document refuses project actions.
+        if (!RenderMenu.AssetsAllowsProjectAction(nameof(OnSaveToCloud))) return;
         if (InWorld) await SaveWorldAsync(automatic: false);   // a shared world: its session goes into it
         else await SaveToCloudAsync(note: null, interactive: true);
     }
@@ -304,7 +306,12 @@ public sealed partial class MainWindow
 
     // --- Open ---------------------------------------------------------------------------------------
 
-    private async void OnOpenFromCloud(object sender, RoutedEventArgs e) => await OpenFromCloudAsync();
+    private async void OnOpenFromCloud(object sender, RoutedEventArgs e)
+    {
+        // The Assets mode's scratch document refuses project actions.
+        if (!RenderMenu.AssetsAllowsProjectAction(nameof(OnOpenFromCloud))) return;
+        await OpenFromCloudAsync();
+    }
 
     internal async Task OpenFromCloudAsync()
     {
