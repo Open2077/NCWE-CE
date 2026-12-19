@@ -35,6 +35,11 @@ internal static class Guide
         Places: the user's bookmarks (`bookmarks`), coordinates the user gives (CET shows the player's position), or `studio_status` for where the camera is now. Always look (screenshot from above, `pitch` -60) before building.
         Quest variants: a place has states that quests switch on and off (the barriers of a lockdown, the props of a story moment, wrecks, loot). The world is loaded as the game starts it, so those objects and their collision are absent; `view_settings {}` lists the ones around the camera (`variants.hidden_here`), and `view_settings {variants: "all"}` (or names, or "default") shows them, after which the area reloads (`wait_for_streaming`). Check them before building on a spot a quest dresses.
 
+        ## Restoring game objects
+        - `list_deleted` includes unloaded sectors. Filter by sector path or hash, type or name. Unloaded objects may have a generated name and no position.
+        - `undelete {ids}` keeps moves and disabled collision shapes. Include the ids of any deleted collision and occluders you also want back. Use undo for a deleted project object.
+        - If a result has `replaced_by`, use `restore_original {ids}` with that replacement id only if you want to discard its edits and restore all linked originals.
+
         ## Finding assets
         - `search_assets {query, kind, category}`: meshes (props, architecture), entity templates (`.ent`: doors, devices, furniture with interactions), particles, effects, decal materials (`.mi`). Categories: Decoration, Furniture, Architecture, Devices, Doors, Vegetation, Vehicles, Characters, Weapons and items, Effects, Environment, Quests, Other.
         - `favorites:true` searches the user's own library (Studio's Library window).

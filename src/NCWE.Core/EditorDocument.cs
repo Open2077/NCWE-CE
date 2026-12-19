@@ -609,25 +609,7 @@ public sealed partial class EditorDocument
         Execute(explicitIds.Length == 1 ? "Delete object" : $"Delete {explicitIds.Length} objects", changes);
     }
 
-    // Deleted game objects come back (their other edits stay). Nodes that a project object
-    // replaces are not restored here: deleting that object restores them.
-    public void RestoreMany(IEnumerable<string> ids)
-    {
-        var changes = Project.Changes; int restored = 0;
-        var replaced = changes.Elements.Values.SelectMany(e => e.Replaces.IsDefault ? [] : e.Replaces)
-            .Concat(changes.Collisions.Values.SelectMany(c => c.Replaces.IsDefault ? [] : c.Replaces))
-            .Concat(changes.Roads.Values.SelectMany(r => r.Replaces.IsDefault ? [] : r.Replaces))
-            .Concat(changes.Added.Values.SelectMany(a => a.Replaces.IsDefault ? [] : a.Replaces)).ToHashSet(StringComparer.Ordinal);
-        foreach (var id in ids.Distinct())
-        {
-            if (!changes.Modified.TryGetValue(id, out var edit) || !edit.Deleted || replaced.Contains(id)) continue;
-            changes = edit.Transform is null && edit.DisabledShapes.IsDefaultOrEmpty
-                ? changes with { Modified = changes.Modified.Remove(id) }
-                : changes with { Modified = changes.Modified.SetItem(id, edit with { Deleted = false }) };
-            restored++;
-        }
-        if (restored > 0) Execute(restored == 1 ? "Restore object" : $"Restore {restored} objects", changes, placeNew: false);
-    }
+    public void RestoreMany(IEnumerable<string> ids) => Undelete(ids);
 
     public IReadOnlyList<string> DuplicateMany(IEnumerable<string> ids)
     {

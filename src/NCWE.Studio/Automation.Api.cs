@@ -92,9 +92,41 @@ internal sealed partial class Automation
                 return new { ok = true, selection = s.SelectedIds };
             }
             case "api.selection": return new { ok = true, selection = s.SelectedObjects().Select(o => Info(s, o, false)).ToArray() };
+            case "api.deleted":
+            {
+                var (total, items) = s.Document.ListDeleted(Str(c, "sector"), Str(c, "type"), Str(c, "name"), Int(c, "limit", 200));
+                return new
+                {
+                    ok = true, total, listed = items.Count,
+                    items = items.Select(d => new
+                    {
+                        id = d.Id, name = d.Name, type = d.Source.NodeType,
+                        sector = Path.GetFileNameWithoutExtension(d.Source.Sector.Path),
+                        node = d.Source.NodeIndex, index = d.Source.PlacementIndex,
+                        instance = d.Source.InstanceIndex >= 0 ? (int?)d.Source.InstanceIndex : null,
+                        position = d.Position is { } point ? A(point) : null, replaced_by = d.ReplacedBy
+                    }).ToArray()
+                };
+            }
+            case "api.undelete":
             case "api.restore":
-                s.RestoreOriginal(Ids(c, "ids"));
-                return new { ok = s.Error.Length == 0, error = s.Error, selection = s.SelectedIds };
+            {
+                var ids = Ids(c, "ids").Select(id => id.Trim()).Where(id => id.Length > 0).Distinct().ToArray();
+                if (ids.Length == 0) return new { ok = false, error = "No ids given." };
+                if (ids.FirstOrDefault(s.IsLocked) is { } locked) return new { ok = false, error = s.LockedMessage(locked) };
+                if (op == "api.restore")
+                {
+                    s.RestoreOriginal(ids);
+                    return new { ok = s.Error.Length == 0, error = s.Error, selection = s.SelectedIds };
+                }
+                IReadOnlyList<UndeleteResult> results = [];
+                if (!s.ApplyDocument(() => results = s.Document.Undelete(ids))) return new { ok = false, error = s.Error };
+                return new
+                {
+                    ok = true, restored = results.Count(r => r.Status == "restored"),
+                    results = results.Select(r => new { id = r.Id, status = r.Status, replaced_by = r.ReplacedBy }).ToArray()
+                };
+            }
             case "api.undo": case "api.redo":
             {
                 int steps = Math.Clamp(Int(c, "steps", 1), 1, 100), done = 0;

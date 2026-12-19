@@ -342,6 +342,13 @@ internal sealed partial class ToolCatalog
             Forward("api.transform"));
         Add("duplicate_objects", "Duplicate", "Copies objects (game or project) as new project objects, optionally offset.",
             """{"type":"object","properties":{"ids":@Ids,"offset":@Vec},"required":["ids"]}""", Forward("api.duplicate"));
+        Add("list_deleted", "Deleted game objects", "List game objects hidden by project deletions, including unloaded sectors. Filter by part of a sector path or hash, node type or name. Returns up to limit (default 200, maximum 2000) and the total matching count.",
+            """{"type":"object","properties":{"sector":{"type":"string"},"type":{"type":"string"},"name":{"type":"string"},"limit":{"type":"integer"}}}""",
+            Forward("api.deleted"), readOnly: true, idempotent: true);
+        Add("undelete", "Undelete game objects", "Restore ids from list_deleted in one undo step, keeping other edits. Reports restored, not_deleted, not_found or replaced per id. For replaced objects see restore_original with the replaced_by id.",
+            """{"type":"object","properties":{"ids":@Ids},"required":["ids"]}""", Forward("api.undelete"), idempotent: true);
+        Add("restore_original", "Restore original game objects", "Discard all edits to the specified game objects and remove their project replacements. Linked objects and originals sharing a replacement are restored together. One undo step.",
+            """{"type":"object","properties":{"ids":@Ids},"required":["ids"]}""", Forward("api.restore"), destructive: true);
         Add("delete_objects", "Delete", "Deletes objects (one undo step): project objects are removed, game objects are hidden by the exported mod. The collision and occluders placed exactly at a deleted mesh go with it.",
             """{"type":"object","properties":{"ids":@Ids},"required":["ids"]}""", Forward("api.delete"), destructive: true);
         Add("clear_area", "Clear an area", "Deletes every editable object in a sphere or box matching the filters (one undo step). Use dry_run:true first to see what would go. Remember occluders when you remove buildings.",
