@@ -191,7 +191,7 @@ public sealed partial class MainWindow
         switch (await dialog.ShowAsync())
         {
             case ContentDialogResult.Primary:
-                if (s.ProjectPath is null) { if (CloudLinked) await SaveToCloudAsync(note: null, interactive: false); else await SaveAs(); }
+                if (s.ProjectPath is null) { if (CloudLinked) await SaveToCloudAsync(note: null, interactive: true); else await SaveAs(); }
                 else { try { s.SaveProject(s.ProjectPath); } catch (Exception ex) { s.Error = ex.Message; } }
                 return !s.Document.IsDirty;
             case ContentDialogResult.Secondary: return true;

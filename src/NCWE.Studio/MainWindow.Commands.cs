@@ -132,7 +132,7 @@ public sealed partial class MainWindow
         // A shared world: its session goes into the world. A world from the cloud with no file here:
         // a new version there.
         if (InWorld) { await SaveWorldAsync(automatic: false); return; }
-        if (s.ProjectPath is null && CloudLinked) { await SaveToCloudAsync(note: null, interactive: false); return; }
+        if (s.ProjectPath is null && CloudLinked) { await SaveToCloudAsync(note: null, interactive: true); return; }
         if (s.ProjectPath is null) { await SaveAs(); return; }
         try { s.SaveProject(s.ProjectPath); } catch (Exception ex) { s.Error = ex.Message; }
         UpdateProjectPanel();
