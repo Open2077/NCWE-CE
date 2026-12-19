@@ -1194,7 +1194,17 @@ internal sealed partial class Automation
         if (OptFloat(j, "inner_angle") is { } inner) p = p with { InnerAngle = inner };
         if (OptFloat(j, "outer_angle") is { } outer) p = p with { OuterAngle = outer };
         if (j.TryGetProperty("shadows", out var sh) && sh.ValueKind is JsonValueKind.True or JsonValueKind.False) p = p with { Shadows = sh.GetBoolean() };
-        if (p.Kind == ElementKind.Light && j.TryGetProperty("light", out var lj) && lj.ValueKind == JsonValueKind.Object) p = p with { Light = LightFromJson(lj, p.Light ?? new LightSettings()) };
+        if (p.Kind == ElementKind.Light && j.TryGetProperty("light", out var lj) && lj.ValueKind == JsonValueKind.Object)
+        {
+            p = p with { Light = LightFromJson(lj, p.Light ?? new LightSettings()) };
+            var cleared = new List<string>(5);
+            if (lj.TryGetProperty("unit", out _)) cleared.Add("unit");
+            if (lj.TryGetProperty("spot_capsule", out _)) cleared.Add("spotCapsule");
+            if (lj.TryGetProperty("channels", out _)) cleared.Add("lightChannel");
+            if (lj.TryGetProperty("scale_gi", out _)) cleared.Add("scaleGI");
+            if (lj.TryGetProperty("allow_distant_light", out _)) cleared.Add("allowDistantLight");
+            if (cleared.Count > 0) p = LightStore.ClearCarrierKeys(p, cleared);
+        }
         if (Str(j, "resource") is { } res) p = p with { Resource = res.Replace('/', '\\') };
         if (Str(j, "appearance") is { } look) p = p with { Appearance = look };
         if (OptFloat(j, "alpha") is { } alpha) p = p with { Alpha = alpha };

@@ -204,6 +204,10 @@ public sealed partial class GameArchiveIndex
     // the temporary read so the sector's plant nodes and embedded populations survive.
     internal static bool HandleFoliageError(ParsingErrorEventArgs error, string path, Action<string>? warning)
     {
+        if (error is InvalidRTTIEventArgs foliage &&
+            foliage.PropertyName.StartsWith("worldFoliage", StringComparison.OrdinalIgnoreCase))
+            return false;
+
         if (error is not InvalidRTTIEventArgs { PropertyName: "AccessPointControllerPS.accessPointSkillChecks",
             ActualType: "handle:APChallangeContainer" or "APChallangeContainer" } mismatch)
             return SectorReader.TolerateSectorParsingError(error);

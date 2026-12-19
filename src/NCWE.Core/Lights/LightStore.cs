@@ -92,14 +92,15 @@ public static class LightStore
 			new("type", L.T("Type"), LightTab.Light, shape, FieldKind.Choice, 0, 0, "LT_Point", Studio: true, Choices: types),
 			new("areaShape", L.T("Area shape"), LightTab.Light, shape, FieldKind.Choice, 0, 0, "ALS_Capsule", Fits: Fits.Area, Choices: new[] { "ALS_Sphere", "ALS_Capsule" }),
 			new("radius", L.T("Radius"), LightTab.Light, shape, FieldKind.Number, 0.01, 1000, 6d, "m", Studio: true, Log: true, Hint: L.T("Where the light stops. The game fades it to nothing at this distance.")),
-			new("outerAngle", L.T("Outer angle"), LightTab.Light, shape, FieldKind.Number, 1, 179, 45d, "°", Fits: Fits.Spot, Studio: true),
-			new("innerAngle", L.T("Inner angle"), LightTab.Light, shape, FieldKind.Number, 0, 179, 30d, "°", Fits: Fits.Spot, Studio: true, Hint: L.T("Full brightness inside this cone, fading to the outer angle.")),
+			new("outerAngle", L.T("Outer angle"), LightTab.Light, shape, FieldKind.Number, 1, 179, 45d, "°", Fits: Fits.Spot | Fits.Capsule, Studio: true),
+			new("innerAngle", L.T("Inner angle"), LightTab.Light, shape, FieldKind.Number, 0, 179, 30d, "°", Fits: Fits.Spot | Fits.Capsule, Studio: true, Hint: L.T("Full brightness inside this cone, fading to the outer angle.")),
 			new("sourceRadius", L.T("Source radius"), LightTab.Light, shape, FieldKind.Number, 0.01, 10, 0.05, "m", Hint: L.T("Softens the light, and sizes it in nit and EV100.")),
 			new("capsuleLength", L.T("Capsule length"), LightTab.Light, shape, FieldKind.Number, 0, 200, 1d, "m", Fits: Fits.Capsule),
+			new("spotCapsule", L.T("Capsule lights a cone"), LightTab.Light, shape, FieldKind.Flag, 0, 0, false, Fits: Fits.Spot | Fits.Capsule, Mark: Mark.NotDrawn, Hint: L.T("Area capsule: light the cone above instead of all around.")),
 			new("areaTwoSided", L.T("Two-sided"), LightTab.Light, shape, FieldKind.Flag, 0, 0, true, Fits: Fits.Area),
 			new("attenuation", L.T("Falloff"), LightTab.Light, shape, FieldKind.Choice, 0, 0, "LA_InverseSquare", Choices: new[] { "LA_InverseSquare", "LA_Linear" }),
 			// Light ▸ Intensity.
-			new("unit", L.T("Unit"), LightTab.Light, intensity, FieldKind.Choice, 0, 0, Lumen, Choices: new[] { Lumen, Watt, Nit, Ev100 }),
+			new("unit", L.T("Unit"), LightTab.Light, intensity, FieldKind.Choice, 0, 0, Lumen, Choices: new[] { Lumen, Watt, Lux, Nit, Ev100 }),
 			new("intensity", L.T("Intensity"), LightTab.Light, intensity, FieldKind.Number, 0, 1000000, 100d, "lm", Studio: true, Log: true),
 			new("EV", L.T("Exposure offset"), LightTab.Light, intensity, FieldKind.Number, -10, 10, 0d, "EV", Hint: L.T("Multiplies the brightness by 2 per stop.")),
 			// Light ▸ Colour.
@@ -143,7 +144,6 @@ public static class LightStore
 			new("areaRectSideA", L.T("Rectangle side A"), LightTab.Advanced, "Stored, use unknown", FieldKind.Number, 0, 50, 1d, "m", Fits: Fits.Area, Mark: Mark.Unknown),
 			new("areaRectSideB", L.T("Rectangle side B"), LightTab.Advanced, "Stored, use unknown", FieldKind.Number, 0, 50, 1d, "m", Fits: Fits.Area, Mark: Mark.Unknown),
 			new("softness", L.T("Softness"), LightTab.Advanced, "Stored, use unknown", FieldKind.Number, 0, 10, 2d, Mark: Mark.Unknown),
-			new("spotCapsule", L.T("Spot as capsule"), LightTab.Advanced, "Stored, use unknown", FieldKind.Flag, 0, 0, false, Fits: Fits.Spot, Mark: Mark.Unknown),
 			new("directional", L.T("Directional"), LightTab.Advanced, "Stored, use unknown", FieldKind.Flag, 0, 0, false, Mark: Mark.Unknown),
 			new("portalAngleCutoff", L.T("Portal angle cutoff"), LightTab.Advanced, "Stored, use unknown", FieldKind.Whole, 0, 255, 0d, Mark: Mark.Unknown),
 			new("rayTracedShadowsPlatform", L.T("Ray-traced shadows on"), LightTab.Advanced, "Ray and path tracing", FieldKind.Choice, 0, 0, "RLSP_All", Mark: Mark.NotDrawn, Choices: new[] { "RLSP_All", "RLSP_PC", "RLSP_Consoles" }),
@@ -384,11 +384,58 @@ public static class LightStore
 		{
 			return own;
 		}
+		if (FromSettings(p.Light, key) is { } fromLight)
+		{
+			return fromLight;
+		}
 		if (c.Base.TryGetValue(key, out object? b))
 		{
 			return b;
 		}
 		return Field(key).Default;
+	}
+
+	private static object? FromSettings(LightSettings? light, string key) => light is null ? null : key switch
+	{
+		"unit" => light.Unit,
+		"spotCapsule" => light.SpotCapsule is { } sc ? (object)sc : null,
+		"lightChannel" => light.Channels is { } ch ? (object)(double)ch : null,
+		"scaleGI" => light.ScaleGI is { } gi ? (object)(double)gi : null,
+		"allowDistantLight" => light.AllowDistantLight is { } dl ? (object)dl : null,
+		_ => null,
+	};
+
+	private static LightSettings? ClearSetting(LightSettings? light, string key)
+	{
+		if (light is null) return null;
+		LightSettings next = key switch
+		{
+			"unit" => light with { Unit = null },
+			"spotCapsule" => light with { SpotCapsule = null },
+			"lightChannel" => light with { Channels = null },
+			"scaleGI" => light with { ScaleGI = null },
+			"allowDistantLight" => light with { AllowDistantLight = null },
+			_ => light,
+		};
+		return next.IsEmpty ? null : next;
+	}
+
+	// Clears carrier overrides for keys explicitly updated via ElementProperties.Light (e.g. MCP).
+	public static ElementProperties ClearCarrierKeys(ElementProperties p, IEnumerable<string> keys)
+	{
+		if (!p.Appearance.StartsWith(Prefix, StringComparison.Ordinal)) return p;
+		LightCarrier c = Read(p);
+		bool changed = false;
+		foreach (string k in keys)
+		{
+			if (c.Own.Remove(k)) changed = true;
+			if (k == "unit")
+			{
+				if (c.Own.Remove("intensity")) changed = true;
+				if (c.Own.Remove("lm")) changed = true;
+			}
+		}
+		return changed ? Write(p, c) : p;
 	}
 
 	public static double Number(ElementProperties p, LightCarrier c, string key) => Get(p, c, key) switch { double d => d, bool b => b ? 1 : 0, _ => 0 };
@@ -435,8 +482,9 @@ public static class LightStore
 			case "intensity":
 				return SetIntensity(p, c, (double)value);
 			case "unit":
-				return SetUnit(p, c, (string)value, keepNumber);
+				return SetUnit(p with { Light = ClearSetting(p.Light, "unit") }, c, (string)value, keepNumber);
 		}
+		p = p with { Light = ClearSetting(p.Light, key) };
 		SetOwn(c, key, value);
 		p = Write(p, c);
 		// The source size scales a nit or EV100 light: keep the typed number, so its lumen equivalent follows.
@@ -479,6 +527,7 @@ public static class LightStore
 		{
 			Lumen => number / (2d * Tau),
 			Watt => number * 683d / (2d * Tau),
+			Lux => number,
 			Nit => number * area,
 			Ev100 => Math.Pow(2d, number - 3d) * area,
 			_ => double.NaN,
@@ -497,7 +546,9 @@ public static class LightStore
 
 	private static double IntensityInUnit(ElementProperties p, LightCarrier c)
 	{
-		string unit = c.Own.TryGetValue("unit", out object? u) ? (string)u : c.Base.TryGetValue("unit", out object? bu) ? (string)bu : Lumen;
+		string unit = c.Own.TryGetValue("unit", out object? u) ? (string)u
+			: p.Light?.Unit
+			?? (c.Base.TryGetValue("unit", out object? bu) ? (string)bu : Lumen);
 		if (unit == Lumen)
 		{
 			return p.Intensity;

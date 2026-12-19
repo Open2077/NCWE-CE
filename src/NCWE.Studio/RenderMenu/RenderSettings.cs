@@ -565,7 +565,19 @@ public static class RenderSettings
 			// capture.transparent_path (string): the next drawn frame, without background, grid, fog, bloom or overlays, as an RGBA PNG.
 			if (Find(command, "capture", "transparent_path") is { ValueKind: JsonValueKind.String } capturePath)
 			{
-				D3DRenderer.RequestTransparentCapture(capturePath.GetString());
+				string? rawPath = capturePath.GetString();
+				if (string.IsNullOrWhiteSpace(rawPath)
+					|| rawPath.StartsWith(@"\\", StringComparison.Ordinal)
+					|| rawPath.StartsWith("//", StringComparison.Ordinal)
+					|| !System.IO.Path.IsPathFullyQualified(rawPath)
+					|| !rawPath.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+				{
+					ignored.Add(Ignored("capture.transparent_path", "needs an absolute local .png path"));
+				}
+				else
+				{
+					D3DRenderer.RequestTransparentCapture(rawPath);
+				}
 			}
 			// volumes.* (GameVolumes.cs): the game volumes layer.
 			GameVolumes.ApplySettings(command, ignored);

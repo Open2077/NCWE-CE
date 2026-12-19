@@ -136,10 +136,22 @@ public sealed partial class D3DRenderer
 			}
 			try
 			{
-				byte[] raw = System.IO.File.ReadAllBytes(value);
-				if (raw.Length != 64 + 6 * ProbeSource * ProbeSource)
+				if (value.StartsWith(@"\\", StringComparison.Ordinal) || value.StartsWith("//", StringComparison.Ordinal) || !System.IO.Path.IsPathFullyQualified(value))
 				{
-					StudioLog.Warn("reflections", $"probe sun mask {value}: {raw.Length} bytes, {64 + 6 * ProbeSource * ProbeSource} expected; not used");
+					StudioLog.Warn("reflections", $"probe sun mask {value}: rejected non-local or relative path");
+					return;
+				}
+				const int expectedLength = 64 + 6 * ProbeSource * ProbeSource;
+				var info = new System.IO.FileInfo(value);
+				if (!info.Exists || info.Length != expectedLength)
+				{
+					StudioLog.Warn("reflections", $"probe sun mask {value}: {(info.Exists ? $"{info.Length} bytes" : "missing")}, {expectedLength} expected; not used");
+					return;
+				}
+				byte[] raw = System.IO.File.ReadAllBytes(value);
+				if (raw.Length != expectedLength)
+				{
+					StudioLog.Warn("reflections", $"probe sun mask {value}: {raw.Length} bytes, {expectedLength} expected; not used");
 					return;
 				}
 				string name = System.Text.Encoding.ASCII.GetString(raw, 0, 64).TrimEnd('\0');

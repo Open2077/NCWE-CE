@@ -264,10 +264,13 @@ public static partial class RenderMenu
 				throw new InvalidOperationException("a photo is already being taken");
 			}
 			string path = Str(p, "path") ?? throw new ArgumentException("photo needs a path");
-			// Studio's working folder is its install: a relative path would land there.
-			if (!System.IO.Path.IsPathFullyQualified(path))
+			// Studio's working folder is its install: a relative or UNC path is refused.
+			if (!System.IO.Path.IsPathFullyQualified(path)
+				|| path.StartsWith(@"\\", StringComparison.Ordinal)
+				|| path.StartsWith("//", StringComparison.Ordinal)
+				|| !path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
 			{
-				throw new ArgumentException($"photo path must be absolute (C:\\...\\name.png), not \"{path}\"");
+				throw new ArgumentException($"photo path must be an absolute local .png path (C:\\...\\name.png), not \"{path}\"");
 			}
 			string background = Str(p, "background") ?? "transparent";
 			Color? solid = background == "transparent" ? null

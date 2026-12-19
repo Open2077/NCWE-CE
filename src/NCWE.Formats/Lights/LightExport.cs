@@ -138,8 +138,7 @@ public static class LightExport
 	// For the checks (view_settings check_light export_preview): the node fields an element would export.
 	internal static Dictionary<string, object> Preview(AuthoredElement element)
 	{
-		var node = new worldStaticLightNode();
-		Apply(node, element);
+		var node = ElementNodes.Create(element, null) as worldStaticLightNode ?? new worldStaticLightNode();
 		var result = new Dictionary<string, object>(StringComparer.Ordinal);
 		foreach (LightField f in LightStore.Fields)
 		{
@@ -150,6 +149,10 @@ public static class LightExport
 		}
 		result["unit_exported"] = node.Unit.ToString();
 		result["intensity_exported"] = (float)node.Intensity;
+		result["spotCapsule_exported"] = (bool)node.SpotCapsule;
+		result["lightChannel_exported"] = (double)(uint)(Enums.rendLightChannel)node.LightChannel;
+		result["scaleGI_exported"] = (double)(byte)node.ScaleGI;
+		result["allowDistantLight_exported"] = (bool)node.AllowDistantLight;
 		return result;
 	}
 }

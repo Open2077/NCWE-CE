@@ -2015,7 +2015,10 @@ internal static class LibraryPrefabs
 	private static void ShowFile(Item item)
 	{
 		string path = item.Kind == "folder" ? item.Path.TrimEnd(System.IO.Path.DirectorySeparatorChar) : item.Path;
-		Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+		string explorer = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+		var psi = new ProcessStartInfo(explorer) { UseShellExecute = false };
+		psi.ArgumentList.Add("/select," + path);
+		Process.Start(psi);
 	}
 
 	// The prefab file's "tags" array, the only thing written here; the rest of the file stays as Studio wrote it.
