@@ -88,7 +88,11 @@ public static class TerrainExporter
         int collisions = nodes.Count;
         // The plants on the edited ground follow it.
         progress?.Report("Terrain: plants on the edited ground...");
-        var plants = await FoliageAsync(index, project, sculptor, cells, cancellation);
+        var plants = await FoliageAsync(index, project, sculptor, cells, cancellation, message =>
+        {
+            notes.Add(message);
+            progress?.Report(message);
+        });
         if (plants.File is { } plantFile) files.Add(plantFile);
         nodes.AddRange(plants.Nodes); deletions.AddRange(plants.Deletions);
         return new(files, nodes, deletions, new(cells.Length, collisions, missing, sculpted, painted, cut, notes.ToArray())
@@ -364,15 +368,15 @@ public static class TerrainExporter
     // them): each plant node with a plant moved or in a hole is deleted from its sector (ArchiveXL)
     // and a copy added to the project's sectors, its stances in one compiled resource of the
     // project's (the game's shared resources stay untouched), its plants in holes left out.
-    public static async Task<FoliageExport> FoliageAsync(GameArchiveIndex index, Guid project, TerrainSculptor sculptor, IReadOnlyCollection<TerrainCell> cells,
-        CancellationToken cancellation = default)
+    public static Task<FoliageExport> FoliageAsync(GameArchiveIndex index, Guid project, TerrainSculptor sculptor, IReadOnlyCollection<TerrainCell> cells,
+        CancellationToken cancellation = default) => FoliageAsync(index, project, sculptor, cells, cancellation, null);
+
+    private static async Task<FoliageExport> FoliageAsync(GameArchiveIndex index, Guid project, TerrainSculptor sculptor, IReadOnlyCollection<TerrainCell> cells,
+        CancellationToken cancellation, Action<string>? warning)
     {
+        cancellation.ThrowIfCancellationRequested();
         if (cells.Count == 0) return new(null, [], [], 0, 0);
-        // A plant node's stances reach a few tens of metres from its placement.
-        const float reach = 64;
-        var minimum = new Vector2(cells.Min(c => c.Minimum.X) - reach, cells.Min(c => c.Minimum.Y) - reach);
-        var maximum = new Vector2(cells.Max(c => c.Minimum.X) + TerrainCell.Size + reach, cells.Max(c => c.Minimum.Y) + TerrainCell.Size + reach);
-        var found = await index.FindFoliageAsync(minimum, maximum, cancellation);
+        var found = await index.FindFoliageAsync(FoliageArea.Around(cells), cancellation, warning);
         var stances = new List<FoliageStance>(); var buckets = new List<(int Sub, int Count)>();
         var nodes = new List<PreparedNode>(); var deletions = new List<ExtraNodeDeletion>();
         int moved = 0, removed = 0;

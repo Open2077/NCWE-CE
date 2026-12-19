@@ -5,6 +5,7 @@ using NCWE.Core.Terrain;
 using NCWE.Formats.Terrain;
 using WolvenKit.RED4.Archive.Buffer;
 using WolvenKit.RED4.Archive.IO;
+using WolvenKit.RED4.Archive.CR2W;
 using WolvenKit.RED4.Types;
 using Vector2 = System.Numerics.Vector2;
 
@@ -14,6 +15,36 @@ namespace NCWE.Formats;
 // stances, relative to its first), and the compiled foliage resource they come from.
 public sealed record FoliagePlacement(string SectorPath, int ExpectedNodes, int Placement, PlacementTransform Transform, worldFoliageNode Node,
     FoliageStance[] Stances, (int Sub, int Count)[] Buckets, ulong Resource);
+
+// Test both sectors and placements against the same union of cell rectangles. A sector
+// spanning several edits is read once, so each placement is visited once too.
+internal sealed class FoliageArea((Vector2 Min, Vector2 Max)[] boxes)
+{
+    public static FoliageArea Around(IEnumerable<TerrainCell> cells)
+    {
+        // A plant node's stances reach a few tens of metres from its placement.
+        const float reach = 64;
+        return new(cells.Select(c => (c.Minimum - new Vector2(reach), c.Minimum + new Vector2(TerrainCell.Size + reach))).ToArray());
+    }
+
+    public bool Intersects(float left, float bottom, float right, float top)
+    {
+        foreach (var box in boxes)
+            if (left <= box.Max.X && right >= box.Min.X && bottom <= box.Max.Y && top >= box.Min.Y) return true;
+        return false;
+    }
+
+    public IEnumerable<ResourceProvenance> Sectors(IEnumerable<StreamingDescriptor> descriptors, CancellationToken cancellation)
+    {
+        var seen = new HashSet<ulong>();
+        foreach (var d in descriptors)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var b = d.GameBounds;
+            if (Intersects(b.Min.X, b.Min.Y, b.Max.X, b.Max.Y) && seen.Add(d.Sector.Hash)) yield return d.Sector;
+        }
+    }
+}
 
 // Compiled terrain: cell meshes and the sectors' height-field collision nodes.
 public sealed partial class GameArchiveIndex
@@ -106,31 +137,34 @@ public sealed partial class GameArchiveIndex
     // The plant nodes (worldFoliageNode) standing in a game-space rectangle: each with its sector
     // placement, its stances (offsets from the placement) and its buckets (consecutive ranges of
     // its stances, relative to its first), read from its compiled foliage resource.
-    public async Task<IReadOnlyList<FoliagePlacement>> FindFoliageAsync(Vector2 minimum, Vector2 maximum, CancellationToken cancellation = default)
+    public Task<IReadOnlyList<FoliagePlacement>> FindFoliageAsync(Vector2 minimum, Vector2 maximum, CancellationToken cancellation = default)
+        => FindFoliageAsync(new FoliageArea([(minimum, maximum)]), cancellation, null);
+
+    internal async Task<IReadOnlyList<FoliagePlacement>> FindFoliageAsync(FoliageArea area, CancellationToken cancellation, Action<string>? warning)
     {
+        cancellation.ThrowIfCancellationRequested();
         var descriptors = await WorldDescriptorsAsync(cancellation).ConfigureAwait(false);
         var result = new List<FoliagePlacement>();
         var resources = new Dictionary<ulong, FoliagePopulation?>();
-        foreach (var d in descriptors.Where(d => d.GameBounds.Min.X <= maximum.X && d.GameBounds.Max.X >= minimum.X && d.GameBounds.Min.Y <= maximum.Y && d.GameBounds.Max.Y >= minimum.Y)
-            .Select(d => d.Sector).DistinctBy(s => s.Hash))
+        foreach (var d in area.Sectors(descriptors, cancellation))
         {
-            cancellation.ThrowIfCancellationRequested();
-            var entry = EntryOrNull(d.Hash);
-            if (entry is null) continue;
-            using var data = ExtractEntry(entry, default);
+            var entry = EntryOrNull(d.Hash) ?? throw new InvalidDataException($"Missing foliage sector {d.Path}.");
+            using var data = ExtractEntry(entry, cancellation);
             using var reader = new CR2WReader(data);
-            reader.ParsingError += SectorReader.TolerateSectorParsingError;
-            if (reader.ReadFile(out var file) != EFileReadErrorCodes.NoError || file is null) continue;
-            using (file)
+            using (var file = ReadFoliageSector(reader, d.Path, warning))
             {
-                if (file.RootChunk is not worldStreamingSector sector || sector.NodeData.Buffer.Data is not worldNodeDataBuffer setups) continue;
+                cancellation.ThrowIfCancellationRequested();
+                if (file.RootChunk is not worldStreamingSector sector || sector.NodeData.Buffer.Data is not worldNodeDataBuffer setups)
+                    throw new InvalidDataException($"Cannot decode placements in foliage sector {d.Path}.");
                 // The resources this sector carries itself (outside the city no archive lists them).
                 Dictionary<ulong, FoliagePopulation?>? carried = null;
                 for (int i = 0; i < setups.Count; i++)
                 {
+                    cancellation.ThrowIfCancellationRequested();
                     var setup = setups[i];
                     if (setup.NodeIndex() >= sector.Nodes.Count || sector.Nodes[setup.NodeIndex()].Chunk is not worldFoliageNode node) continue;
-                    if (setup.Transform.Position.X < minimum.X || setup.Transform.Position.X > maximum.X || setup.Transform.Position.Y < minimum.Y || setup.Transform.Position.Y > maximum.Y) continue;
+                    var position = setup.Transform.Position;
+                    if (!area.Intersects(position.X, position.Y, position.X, position.Y)) continue;
                     ulong hash = node.FoliageResource.DepotPath.GetRedHash();
                     if (!resources.TryGetValue(hash, out var resource)) resources[hash] = resource = ReadFoliageResource(hash);
                     if (resource is null && hash != 0 && !(carried ??= []).TryGetValue(hash, out resource)) carried[hash] = resource = FoliagePopulation.Carried(file, hash);
@@ -147,6 +181,30 @@ public sealed partial class GameArchiveIndex
             }
         }
         return result;
+    }
+
+    internal static CR2WFile ReadFoliageSector(CR2WReader reader, string path, Action<string>? warning)
+    {
+        reader.ParsingError += e => HandleFoliageError(e, path, warning);
+        var status = reader.ReadFile(out var file);
+        if (status == EFileReadErrorCodes.NoError && file is not null) return file;
+        file?.Dispose();
+        throw new InvalidDataException($"Cannot read foliage sector {path} ({status}).");
+    }
+
+    // Older access points store a different skill check. Ignore only that device field in
+    // the temporary read so the sector's plant nodes and embedded populations survive.
+    internal static bool HandleFoliageError(ParsingErrorEventArgs error, string path, Action<string>? warning)
+    {
+        if (error is not InvalidRTTIEventArgs { PropertyName: "AccessPointControllerPS.accessPointSkillChecks",
+            ActualType: "handle:APChallangeContainer" or "APChallangeContainer" } mismatch)
+            return SectorReader.TolerateSectorParsingError(error);
+
+        mismatch.Value = new CHandle<HackingContainer>();
+        string message = $"Terrain: ignored legacy {mismatch.PropertyName} ({mismatch.ActualType}) in {path} while reading plants.";
+        if (warning is null) System.Diagnostics.Trace.TraceWarning(message);
+        else warning(message);
+        return true;
     }
 
     // A resource by its path hash, parsed (the caller disposes it), or null.
