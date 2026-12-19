@@ -80,7 +80,8 @@ internal sealed class StudioSettings
     public bool ShowDoorIcons { get; set; } = true;
     // Open77 world resource folder last exported to, per project id.
     public Dictionary<string, string> Open77Resources { get; set; } = [];
-    // Cloud project each world saves to, per account ("<account>/<project id>", both "N" guids).
+    public string? CollabUrl { get; set; }
+    // Cloud project each world saves to, per service and account.
     public Dictionary<string, Guid> CloudProjects { get; set; } = [];
     // The last collaboration session entered (the join dialog offers it again).
     public string? LastSessionCode { get; set; }
@@ -151,7 +152,9 @@ internal sealed class StudioSettings
         return fresh;
     }
 
-    public void Save()
+    public void Save() => TrySave();
+
+    public bool TrySave()
     {
         try
         {
@@ -159,7 +162,8 @@ internal sealed class StudioSettings
             var temporary = FilePath + ".tmp";
             File.WriteAllText(temporary, JsonSerializer.Serialize(this, Options));
             File.Move(temporary, FilePath, true);
+            return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return false; }
     }
 }

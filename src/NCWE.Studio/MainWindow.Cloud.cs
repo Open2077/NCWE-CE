@@ -16,19 +16,62 @@ namespace NCWE.Studio;
 // itself never does. Each world remembers the cloud project it saves to (per account).
 public sealed partial class MainWindow
 {
-    // The service: collab.open77.dev, or NCWE_COLLAB_URL (a local server while developing).
-    internal static readonly Uri CollabService = ResolveCollabService();
+    // Keep the running client and live session on the same service until restart.
+    private readonly string? _collabOverride = Environment.GetEnvironmentVariable("NCWE_COLLAB_URL");
+    private readonly Uri CollabService;
 
-    // A developer token for a local server only (dev:<name>@<namespace>, the servers' dev mode).
-    internal static string? CollabDevToken =>
-        CollabService.IsLoopback && Environment.GetEnvironmentVariable("NCWE_COLLAB_DEV_TOKEN") is { Length: > 0 } token ? token : null;
+    private string? CollabDevToken =>
+        CloudServer.IsLocal(CollabService) && Environment.GetEnvironmentVariable("NCWE_COLLAB_DEV_TOKEN") is { Length: > 0 } token ? token : null;
 
-    private static Uri ResolveCollabService()
+    private async void OnCloudServer(object sender, RoutedEventArgs e)
     {
-        if (Uri.TryCreate(Environment.GetEnvironmentVariable("NCWE_COLLAB_URL"), UriKind.Absolute, out var uri)
-            && (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)))
-            return new(uri.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/");
-        return new(CollabProtocol.DefaultService);
+        var panel = new StackPanel { Spacing = 12, Width = 400 };
+        void Note(string text) => panel.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
+        Note(Loc.F("Current server: {0}", CollabService.AbsoluteUri));
+        if (CloudServer.Parse(_collabOverride) is not null)
+            Note(Loc.T("NCWE_COLLAB_URL overrides your choice until you remove it and restart Studio."));
+        Note(Loc.T("Only choose a server you trust. It receives your Open//77 account token and cloud data. Changes take effect after restarting Studio."));
+        var box = new TextBox
+        {
+            Header = Loc.T("Server address"), Text = CloudServer.Parse(_settings.CollabUrl)?.AbsoluteUri ?? "",
+            PlaceholderText = CollabProtocol.DefaultService
+        };
+        panel.Children.Add(box);
+        var reset = new Button { Content = Loc.T("Reset to official server") };
+        reset.Click += (_, _) => box.Text = "";
+        panel.Children.Add(reset);
+        var preview = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        panel.Children.Add(preview);
+        var trust = new CheckBox { Content = Loc.T("I trust this server with my account token") };
+        panel.Children.Add(trust);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot, Title = Loc.T("Cloud server"), Content = panel,
+            PrimaryButtonText = Loc.T("Save"), CloseButtonText = Loc.T("Cancel")
+        };
+        void Validate()
+        {
+            var server = CloudServer.Parse(box.Text);
+            bool valid = server is not null || string.IsNullOrWhiteSpace(box.Text);
+            bool custom = server is not null && server.AbsoluteUri != CollabProtocol.DefaultService;
+            preview.Text = valid ? Loc.F("Selected server: {0}", server?.AbsoluteUri ?? CollabProtocol.DefaultService)
+                : Loc.T("Use HTTPS (HTTP only on loopback), without credentials, query or fragment.");
+            trust.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+            dialog.IsPrimaryButtonEnabled = valid && (!custom || trust.IsChecked == true);
+        }
+        box.TextChanged += (_, _) => { trust.IsChecked = false; Validate(); };
+        trust.Click += (_, _) => Validate();
+        Validate();
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            var previous = _settings.CollabUrl;
+            _settings.CollabUrl = CloudServer.Parse(box.Text)?.AbsoluteUri;
+            if (_settings.TrySave()) return;
+            _settings.CollabUrl = previous;
+            preview.Text = Loc.T("Could not save Studio settings.");
+            args.Cancel = true;
+        };
+        await dialog.ShowAsync();
     }
 
     private CollabClient? _collab;
@@ -80,7 +123,8 @@ public sealed partial class MainWindow
 
     private async Task<MeResponse> MeAsync(CollabClient client) => _me ??= await client.MeAsync();
 
-    private static string CloudKey(MeResponse me, ProjectData project) => $"{me.Account.AccountId:N}/{project.Id:N}";
+    private string CloudKey(MeResponse me, ProjectData project) =>
+        CloudServer.ProjectKey(CollabService, me.Account.AccountId, project.Id);
 
     private bool CloudLinked => Session is { } s && s.ProjectPath is null && _cloudProjectOf == s.Document.Project.Id && (_account is not null || CollabDevToken is not null);
 
@@ -349,7 +393,8 @@ public sealed partial class MainWindow
                 }
                 await client.DeleteProjectAsync(p.Id);
                 projects.Remove(p);
-                foreach (var key in _settings.CloudProjects.Where(m => m.Value == p.Id).Select(m => m.Key).ToArray()) _settings.CloudProjects.Remove(key);
+                foreach (var (key, id) in _settings.CloudProjects.ToArray())
+                    if (id == p.Id && CloudServer.MatchesService(CollabService, key)) _settings.CloudProjects.Remove(key);
                 _settings.Save(); _me = null;
                 deleteFlyout.Hide(); Fill();
             }
