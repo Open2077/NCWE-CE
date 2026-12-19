@@ -30,7 +30,7 @@ public sealed partial class EditorDocument
         if (item.Element?.ReplacesNativePopulation == true) throw new InvalidOperationException("A native replacement keeps its original NodeRef. Duplicate it to create a new identity.");
         if (item.Element?.NodeReference == reference || item.Added?.NodeReference == reference) return;
         var after = Project.Changes;
-        if (item.Element is { } element && element.Properties.Kind is not (ElementKind.NativeInteraction or ElementKind.CustomSound or ElementKind.Interior or ElementKind.Zone))
+        if (item.Element is { } element && element.Properties.Kind is not (ElementKind.NativeInteraction or ElementKind.CustomSound or ElementKind.Interior or ElementKind.Zone or ElementKind.PlantClearing))
             after = after with { Elements = after.Elements.SetItem(id, element with { NodeReference = reference }) };
         else if (item.Added is { } mesh)
             after = after with { Added = after.Added.SetItem(id, mesh with { NodeReference = reference }) };

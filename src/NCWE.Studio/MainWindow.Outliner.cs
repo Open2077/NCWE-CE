@@ -242,7 +242,7 @@ public sealed partial class MainWindow
         Kind.Npc => "\uE77B", Kind.Workspot => "\uE768", Kind.Community => "\uE716", Kind.CrowdExclusion => "\uE733",
         Kind.Mesh => "", Kind.Light => "", Kind.Effect => "", Kind.Sound => "", Kind.Decal => "",
         Kind.Door => "", Kind.Entity => "", Kind.Occluder => "", Kind.Collision => "", Kind.Road => "",
-        Kind.Elevator => "\uE8CB", Kind.Interior => "\uE80F", Kind.Zone => "\uE83D", Kind.Lane or Kind.GameLane => "\uE804", Kind.GameDeleted => "", _ => ""
+        Kind.Elevator => "\uE8CB", Kind.Interior => "\uE80F", Kind.PlantClearing => "\uE74D", Kind.Zone => "\uE83D", Kind.Lane or Kind.GameLane => "\uE804", Kind.GameDeleted => "", _ => ""
     };
 
     private static readonly Dictionary<Kind, SolidColorBrush> s_kindBrushes = new()
@@ -255,7 +255,7 @@ public sealed partial class MainWindow
         [Kind.Decal] = new(ColorHelper.FromArgb(255, 0xD9, 0xA0, 0x66)), [Kind.Door] = new(ColorHelper.FromArgb(255, 0x9F, 0xB3, 0xD9)),
         [Kind.Entity] = new(ColorHelper.FromArgb(255, 0xA3, 0x9A, 0xBF)), [Kind.Occluder] = new(ColorHelper.FromArgb(255, 0x7C, 0x8A, 0x99)),
         [Kind.Collision] = new(ColorHelper.FromArgb(255, 0x4F, 0xC3, 0xE0)), [Kind.Road] = new(ColorHelper.FromArgb(255, 0xB0, 0xB0, 0xB0)),
-        [Kind.Elevator] = new(ColorHelper.FromArgb(255, 0x6F, 0xB7, 0xA8)), [Kind.Interior] = new(ColorHelper.FromArgb(255, 0x4D, 0xE0, 0xC7)), [Kind.Zone] = new(ColorHelper.FromArgb(255, 0xBD, 0x8F, 0xFF)),
+        [Kind.Elevator] = new(ColorHelper.FromArgb(255, 0x6F, 0xB7, 0xA8)), [Kind.Interior] = new(ColorHelper.FromArgb(255, 0x4D, 0xE0, 0xC7)), [Kind.PlantClearing] = new(ColorHelper.FromArgb(255, 0x9E, 0xDB, 0x52)), [Kind.Zone] = new(ColorHelper.FromArgb(255, 0xBD, 0x8F, 0xFF)),
         [Kind.GameEdit] = new(ColorHelper.FromArgb(255, 0x5A, 0x97, 0xDE)), [Kind.GameDeleted] = new(ColorHelper.FromArgb(255, 0xE0, 0x6C, 0x6C)),
         [Kind.Game] = new(ColorHelper.FromArgb(255, 0x8A, 0x93, 0xA3)),
         [Kind.Lane] = new(ColorHelper.FromArgb(255, 0xF0, 0xA0, 0x40)), [Kind.GameLane] = new(ColorHelper.FromArgb(255, 0xC9, 0x8E, 0x55))
@@ -266,14 +266,14 @@ public sealed partial class MainWindow
     {
         Kind.NativeInteraction => "NIF",
         Kind.Npc => Loc.T("NPCs"), Kind.Workspot => Loc.T("Workspot"), Kind.Community => Loc.T("Community"), Kind.CrowdExclusion => Loc.T("Crowd exclusion"),
-        Kind.GameEdit => Loc.T("edited"), Kind.GameDeleted => Loc.T("deleted"), Kind.Game => Loc.T("game"), Kind.Collision => Loc.T("collision"), Kind.Lane => Loc.T("lane"), Kind.GameLane => Loc.T("game lane"), Kind.Interior => Loc.T("interior"), Kind.Zone => Loc.T("zone"),
+        Kind.GameEdit => Loc.T("edited"), Kind.GameDeleted => Loc.T("deleted"), Kind.Game => Loc.T("game"), Kind.Collision => Loc.T("collision"), Kind.Lane => Loc.T("lane"), Kind.GameLane => Loc.T("game lane"), Kind.Interior => Loc.T("interior"), Kind.PlantClearing => Loc.T("plant clearing"), Kind.Zone => Loc.T("zone"),
         _ => kind.ToString().ToLowerInvariant()
     };
 
     private bool KindShown(Kind kind) => kind switch
     {
         Kind.Mesh => FilterMeshes.IsChecked, Kind.Light => FilterLights.IsChecked,
-        Kind.Effect or Kind.Sound or Kind.Decal or Kind.Interior or Kind.Zone => FilterEffects.IsChecked, Kind.Door or Kind.Entity or Kind.Elevator => FilterEntities.IsChecked,
+        Kind.Effect or Kind.Sound or Kind.Decal or Kind.Interior or Kind.PlantClearing or Kind.Zone => FilterEffects.IsChecked, Kind.Door or Kind.Entity or Kind.Elevator => FilterEntities.IsChecked,
         Kind.Collision or Kind.Occluder => FilterCollision.IsChecked, Kind.Road => FilterRoads.IsChecked, Kind.Lane or Kind.GameLane => FilterTraffic.IsChecked,
         _ => FilterGame.IsChecked
     };

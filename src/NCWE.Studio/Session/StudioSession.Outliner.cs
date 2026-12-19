@@ -11,7 +11,7 @@ internal sealed partial class StudioSession
 {
     // Game: a game object the project only hides or locks.
     // Lane: a drawn traffic lane (a two-way pair is one row); GameLane: a game lane the project changes.
-    public enum OutlinerKind { Mesh, Light, Effect, Sound, Decal, Door, Entity, Occluder, Collision, Road, Elevator, Lane, GameEdit, GameDeleted, Game, GameLane, Interior, Zone, NativeInteraction, Npc, Workspot, Community, CrowdExclusion }
+    public enum OutlinerKind { Mesh, Light, Effect, Sound, Decal, Door, Entity, Occluder, Collision, Road, Elevator, Lane, GameEdit, GameDeleted, Game, GameLane, Interior, Zone, NativeInteraction, Npc, Workspot, Community, CrowdExclusion, PlantClearing }
 
     public sealed record OutlinerItem(string Id, string Name, OutlinerKind Kind, string Detail, Vector3? Position);
 
@@ -105,7 +105,7 @@ internal sealed partial class StudioSession
         ElementKind.NativeInteraction => OutlinerKind.NativeInteraction,
         ElementKind.NpcSpawner => OutlinerKind.Npc, ElementKind.Workspot => OutlinerKind.Workspot,
         ElementKind.Community => OutlinerKind.Community, ElementKind.CrowdExclusion => OutlinerKind.CrowdExclusion,
-        ElementKind.Light => OutlinerKind.Light, ElementKind.Sound or ElementKind.CustomSound => OutlinerKind.Sound, ElementKind.Interior => OutlinerKind.Interior, ElementKind.Zone => OutlinerKind.Zone, ElementKind.Decal => OutlinerKind.Decal,
+        ElementKind.Light => OutlinerKind.Light, ElementKind.Sound or ElementKind.CustomSound => OutlinerKind.Sound, ElementKind.Interior => OutlinerKind.Interior, ElementKind.PlantClearing => OutlinerKind.PlantClearing, ElementKind.Zone => OutlinerKind.Zone, ElementKind.Decal => OutlinerKind.Decal,
         ElementKind.Door => OutlinerKind.Door, ElementKind.Entity => OutlinerKind.Entity, ElementKind.Occluder => OutlinerKind.Occluder,
         _ => OutlinerKind.Effect
     };
@@ -121,6 +121,7 @@ internal sealed partial class StudioSession
         ElementKind.Door or ElementKind.Entity => Path.GetFileNameWithoutExtension(p.Resource),
         ElementKind.Occluder => Loc.F("occluder · {0}", p.OccluderType),
         ElementKind.Interior => Loc.T("interior zone"),
+        ElementKind.PlantClearing => Loc.T("plant clearing"),
         ElementKind.Zone => p.Zone is { } zone ? zone.Kind switch { ZoneKind.Security => Loc.F("security area · {0}", Loc.T(SecurityName(zone.Security))), ZoneKind.PoliceFree => Loc.T("police-free area"), _ => Loc.T("zone") } : Loc.T("zone"),
         _ => Path.GetFileNameWithoutExtension(p.Resource)
     };

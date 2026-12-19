@@ -581,8 +581,10 @@ internal sealed partial class Automation
         temperature = p.Kind == ElementKind.Light ? p.Temperature : (float?)null, intensity = p.Kind == ElementKind.Light ? p.Intensity : (float?)null,
         radius = p.Kind is ElementKind.Light or ElementKind.Sound or ElementKind.CustomSound ? p.Radius : (float?)null,
         audio = p.Audio is { } a ? new { sound = a.Sound, volume = a.Volume, min_distance = a.MinDistance, playback = a.Playback.ToString().ToLowerInvariant(), pause = new[] { a.IntervalMin, a.IntervalMax }, synced = a.Synced } : null,
-        inner_angle = p.Kind == ElementKind.Light && p.LightType == LightKind.Spot ? p.InnerAngle : (float?)null, outer_angle = p.Kind == ElementKind.Light && p.LightType == LightKind.Spot ? p.OuterAngle : (float?)null,
-        shadows = p.Kind == ElementKind.Light ? p.Shadows : (bool?)null, resource = p.Resource.Length > 0 ? p.Resource : null, appearance = p.Appearance.Length > 0 ? p.Appearance : null,
+        inner_angle = p.UsesCone ? p.InnerAngle : (float?)null, outer_angle = p.UsesCone ? p.OuterAngle : (float?)null,
+        shadows = p.Kind == ElementKind.Light ? p.Shadows : (bool?)null,
+        light = p.Light is { } ls ? new { unit = ls.Unit, spot_capsule = ls.SpotCapsule, channels = ls.Channels, scale_gi = ls.ScaleGI, allow_distant_light = ls.AllowDistantLight } : null,
+        resource = p.Resource.Length > 0 ? p.Resource : null, appearance = p.Appearance.Length > 0 ? p.Appearance : null,
         npc = p.Npc, workspot = p.Workspot, community = p.Community, crowdExclusion = p.CrowdExclusion,
         probe = p.Probe is { } probe ? new { edge_scale = new[] { probe.EdgeScale.X, probe.EdgeScale.Y, probe.EdgeScale.Z }, ambient_mode = probe.AmbientMode, neighbor_mode = probe.NeighborMode, emissive_scale = probe.EmissiveScale, streaming_distance = probe.StreamingDistance, priority = probe.Priority, all_in_shadow = probe.AllInShadow, light_channels = probe.LightChannels, volume_channels = probe.VolumeChannels } : null,
         alpha = p.Kind == ElementKind.Decal ? p.Alpha : (float?)null, occluder_type = p.Kind == ElementKind.Occluder ? p.OccluderType : null, autohide = p.Kind == ElementKind.Occluder ? p.AutohideScale : (int?)null,
@@ -1086,7 +1088,7 @@ internal sealed partial class Automation
         var sounds = items.Any(i => (Str(i, "kind") ?? "").Equals("sound", StringComparison.OrdinalIgnoreCase)) ? s.SoundTemplates() : [];
         foreach (var item in items)
         {
-            var kind = Enum.Parse<ElementKind>(item.GetProperty("kind").GetString()!, true);
+            var kind = Enum.Parse<ElementKind>(item.GetProperty("kind").GetString()!.Replace("_", ""), true);
             var lightType = Str(item, "light_type") is { } lt ? Enum.Parse<LightKind>(lt, true) : LightKind.Point;
             var properties = ElementProperties.Preset(kind, lightType);
             SourceAnchor? template = null;
@@ -1123,9 +1125,11 @@ internal sealed partial class Automation
             if (kind == ElementKind.ReflectionProbe) scale = Scale(item) ?? new Vector3(5);
             // An interior zone is a box: "size" [width, depth, height] in metres, standing on "position" (the centre of its base).
             if (kind == ElementKind.Interior) scale = item.TryGetProperty("size", out var zoneSize) ? V3(zoneSize) : Scale(item) ?? StudioSession.DefaultInteriorSize;
+            // A plant clearing is a box the same way; the game's plants inside it are left out at export.
+            if (kind == ElementKind.PlantClearing) scale = item.TryGetProperty("size", out var clearingSize) ? V3(clearingSize) : Scale(item) ?? PlantClearings.DefaultSize;
             // A gameplay zone: a box of "size" standing on "position", or an "outline" in metres around it (then its scale is one).
             if (kind == ElementKind.Zone) scale = properties.Zone is { IsBox: false } ? Scale(item) ?? Vector3.One : item.TryGetProperty("size", out var areaSize) ? V3(areaSize) : Scale(item) ?? StudioSession.DefaultZoneSize;
-            string name = Str(item, "name") ?? (kind == ElementKind.Light ? $"{properties.LightType} light" : kind == ElementKind.Interior ? "Interior zone"
+            string name = Str(item, "name") ?? (kind == ElementKind.Light ? $"{properties.LightType} light" : kind == ElementKind.Interior ? "Interior zone" : kind == ElementKind.PlantClearing ? "Plant clearing"
                 : kind == ElementKind.Zone ? properties.Zone?.Kind switch { ZoneKind.Security => "Security area", ZoneKind.PoliceFree => "Police-free area", _ => "Zone" } : kind.ToString());
             elements.Add(new AuthoredElement(AuthoredElement.NewId(), name, properties, new(position, rotation, scale)) { Template = template });
         }
@@ -1145,6 +1149,20 @@ internal sealed partial class Automation
                 "stairs" or "stairwell" => "amb_area_int_default_staircase", "lift" => "amb_area_int_default_elevator", _ => null
             };
         return found ?? t;
+    }
+
+    // Light settings from JSON: a key left out keeps its value, null clears it (the node's own again).
+    private static LightSettings LightFromJson(JsonElement j, LightSettings l)
+    {
+        static bool Has(JsonElement j, string key, out JsonElement v) => j.TryGetProperty(key, out v);
+        static bool? Bool(JsonElement v) => v.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, JsonValueKind.Null => null, _ => throw new InvalidDataException("Expected true, false or null.") };
+        static int? Int(JsonElement v) => v.ValueKind == JsonValueKind.Null ? null : v.GetInt32();
+        if (Has(j, "unit", out var unit)) l = l with { Unit = unit.ValueKind == JsonValueKind.Null ? null : LightSettings.Units.FirstOrDefault(u => string.Equals(u, unit.GetString(), StringComparison.OrdinalIgnoreCase)) ?? unit.GetString() };
+        if (Has(j, "spot_capsule", out var capsule)) l = l with { SpotCapsule = Bool(capsule) };
+        if (Has(j, "channels", out var channels)) l = l with { Channels = channels.ValueKind == JsonValueKind.Null ? null : channels.GetUInt32() };
+        if (Has(j, "scale_gi", out var gi)) l = l with { ScaleGI = Int(gi) };
+        if (Has(j, "allow_distant_light", out var distant)) l = l with { AllowDistantLight = Bool(distant) };
+        return l.Validated();
     }
 
     // Element properties from JSON (snake_case keys), on top of a base.
@@ -1174,6 +1192,7 @@ internal sealed partial class Automation
         if (OptFloat(j, "inner_angle") is { } inner) p = p with { InnerAngle = inner };
         if (OptFloat(j, "outer_angle") is { } outer) p = p with { OuterAngle = outer };
         if (j.TryGetProperty("shadows", out var sh) && sh.ValueKind is JsonValueKind.True or JsonValueKind.False) p = p with { Shadows = sh.GetBoolean() };
+        if (p.Kind == ElementKind.Light && j.TryGetProperty("light", out var lj) && lj.ValueKind == JsonValueKind.Object) p = p with { Light = LightFromJson(lj, p.Light ?? new LightSettings()) };
         if (Str(j, "resource") is { } res) p = p with { Resource = res.Replace('/', '\\') };
         if (Str(j, "appearance") is { } look) p = p with { Appearance = look };
         if (OptFloat(j, "alpha") is { } alpha) p = p with { Alpha = alpha };

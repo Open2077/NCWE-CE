@@ -530,8 +530,9 @@ internal sealed partial class StudioSession : IDisposable
                 }
             }
             var dirtySectors = new HashSet<ulong>();
-            // Sectors whose plants stand where the terrain changed.
+            // Sectors whose plants stand where the terrain changed, or with plants when a plant clearing changed.
             dirtySectors.UnionWith(_terrainDirtySectors); _terrainDirtySectors.Clear();
+            if (RefreshPlantClearings()) foreach (var (hash, entry) in _sectorRender) if (entry.FoliageCells is not null) dirtySectors.Add(hash);
             if (!ReferenceEquals(edits, _publishedEdits))
             {
                 // Only the sectors whose edits changed (an object edited or restored). An object
@@ -791,6 +792,7 @@ internal sealed partial class StudioSession : IDisposable
         List<RenderDecal>? decals = null;
         HashSet<Core.Terrain.TerrainCell>? foliageCells = null;
         var terrain = Terrain;
+        var clearings = _plantClearingBoxes;
         foreach (var p in sector.Placements)
         {
             if (hidden.Count != 0 && hidden.Contains(p.Id)) continue;
@@ -826,6 +828,8 @@ internal sealed partial class StudioSession : IDisposable
             {
                 var cell = Core.Terrain.TerrainCell.At(new(transform.Position.X, transform.Position.Y));
                 (foliageCells ??= []).Add(cell);
+                // Plants in a plant clearing are left out at export: hidden here too.
+                if (PlantClearings.Contains(clearings, transform.Position)) continue;
                 if (terrain?.Effective(cell) is not null
                     && Core.Terrain.TerrainFollow.OnEditedGround(terrain, transform.Position, Core.Terrain.TerrainFollow.FoliageBelow, Core.Terrain.TerrainFollow.FoliageAbove) is { } follow)
                 {

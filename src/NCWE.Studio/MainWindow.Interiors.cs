@@ -24,7 +24,8 @@ public sealed partial class MainWindow
         if (!on) return;
         if (_tab == "Inspector" && s.Selected is null) InspectorEmpty.Visibility = Visibility.Collapsed;
         var zones = s.InteriorZones.OrderBy(z => z.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
-        var key = (s.Document.Revision, s.SelectionVersion, zones.Length);
+        var clearings = s.PlantClearingZones.OrderBy(z => z.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+        var key = (s.Document.Revision, s.SelectionVersion, zones.Length + clearings.Length);
         if (key == _interiorShown) return;
         _interiorShown = key;
         var panel = InteriorPanelContent.Children; panel.Clear();
@@ -49,6 +50,28 @@ public sealed partial class MainWindow
             text.Children.Add(new TextBlock { Text = StudioSession.DescribeInterior(settings, zone.Transform.Scale), FontSize = 11, Foreground = (Brush)Application.Current.Resources["TextTertiaryBrush"], TextWrapping = TextWrapping.Wrap });
             row.Content = text;
             string id = zone.Id;
+            row.Click += (_, _) => s.Select(id);
+            row.DoubleTapped += (_, _) => { s.Select(id); s.FrameSelection(); };
+            ToolTipService.SetToolTip(row, Loc.T("Click selects it; double-click goes to it"));
+            panel.Add(row);
+        }
+        // Plant clearings: boxes of the same layer that take the game's plants and litter out.
+        panel.Add(Caption(Loc.T("Plant clearings")));
+        panel.Add(new TextBlock
+        {
+            Style = (Style)Application.Current.Resources["HintStyle"], TextWrapping = TextWrapping.Wrap,
+            Text = Loc.T("The game's plants, litter and debris (cardboard, newspapers, leaves) standing inside a clearing are left out at export, piece by piece; the rest stays. Works on streets and indoors.")
+        });
+        panel.Add(ActionButton("", Loc.T("Add a plant clearing in front of the view"), (_, _) => { if (s.AddPlantClearingAt(FrontOfCamera(s)) is not null) SetTool(EditorTool.Scale); },
+            Loc.T("A box of 4 x 4 x 3 m standing where you look: size it over the pieces to take out")));
+        foreach (var clearing in clearings)
+        {
+            var row = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(8, 5, 8, 5) };
+            var text = new StackPanel { Spacing = 1 };
+            text.Children.Add(new TextBlock { Text = clearing.Name, FontSize = 12, FontWeight = s.SelectedIds.Contains(clearing.Id) ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal });
+            text.Children.Add(new TextBlock { Text = StudioSession.DescribePlantClearing(clearing.Transform.Scale), FontSize = 11, Foreground = (Brush)Application.Current.Resources["TextTertiaryBrush"], TextWrapping = TextWrapping.Wrap });
+            row.Content = text;
+            string id = clearing.Id;
             row.Click += (_, _) => s.Select(id);
             row.DoubleTapped += (_, _) => { s.Select(id); s.FrameSelection(); };
             ToolTipService.SetToolTip(row, Loc.T("Click selects it; double-click goes to it"));

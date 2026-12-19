@@ -35,13 +35,14 @@ public static class ModExporter
         var added = project.Changes.Added.Values.Select(a => a.Mesh.Hash).Distinct().ToArray();
         int custom = added.Count(index.IsCustom), roads = project.Changes.Roads.Count, cells = project.Changes.Terrain?.Count ?? 0;
         int shaping = project.Changes.Roads.Values.Count(r => r.Ground is not null), elevators = project.Changes.Elevators?.Count ?? 0;
-        int elements = project.Changes.Elements.Values.Count(e => e.Properties.Kind != ElementKind.CustomSound);
+        int elements = project.Changes.Elements.Values.Count(e => e.Properties.Kind is not (ElementKind.CustomSound or ElementKind.PlantClearing));
+        int clearings = project.Changes.Elements.Values.Count(e => e.Properties.Kind == ElementKind.PlantClearing);
         int navigation = project.Changes.NavTiles?.Count ?? 0;
-        bool anything = project.Changes.Added.Count + roads + elements + project.Changes.Collisions.Count + elevators + cells + (project.Changes.Traffic?.Count ?? 0) + project.Changes.CrowdProfiles.Count + navigation > 0;
+        bool anything = project.Changes.Added.Count + roads + elements + clearings + project.Changes.Collisions.Count + elevators + cells + (project.Changes.Traffic?.Count ?? 0) + project.Changes.CrowdProfiles.Count + navigation > 0;
         return new ExportTracker(stages, text)
             .Plan("sources", "Checking the edited game sectors", .3 * project.Sources.Count)
             .Plan("junctions", "Building the road junctions", project.Changes.Roads.Values.Any(r => r.Joins) ? 10 : 0)
-            .Plan("terrain", "Shaping the terrain", cells + shaping > 0 ? 3 + 1.5 * (cells + shaping) : 0)
+            .Plan("terrain", "Shaping the terrain", cells + shaping > 0 ? 3 + 1.5 * (cells + shaping) : clearings > 0 ? 2 : 0)
             .Plan("roads", "Bending the roads", .6 * roads)
             .Plan("elements", "Preparing lights, effects and other elements", .05 * elements)
             .Plan("elevators", "Building the elevators", .6 * elevators)
@@ -89,7 +90,8 @@ public static class ModExporter
             current.Add(source.Hash, await index.LoadSectorAsync(source.Hash, cancellation));
         }
         // Custom sounds have no game node: only an Open77 export carries them (Open77ResourceExporter).
-        var gameElements = project.Changes.Elements.Values.Where(e => e.Properties.Kind is not (ElementKind.CustomSound or ElementKind.NativeInteraction)).OrderBy(e => e.Id, StringComparer.Ordinal).ToArray();
+        // Plant clearings have none either: they take plants out of the game's plant nodes (below).
+        var gameElements = project.Changes.Elements.Values.Where(e => e.Properties.Kind is not (ElementKind.CustomSound or ElementKind.NativeInteraction or ElementKind.PlantClearing)).OrderBy(e => e.Id, StringComparer.Ordinal).ToArray();
         var elevators = (project.Changes.Elevators ?? System.Collections.Immutable.ImmutableDictionary<string, ElevatorDefinition>.Empty).Values.OrderBy(e => e.Id, StringComparer.Ordinal).ToArray();
         // Terrain: each edited cell's mesh replaces the game's (same path); its collision height
         // field is deleted from its sector and a copy with the edits goes into the project's sectors.
@@ -108,13 +110,22 @@ public static class ModExporter
         }
         shapes.AddRange(RoadJunctions.Grounds(junctions.Plan, project.Changes.Roads));
         var cells = project.Changes.Terrain ?? System.Collections.Immutable.ImmutableDictionary<string, NCWE.Core.Terrain.TerrainCellData>.Empty;
+        var clearings = PlantClearings.Boxes(project);
         if (cells.Count > 0 || shapes.Count > 0)
         {
             // Its parts report each cell (mesh, collision), the distant terrain and the plants.
             int touched = cells.Keys.Concat(shapes.SelectMany(s => s.Line).Select(p => NCWE.Core.Terrain.TerrainCell.At(p.X, p.Y).ToString())).Distinct().Count();
             tracker.Begin("terrain", 2 * touched + 4, estimated: true);
             progress?.Report($"Building the terrain ({cells.Count} cells, {shapes.Count} roads shaping it)...");
-            terrain = await NCWE.Formats.Terrain.TerrainExporter.BuildAsync(index, project.Id, cells, tracker.Messages(), cancellation, shapes);
+            terrain = await NCWE.Formats.Terrain.TerrainExporter.BuildAsync(index, project.Id, cells, tracker.Messages(), cancellation, shapes, clearings);
+        }
+        else if (clearings.Length > 0)
+        {
+            tracker.Begin("terrain", 1, estimated: true);
+            progress?.Report($"Clearing the game's plants ({clearings.Length} plant clearings)...");
+            terrain = await NCWE.Formats.Terrain.TerrainExporter.PlantsAsync(index, project.Id, clearings, cancellation);
+            // Nothing found to clear: no change to write.
+            if (terrain.Deletions.Count == 0) terrain = null;
         }
         int terrainNodes = terrain?.Nodes.Count ?? 0;
         string? block = project.Changes.Added.Count == 0 && project.Changes.Roads.Count == 0 && gameElements.Length == 0 && project.Changes.Collisions.Count == 0 && elevators.Length == 0 && terrainNodes == 0 ? null : WorldResourceWriter.BlockPath(project.Id);
@@ -447,7 +458,7 @@ public static class ModExporter
                  "Project materials are material instances (.mi) of this archive; a mesh wearing one is a copy of its mesh file (a variant) whose slots refer to it: the game's own meshes and materials are not changed.",
                  editedFiles.Count == 0 ? "No mesh is edited in place." : $"Meshes edited in place ({editedFiles.Count}): each is a copy of the game's mesh file with the edited geometry (one level of detail, its materials and slots kept) at ncwe\\meshedit\\; the node drawing it is a copy of the game's node that replaces it. The game's cooked collision of that node stays (openings cut in a mesh are not opened in its collision: remove or replace it in the editor). In-game check pending.",
                  elevators.Length == 0 ? "No elevator." : $"Elevators ({elevators.Length}): a lift (LiftDevice) per elevator, a call panel and a landing door per floor, floor markers and invisible shaft walls; their device graph and the lift's and call panels' states are merged into the world's .devices and .psrep (ArchiveXL resource patches, 1.20 or later); floor names are localization entries (every language). In-game check pending.",
-                 terrain is null ? "The terrain is the game's." : $"Terrain: {terrain.Summary.Cells} cells edited ({terrain.Summary.SculptedCells} sculpted, {terrain.Summary.PaintedCells} painted, {terrain.Summary.CutCells} cut open). Each edited cell's mesh replaces the game's own file (another mod replacing the same cells conflicts); {terrain.Summary.Collisions} collision height fields are replaced (deleted from their sector, an edited copy added){(terrain.Summary.CellsWithoutCollision > 0 ? $", {terrain.Summary.CellsWithoutCollision} cells had none to replace" : "")}; {terrain.Summary.Proxies} distant terrain meshes (seen beyond ~360 m) follow the heights and paint (holes stay closed there); {terrain.Summary.PlantsMoved} plants follow the ground and {terrain.Summary.PlantsRemoved} are removed (in holes or cleared) ({terrain.Summary.PlantNodes} plant nodes replaced). Objects on the ground follow it when you sculpt (they are edits of the project). Navigation (NPC and vehicle paths) is not regenerated.",
+                 terrain is null ? "The terrain is the game's." : terrain.Summary.Cells == 0 ? $"Plant clearings: {terrain.Summary.PlantsRemoved} game plants are left out ({terrain.Summary.PlantNodes} plant nodes replaced: deleted from their sector, a copy without those plants added). The terrain is the game's." : $"Terrain: {terrain.Summary.Cells} cells edited ({terrain.Summary.SculptedCells} sculpted, {terrain.Summary.PaintedCells} painted, {terrain.Summary.CutCells} cut open). Each edited cell's mesh replaces the game's own file (another mod replacing the same cells conflicts); {terrain.Summary.Collisions} collision height fields are replaced (deleted from their sector, an edited copy added){(terrain.Summary.CellsWithoutCollision > 0 ? $", {terrain.Summary.CellsWithoutCollision} cells had none to replace" : "")}; {terrain.Summary.Proxies} distant terrain meshes (seen beyond ~360 m) follow the heights and paint (holes stay closed there); {terrain.Summary.PlantsMoved} plants follow the ground and {terrain.Summary.PlantsRemoved} are removed (in holes or cleared) ({terrain.Summary.PlantNodes} plant nodes replaced). Objects on the ground follow it when you sculpt (they are edits of the project). Navigation (NPC and vehicle paths) is not regenerated.",
                  traffic is null ? "Traffic lanes are the game's." : $"Traffic lanes: {traffic.Edited} edited, {traffic.Deleted} disabled, {traffic.Created} drawn ({traffic.Total} in all). The archive replaces the game's traffic files (all.traffic_persistent, all.lane_polygons, all.lane_connections, all.spatial_representation): another mod replacing them conflicts. Traffic collisions are not regenerated.",
                  navigation is null ? "Navigation (where characters and vehicles find their way) is the game's: nothing is rebuilt around what the project adds, moves or removes." : $"Navigation: {navigation.Tiles + navigation.Added} tiles of the game's navigation mesh follow the project's navigation zones ({navigation.Added} new, {navigation.Removed} emptied), in {navigation.Files.Count} navigation sectors written whole at their own depot paths (another mod replacing the same sectors conflicts). Outside the zones the mesh is the game's. Links between two places (doors, ladders, jumps) are the game's own.{(navigation.Skipped.Count == 0 ? "" : " Left out: " + string.Join("; ", navigation.Skipped) + ".")}"],
                 project.Changes.Roads.Count, segments.Count, project.Changes.Roads.Values.Sum(r => r.Replaces.Length),

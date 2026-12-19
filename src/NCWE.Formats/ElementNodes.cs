@@ -52,6 +52,7 @@ public static class ElementNodes
                 light.Temperature = p.Temperature; light.Intensity = p.Intensity; light.Radius = p.Radius;
                 light.InnerAngle = p.InnerAngle; light.OuterAngle = p.OuterAngle; light.EnableLocalShadows = p.Shadows;
                 if (template is null) light.AutoHideDistance = Math.Max(30, p.Radius * 8);
+                if (p.Light is { } more) ApplyLight(light, more.Validated());
                 break;
             case worldStaticParticleNode particle:
                 particle.ParticleSystem = new CResourceAsyncReference<CParticleSystem>(p.Resource);
@@ -81,6 +82,16 @@ public static class ElementNodes
                 break;
         }
         return node;
+    }
+
+    // The light settings a project sets; the others keep the node's (template or NewLight) values.
+    private static void ApplyLight(worldStaticLightNode light, LightSettings settings)
+    {
+        if (settings.Unit is { } unit) light.Unit = Enum.Parse<Enums.ELightUnit>(unit);
+        if (settings.SpotCapsule is { } capsule) light.SpotCapsule = capsule;
+        if (settings.Channels is { } channels) light.LightChannel = (Enums.rendLightChannel)channels;
+        if (settings.ScaleGI is { } gi) light.ScaleGI = (byte)gi;
+        if (settings.AllowDistantLight is { } distant) light.AllowDistantLight = distant;
     }
 
     private static byte Byte(float v) => (byte)Math.Clamp(MathF.Round(v * 255), 0, 255);

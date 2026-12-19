@@ -56,7 +56,8 @@ public sealed partial class MainWindow
                 Temperature = F(LightTemperatureBox.Value, 0) > 0 ? F(LightTemperatureBox.Value, 0) : -1,
                 Intensity = F(LightIntensityBox.Value, p.Intensity), Radius = F(LightRadiusBox.Value, p.Radius),
                 InnerAngle = F(LightInnerBox.Value, p.InnerAngle), OuterAngle = Math.Max(F(LightOuterBox.Value, p.OuterAngle), F(LightInnerBox.Value, p.InnerAngle)),
-                Shadows = LightShadowsBox.IsChecked == true
+                Shadows = LightShadowsBox.IsChecked == true,
+                Light = LightEdited(p.Light)
             },
             ElementKind.Decal => p with { Alpha = Math.Clamp(F(DecalAlphaBox.Value, p.Alpha), 0, 1) },
             ElementKind.Sound => p with { Radius = F(SoundRadiusBox.Value, p.Radius) },
@@ -65,11 +66,25 @@ public sealed partial class MainWindow
         if (next != p) s.UpdateSelectedElement(next, undoName);
     }
 
+    // The light node settings shown in the editor; nothing set gives null (the light's own).
+    private LightSettings? LightEdited(LightSettings? current)
+    {
+        var l = (current ?? new LightSettings()) with
+        {
+            SpotCapsule = LightCapsuleConeBox.Visibility == Visibility.Visible ? LightCapsuleConeBox.IsChecked : current?.SpotCapsule,
+            AllowDistantLight = LightDistantBox.IsChecked,
+            Unit = LightUnitBox.SelectedIndex > 0 ? LightSettings.Units[LightUnitBox.SelectedIndex - 1] : null,
+            ScaleGI = double.IsNaN(LightGIBox.Value) ? null : (int)Math.Clamp(Math.Round(LightGIBox.Value), 0, 255)
+        };
+        return l.IsEmpty ? null : l;
+    }
+
     private void OnElementPropertyChanged(object sender, RoutedEventArgs e) => ApplyElementEditor(Loc.T("Edit light"));
+    private void OnLightUnitChanged(object sender, SelectionChangedEventArgs e) => ApplyElementEditor(Loc.T("Change light unit"));
     private void OnLightTypeChanged(object sender, SelectionChangedEventArgs e) => ApplyElementEditor(Loc.T("Change light type"));
     private void OnElementNumberChanged(NumberBox sender, NumberBoxValueChangedEventArgs args) => ApplyElementEditor(
         sender == LightIntensityBox ? Loc.T("Edit intensity") : sender == LightRadiusBox || sender == SoundRadiusBox ? Loc.T("Edit radius")
-        : sender == LightTemperatureBox ? Loc.T("Edit temperature") : sender == DecalAlphaBox ? Loc.T("Edit opacity") : Loc.T("Edit cone"));
+        : sender == LightTemperatureBox ? Loc.T("Edit temperature") : sender == LightGIBox ? Loc.T("Edit GI share") : sender == DecalAlphaBox ? Loc.T("Edit opacity") : Loc.T("Edit cone"));
 
     // Color pickers commit once, when their flyout closes (one undo step per pick).
     private void OnLightColorClosed(object sender, object e)

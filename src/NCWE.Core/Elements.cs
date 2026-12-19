@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using System.Collections.Immutable;
 using System.Numerics;
+using System.Text.Json.Serialization;
 
 namespace NCWE.Core;
 
@@ -15,7 +16,9 @@ namespace NCWE.Core;
 // flag. Up to three nodes at export.
 // Zone: a place that changes what the player may do (ZoneSettings): an area with rules, a security
 // area or a police-free area. New kinds go last: the kind is stored as a number.
-public enum ElementKind { Light, Particle, Effect, Sound, Decal, Door, Entity, Occluder, CustomSound, Interior, Zone, NativeInteraction, Workspot, NpcSpawner, Community, CrowdExclusion, ReflectionProbe }
+// PlantClearing: a box whose game plants (worldFoliageNode stances) the export leaves out
+// (PlantClearings); no node of its own.
+public enum ElementKind { Light, Particle, Effect, Sound, Decal, Door, Entity, Occluder, CustomSound, Interior, Zone, NativeInteraction, Workspot, NpcSpawner, Community, CrowdExclusion, ReflectionProbe, PlantClearing }
 public enum LightKind { Point, Spot, Area }
 
 // The editable properties, in game units. Everything else comes from the template node (a
@@ -32,6 +35,9 @@ public sealed record ElementProperties(ElementKind Kind)
     public float InnerAngle { get; init; } = 30;   // spot cone, degrees
     public float OuterAngle { get; init; } = 45;
     public bool Shadows { get; init; }
+    // Light node settings beyond the ones above; null keeps the node's own (LightSettings). Not
+    // written when unset, so projects that do not use it stay as they were.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public LightSettings? Light { get; init; }
     // .particle (Particle), .effect (Effect), decal material .mi (Decal) or entity template .ent (Door).
     public string Resource { get; init; } = "";
     // Door: the template appearance and the door behaviour.
@@ -66,7 +72,7 @@ public sealed record ElementProperties(ElementKind Kind)
         ElementKind.Sound => "worldStaticSoundEmitterNode",
         ElementKind.Door or ElementKind.Entity => "worldEntityNode",
         ElementKind.Occluder => "worldStaticOccluderMeshNode",
-        ElementKind.CustomSound or ElementKind.NativeInteraction => "",
+        ElementKind.CustomSound or ElementKind.NativeInteraction or ElementKind.PlantClearing => "",
         // Its first node; the others are told by InteriorSettings.Parts.
         ElementKind.Interior => "worldAmbientAreaNode",
         // A new rules zone; a security area is a device, and a copied zone keeps its node's type (ZoneSettings.NodeTypes).
@@ -99,6 +105,7 @@ public sealed record ElementProperties(ElementKind Kind)
             if (!Resource.EndsWith(".mesh", StringComparison.OrdinalIgnoreCase) && !Resource.EndsWith(".w2mesh", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("An occluder needs an occluder mesh.");
             _ = new MeshOccluder(OccluderType, AutohideScale).Validated();
         }
+        if (Kind == ElementKind.Light) return Light is null || Light.IsEmpty ? this with { Light = null } : this with { Light = Light.Validated() };
         if (Kind == ElementKind.Door) return this with { Door = (Door ?? new DoorSettings()).Validated() };
         if (Kind == ElementKind.CustomSound) return this with { Audio = (Audio ?? throw new InvalidDataException("A custom sound needs a sound of the library.")).Validated(Radius) };
         if (Kind == ElementKind.Interior) return this with { Interior = (Interior ?? new InteriorSettings()).Validated() };
@@ -111,6 +118,9 @@ public sealed record ElementProperties(ElementKind Kind)
         if (Kind == ElementKind.ReflectionProbe) return this with { Probe = (Probe ?? new ReflectionProbeSettings()).Validated() };
         return this;
     }
+
+    // Whether the light lights a cone: a spot, or an area light set as a spot capsule.
+    [JsonIgnore] public bool UsesCone => Kind == ElementKind.Light && (LightType == LightKind.Spot || LightType == LightKind.Area && Light?.SpotCapsule == true);
 
     // Color the game uses: the temperature when positive, otherwise the color.
     public Vector3 DisplayColor => Kind == ElementKind.Light && Temperature > 0 ? Kelvin(Temperature) : Color;
@@ -186,6 +196,13 @@ public sealed record AuthoredElement(string Id, string Name, ElementProperties P
             var size = Transform.Scale;
             if (!(size.X >= InteriorSettings.MinSize && size.Y >= InteriorSettings.MinSize && size.Z >= InteriorSettings.MinSize) || size.X > InteriorSettings.MaxSize || size.Y > InteriorSettings.MaxSize || size.Z > InteriorSettings.MaxSize)
                 throw new InvalidDataException("An interior zone is a box between 0.2 and 2,000 m a side.");
+        }
+        if (properties.Kind == ElementKind.PlantClearing)
+        {
+            if (Template is not null || NodeReference.Length > 0) throw new InvalidDataException("A plant clearing is not a game node: it has no template or NodeRef.");
+            var size = Transform.Scale;
+            if (!(size.X >= PlantClearings.MinSize && size.Y >= PlantClearings.MinSize && size.Z >= PlantClearings.MinSize) || size.X > PlantClearings.MaxSize || size.Y > PlantClearings.MaxSize || size.Z > PlantClearings.MaxSize)
+                throw new InvalidDataException("A plant clearing is a box between 0.2 and 2,000 m a side.");
         }
         if (properties.Kind == ElementKind.Zone)
         {

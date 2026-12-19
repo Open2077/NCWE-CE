@@ -20,11 +20,19 @@ public sealed record FoliagePlacement(string SectorPath, int ExpectedNodes, int 
 // spanning several edits is read once, so each placement is visited once too.
 internal sealed class FoliageArea((Vector2 Min, Vector2 Max)[] boxes)
 {
-    public static FoliageArea Around(IEnumerable<TerrainCell> cells)
+    public static FoliageArea Around(IEnumerable<TerrainCell> cells) => Around(cells, []);
+
+    public static FoliageArea Around(IEnumerable<TerrainCell> cells, IEnumerable<PlantClearings.Box> clearings)
     {
         // A plant node's stances reach a few tens of metres from its placement.
         const float reach = 64;
-        return new(cells.Select(c => (c.Minimum - new Vector2(reach), c.Minimum + new Vector2(TerrainCell.Size + reach))).ToArray());
+        var margin = new Vector2(reach);
+        var list = new List<(Vector2 Min, Vector2 Max)>();
+        foreach (var c in cells)
+            list.Add((c.Minimum - margin, c.Minimum + new Vector2(TerrainCell.Size + reach)));
+        foreach (var box in clearings)
+            list.Add((new Vector2(box.Minimum.X, box.Minimum.Y) - margin, new Vector2(box.Maximum.X, box.Maximum.Y) + margin));
+        return new(list.ToArray());
     }
 
     public bool Intersects(float left, float bottom, float right, float top)

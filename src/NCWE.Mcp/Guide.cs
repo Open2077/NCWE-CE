@@ -101,6 +101,11 @@ internal static class Guide
         - `air:true` (default) gives the box its own fog (`fog_density` 0.01: clear) whatever the weather outside; `interior_flag` tells the game the player is inside.
         - `view_settings {layer:"interior"}` draws the zones in screenshots; `query_objects {kinds:["interior"]}` lists them. Studio does not play the result: it is heard and seen in the game.
 
+        ## Plant clearings: game plants, litter and debris to leave out
+        - The game groups plants and street litter (cardboard, newspapers, leaves, pebbles) in plant nodes of many pieces each, spread over tens of metres; Studio draws them but cannot pick them.
+        - `add_elements` with `kind:"PlantClearing"` adds a box (`position` = centre of its base, `size` [width, depth, height] in metres, `rotation`): at export every game plant standing inside it is left out, one by one; the rest of its node stays. The view hides them at once.
+        - Works anywhere (city streets, inside buildings); no terrain is edited. Make the box tall enough to hold the pieces' base (they stand on the floor) and no taller than the room, so the floor above keeps its own.
+
         ## Gameplay zones: where the player may not draw a weapon, run, jump or drive
         - The game restricts the player by zones (read on 2.31): areas whose rules are a list of restrictions (695 of them: `NoCombat` puts weapons away, `NoJump`, `InDaClub`, `VehicleNoSummoning`…), a walking pace (`force_walk`, the bars and shops) and rules for vehicles and the police; security areas (2,299: safe, restricted, dangerous, each under a security system); police-free areas.
         - `view_settings {layer:"zone"}` draws them in screenshots: the game's own and the project's, violet for rules, green / amber / red for safe / restricted / dangerous security areas, blue for police-free. `game_zones:["rules","security","other"]` chooses which of the game's are drawn (the others: vehicles, police and plain interiors, off by default).
