@@ -31,7 +31,7 @@ internal static class DuplicateRepeat
 
 	private static string[] _copies = Array.Empty<string>();
 
-	public static bool Handle(StudioSession session)
+	public static bool Handle(StudioSession session, bool carryAttachedCollisions = false)
 	{
 		try
 		{
@@ -56,7 +56,7 @@ internal static class DuplicateRepeat
 			var groups = LinkedGroups.WholeSelected(session).Select(g => g.Group).ToList();
 			Action copy = () =>
 			{
-				created = document.DuplicateMany(ids);
+				created = document.DuplicateMany(ids, carryAttachedCollisions);
 				if (groups.Count > 0 && created.Count == ids.Length)
 				{
 					// Copies of whole linked groups go into new linked groups beside them.

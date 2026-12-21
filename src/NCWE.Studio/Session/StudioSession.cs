@@ -1093,12 +1093,14 @@ internal sealed partial class StudioSession : IDisposable
 
     public void DuplicateSelected()
     {
+        // The Scene layer's "carry attached collisions" checkbox: duplicates take the attached collisions along.
+        bool carry = Layer == EditLayer.Scene && CarryCollisionsOnDuplicate;
         // Ctrl+D repeats the last copy's offset when it can.
-        if (DuplicateRepeat.Handle(this)) return;
+        if (DuplicateRepeat.Handle(this, carry)) return;
         if (SelectedElevator is not null) { DuplicateSelectedElevator(); return; }
         var targets = SelectedObjects().Where(o => o.CanEdit && !o.Deleted).Select(o => o.Id).ToArray();
         IReadOnlyList<string> created = [];
-        if (targets.Length != 0 && Apply(() => created = Document.DuplicateMany(targets))) SelectMany(created, recordHistory: false);
+        if (targets.Length != 0 && Apply(() => created = Document.DuplicateMany(targets, carry))) SelectMany(created, recordHistory: false);
     }
 
     public void ResetSelected()

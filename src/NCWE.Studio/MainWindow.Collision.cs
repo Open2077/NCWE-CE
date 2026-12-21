@@ -122,6 +122,7 @@ public sealed partial class MainWindow
     private (StudioSession.EditLayer Layer, long Selection, long Revision, float Range, bool Capped, int Sectors)? _layerShown;
     private StudioSession.EditLayer? _legendLayer;
     private bool _syncingLayer;
+    private bool _syncingScene;
 
     private void UpdateLayerPanel(StudioSession s)
     {
@@ -190,6 +191,29 @@ public sealed partial class MainWindow
         s.ShowGameCollision = LayerGameBox.IsChecked == true; s.ShowProjectCollision = LayerProjectBox.IsChecked == true;
         s.LayerXray = LayerXrayBox.IsChecked == true; s.FadeUnselected = LayerFadeBox.IsChecked == true; s.DimWorld = LayerDimBox.IsChecked == true;
         s.LayerDisplayVersion++;
+    }
+
+    // The Scene layer's panel (shown with and without a selection; below the selection's own sections).
+    private void UpdateScenePanel(StudioSession s)
+    {
+        bool on = s.Layer == StudioSession.EditLayer.Scene && _viewport?.Tool != EditorTool.Traffic;
+        ScenePanel.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        if (!on) return;
+        if (_tab == "Inspector" && s.Selected is null) InspectorEmpty.Visibility = Visibility.Collapsed;
+        _syncingScene = true;
+        try
+        {
+            SceneCarryCopyBox.IsChecked = s.CarryCollisionsOnCopy;
+            SceneCarryDuplicateBox.IsChecked = s.CarryCollisionsOnDuplicate;
+        }
+        finally { _syncingScene = false; }
+    }
+
+    private void OnSceneDisplay(object sender, RoutedEventArgs e)
+    {
+        if (_syncingScene || Session is not { } s) return;
+        s.CarryCollisionsOnCopy = SceneCarryCopyBox.IsChecked == true;
+        s.CarryCollisionsOnDuplicate = SceneCarryDuplicateBox.IsChecked == true;
     }
 
     private void BuildLayerLegend(StudioSession s, bool collision)

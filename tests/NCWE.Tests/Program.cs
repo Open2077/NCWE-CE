@@ -64,6 +64,55 @@ Check(doc.Project.Changes.Added.ContainsKey(copy), "undo original restore");
 doc.Redo();
 Check(!doc.Project.Changes.Added.ContainsKey(copy), "redo original restore");
 
+// Carry attached collisions: duplicate takes the attached project collisions along and re-attaches them.
+var carry = new EditorDocument(ProjectData.Create("Restore"));
+var carrySnapshot = new SectorSnapshot(sector, 2, 1, "exterior", [Mesh(0), Mesh(1)], []);
+carry.Attach(carrySnapshot);
+var lampIds = carrySnapshot.Placements.Select(p => p.Id).ToArray();
+carry.AddCollision(new AuthoredCollision(AuthoredCollision.NewId(), "Lamp 0 collision",
+    carry.TryGetObject(lampIds[0])!.Transform, [CollisionShape.Box(new(.5f))]) { AttachedTo = lampIds[0] });
+var plain = carry.DuplicateMany([lampIds[0]]);
+Check(plain.Count == 1 && carry.Project.Changes.Collisions.Values.Count(c => c.AttachedTo == plain.Single()) == 0,
+    "duplicate without carry stays mesh-only");
+carry.Undo();
+var carried = carry.DuplicateMany([lampIds[0]], carryAttachedCollisions: true);
+var meshCopy = carried.Select(id => carry.TryGetObject(id)).OfType<ScenePlacement>().Single(o => o.Mesh is not null);
+var collisionCopy = carried.Select(id => carry.Project.Changes.Collisions.GetValueOrDefault(id)).OfType<AuthoredCollision>().Single();
+Check(carried.Count == 2 && collisionCopy.AttachedTo == meshCopy.Id, "duplicate with carry attaches the collision copy to the mesh copy");
+carry.Undo();
+var boxId = carry.AttachedCollisions(lampIds[0]).Single();
+var both = carry.DuplicateMany([lampIds[0], boxId], carryAttachedCollisions: true);
+Check(both.Count == 2 && carry.Project.Changes.Collisions.GetValueOrDefault(both[1])!.AttachedTo == both[0],
+    "a selected attached collision is carried once, attached to the mesh copy");
+carry.Undo();
+var orphan = carry.DuplicateMany([boxId], carryAttachedCollisions: true);
+Check(orphan.Count == 1 && carry.Project.Changes.Collisions[orphan[0]].AttachedTo is null,
+    "carried collision without its mesh stays detached");
+carry.Undo();
+// Same-batch attachment: what prefab paste (PlacePrefabs → AddBatch) relies on.
+var batchMeshId = "a:" + Guid.NewGuid().ToString("N");
+carry.AddBatch([new AuthoredPlacement(batchMeshId, "batch mesh", new(42, @"base\lamp.mesh"), new(new(5, 0, 0), Quaternion.Identity, Vector3.One))],
+    [], [new AuthoredCollision(AuthoredCollision.NewId(), "batch collision", new(new(5, 0, 0), Quaternion.Identity, Vector3.One), [CollisionShape.Box(new(.5f))]) { AttachedTo = batchMeshId }], "batch");
+Check(carry.Project.Changes.Collisions.Values.Any(c => c.AttachedTo == batchMeshId), "collision attaches to a mesh added in the same batch");
+
+// A game collision actor bound to a game mesh (exact transform — CollisionOf) is carried as a project copy.
+var game = new EditorDocument(ProjectData.Create("Restore"));
+var gameSnapshot = new SectorSnapshot(sector, 2, 1, "exterior", [Mesh(0)], [])
+{
+    CollisionActors = [new CollisionActorRecord(1, 0, 7, 0, 1, "worldCookedCollisionNode", new(new(0, 0, 0), Quaternion.Identity, Vector3.One), [CollisionShape.Box(new(.4f))], 0)]
+};
+game.Attach(gameSnapshot);
+var gameMeshId = gameSnapshot.Placements.Select(p => p.Id).Single();
+Check(game.CollisionOf(gameMeshId).Count == 1, "the game actor is bound to the mesh at the same transform");
+var gamePlain = game.DuplicateMany([gameMeshId]);
+Check(gamePlain.Count == 1, "a game mesh duplicates alone without carry");
+game.Undo();
+var gameCarried = game.DuplicateMany([gameMeshId], carryAttachedCollisions: true);
+var gameMeshCopy = gameCarried.Select(id => game.TryGetObject(id)).OfType<ScenePlacement>().Single(o => o.Mesh is not null);
+var gameCopy = gameCarried.Select(id => game.Project.Changes.Collisions.GetValueOrDefault(id)).OfType<AuthoredCollision>().Single();
+Check(gameCarried.Count == 2 && gameCopy.AttachedTo == gameMeshCopy.Id && gameCopy.Shapes.Length == 1,
+    "the bound game actor is carried as a project collision attached to the mesh copy");
+
 var studio = new RecordingStudio();
 var catalog = new ToolCatalog(studio, new());
 var tools = catalog.ListJson();

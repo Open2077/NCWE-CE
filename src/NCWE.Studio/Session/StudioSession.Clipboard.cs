@@ -27,7 +27,7 @@ internal sealed partial class StudioSession
         try
         {
             var pivot = GroupPivot(items);
-            var (prefab, skipped) = CapturePrefab(items.Select(o => o.Id), "Clipboard", pivot);
+            var (prefab, skipped) = CapturePrefab(items.Select(o => o.Id), "Clipboard", pivot, carryAttachedCollisions: Layer == EditLayer.Scene && CarryCollisionsOnCopy);
             Status = Loc.F("Copied {0} object{1}{2} · Ctrl+V pastes in place, Ctrl+Shift+V under the cursor.", prefab.Items.Length, (prefab.Items.Length == 1 ? "" : "s"), (skipped.Count == 0 ? "" : Loc.F(" ({0} left out: {1})", skipped.Count, string.Join(", ", skipped.Take(3)))));
             return JsonSerializer.Serialize(new ClipboardContent(ClipboardFormat, 1, pivot, prefab), PrefabLibrary.Json);
         }

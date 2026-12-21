@@ -649,12 +649,29 @@ public sealed partial class EditorDocument
 
     public void RestoreMany(IEnumerable<string> ids) => Undelete(ids);
 
-    public IReadOnlyList<string> DuplicateMany(IEnumerable<string> ids)
+    // With carryAttachedCollisions, the collisions bound to the duplicated meshes come along (even though
+    // nobody selected them): project collisions attached to them, and the game collision actors sitting
+    // exactly at their transform (CollisionOf — the ones that follow the mesh when it moves). Every copy
+    // is a project collision attached to the copy of its mesh.
+    public IReadOnlyList<string> DuplicateMany(IEnumerable<string> ids, bool carryAttachedCollisions = false)
     {
-        var items = ids.Distinct().Select(RequireEditable).ToArray();
+        var requested = ids.Distinct().ToArray();
+        var allIds = new List<string>(requested);
+        var seen = new HashSet<string>(allIds, StringComparer.Ordinal);
+        var gameOwners = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (carryAttachedCollisions)
+        {
+            foreach (var id in requested)
+                foreach (var actor in CollisionOf(id))
+                    if (seen.Add(actor)) { allIds.Add(actor); gameOwners[actor] = id; }
+            foreach (var attached in requested.SelectMany(AttachedCollisions))
+                if (seen.Add(attached)) allIds.Add(attached);
+        }
+        var items = allIds.Select(RequireEditable).ToArray();
         var added = Project.Changes.Added; var elements = Project.Changes.Elements; var collisions = Project.Changes.Collisions; var created = new List<string>();
         var outliner = Project.Changes.Outliner ?? ProjectOutliner.Empty;
         var copies = new Dictionary<string, string>(StringComparer.Ordinal);
+        var collisionOwners = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var item in items)
         {
             string name = (outliner.Entries.GetValueOrDefault(item.Id)?.Label ?? item.Name) + " copy";
@@ -662,6 +679,11 @@ public sealed partial class EditorDocument
             {
                 // A copy of a collision (game or project) is a project collision.
                 var copy = CollisionCopy(item, name) with { AttachedTo = null };
+                if (carryAttachedCollisions)
+                {
+                    if (item.AuthoredCollision?.AttachedTo is { } owner) collisionOwners[copy.Id] = owner;
+                    else if (gameOwners.TryGetValue(item.Id, out var gameOwner)) collisionOwners[copy.Id] = gameOwner;
+                }
                 collisions = collisions.Add(copy.Id, copy); created.Add(copy.Id);
             }
             else if (item.ElementProperties is { } properties)
@@ -704,6 +726,10 @@ public sealed partial class EditorDocument
                     ObjectLinks = nif.ObjectLinks.ToImmutableDictionary(p => p.Key, p => copies.GetValueOrDefault(p.Value, p.Value)) } };
                 elements = elements.SetItem(id, element with { Properties = properties });
             }
+        // The carried collision copies attach to the copy of their mesh (left detached when its owner is not among the duplicates).
+        foreach (var (copyId, owner) in collisionOwners)
+            if (copies.TryGetValue(owner, out var ownerCopy) && collisions.TryGetValue(copyId, out var carried))
+                collisions = collisions.SetItem(copyId, carried with { AttachedTo = ownerCopy });
         if (created.Count != 0) Execute(created.Count == 1 ? "Duplicate" : $"Duplicate {created.Count} objects", Project.Changes with { Added = added, Elements = elements, Collisions = collisions, Outliner = outliner });
         return created;
     }

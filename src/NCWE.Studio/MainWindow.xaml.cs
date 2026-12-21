@@ -304,6 +304,7 @@ public sealed partial class MainWindow : Window
         UpdateTerrainPanel(s);
         UpdateMeshEditPanel(s);
         UpdateLayerPanel(s);
+        UpdateScenePanel(s);
         UpdateNavigationPanel(s);
         UpdateInteriorPanel(s);
         UpdateZonePanel(s);
