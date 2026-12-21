@@ -246,7 +246,8 @@ internal sealed partial class Automation
             }
             case "api.duplicate":
             {
-                var created = s.DuplicateBatch(Ids(c, "ids")) ?? throw new InvalidOperationException(s.Error.Length > 0 ? s.Error : "Nothing to duplicate.");
+                bool? carry = c.TryGetProperty("carry_attached", out var carryEl) && carryEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? carryEl.GetBoolean() : null;
+                var created = s.DuplicateBatch(Ids(c, "ids"), carry) ?? throw new InvalidOperationException(s.Error.Length > 0 ? s.Error : "Nothing to duplicate.");
                 if (OptV3(c, "offset") is { } offset && offset != Vector3.Zero)
                     s.TransformBatch(created.Select(s.Document.TryGetObject).OfType<ScenePlacement>().ToDictionary(o => o.Id, o => o.Transform with { Position = o.Transform.Position + offset }));
                 s.SelectMany(created);

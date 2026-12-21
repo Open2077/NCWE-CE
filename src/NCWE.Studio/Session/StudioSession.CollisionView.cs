@@ -29,6 +29,9 @@ internal sealed partial class StudioSession
     public bool DimWorld { get; set; } = true;
     public bool ShowGameCollision { get; set; } = true;
     public bool ShowProjectCollision { get; set; } = true;
+    // The Scene layer inspector's checkboxes: copying and duplicating carry the attached project collisions.
+    public bool CarryCollisionsOnCopy { get; set; }
+    public bool CarryCollisionsOnDuplicate { get; set; }
     // Filters (the colour legends' checkboxes): collision presets and occluder types not drawn
     // nor picked. Change LayerDisplayVersion after editing them.
     public HashSet<string> HiddenCollisionPresets { get; } = new(StringComparer.Ordinal);

@@ -1619,6 +1619,20 @@
                                 </Grid>
                             </StackPanel>
 
+                            <!-- Scene layer: how copying and duplicating treat the attached collisions -->
+                            <StackPanel x:Name="ScenePanel" Visibility="Collapsed">
+                                <local:PanelSection Header="Scene layer" Key="SceneView">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Style="{StaticResource HintStyle}" TextWrapping="Wrap"
+                                                   Text="Applies on this layer: copying and duplicating a mesh can carry the collisions bound to it — attached project collisions and the game collision sitting at its place." />
+                                        <CheckBox x:Name="SceneCarryCopyBox" Content="Carry attached collisions for Copy-Paste" Click="OnSceneDisplay"
+                                                  ToolTipService.ToolTip="Ctrl+C saves the attached collisions with the selection; Ctrl+V pastes them linked to the pasted mesh" />
+                                        <CheckBox x:Name="SceneCarryDuplicateBox" Content="Carry attached collisions for Duplicate" Click="OnSceneDisplay"
+                                                  ToolTipService.ToolTip="Ctrl+D also duplicates the collisions attached to the mesh and links them to the copy" />
+                                    </StackPanel>
+                                </local:PanelSection>
+                            </StackPanel>
+
                             <!-- Collision and Occlusion layers: what is drawn, adding shapes, colours (as filters) -->
                             <StackPanel x:Name="LayerPanel" Visibility="Collapsed">
                                 <local:PanelSection x:Name="LayerSection" Header="Collision layer" Key="LayerView">

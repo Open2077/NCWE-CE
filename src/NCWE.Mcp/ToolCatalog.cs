@@ -347,7 +347,7 @@ internal sealed partial class ToolCatalog
             """{"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"position":@Vec,"offset":@Vec,"rotation":@Rot,"rotate_yaw":{"type":"number"},"scale":@Scl},"required":["id"]}},"ids":@Ids,"offset":@Vec,"rotate_yaw":{"type":"number"},"scale_factor":{"type":"number"},"pivot":@Vec,"snap_to_ground":{"type":"boolean"}}}""",
             Forward("api.transform"));
         Add("duplicate_objects", "Duplicate", "Copies objects (game or project) as new project objects, optionally offset.",
-            """{"type":"object","properties":{"ids":@Ids,"offset":@Vec},"required":["ids"]}""", Forward("api.duplicate"));
+            """{"type":"object","properties":{"ids":@Ids,"offset":@Vec,"carry_attached":{"type":"boolean","description":"Also duplicate the collisions bound to these objects — attached project collisions and game actors at their transform — and link the copies to them (default: the Scene layer's Carry-attached-collisions-for-Duplicate checkbox, on the Scene layer only)"}},"required":["ids"]}""", Forward("api.duplicate"));
         Add("list_deleted", "Deleted game objects", "List game objects hidden by project deletions, including unloaded sectors. Filter by part of a sector path or hash, node type or name. Returns up to limit (default 200, maximum 2000) and the total matching count.",
             """{"type":"object","properties":{"sector":{"type":"string"},"type":{"type":"string"},"name":{"type":"string"},"limit":{"type":"integer"}}}""",
             Forward("api.deleted"), readOnly: true, idempotent: true);

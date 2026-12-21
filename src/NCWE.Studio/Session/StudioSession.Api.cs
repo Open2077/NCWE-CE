@@ -192,11 +192,14 @@ internal sealed partial class StudioSession
         return true;
     }
 
-    public IReadOnlyList<string>? DuplicateBatch(IEnumerable<string> ids)
+    // carryAttached: null follows the Scene layer's "carry attached collisions" checkbox (Scene layer only);
+    // an explicit value wins regardless of the layer.
+    public IReadOnlyList<string>? DuplicateBatch(IEnumerable<string> ids, bool? carryAttached = null)
     {
         IReadOnlyList<string> created = [];
         var targets = ids.Distinct().ToArray();
-        return targets.Length != 0 && Apply(() => created = Document.DuplicateMany(targets)) ? created : null;
+        bool carry = carryAttached ?? (Layer == EditLayer.Scene && CarryCollisionsOnDuplicate);
+        return targets.Length != 0 && Apply(() => created = Document.DuplicateMany(targets, carry)) ? created : null;
     }
 
     public bool ApplyDocument(Action action) => Apply(action);
@@ -228,9 +231,14 @@ internal sealed partial class StudioSession
         public ulong CookedSector { get; init; }
         public MeshOccluder? Occluder { get; init; }
         public ImmutableArray<SlotMaterial> Materials { get; init; } = [];
+        // A carried collision: the index of the item (its mesh) it is attached to; null is a standalone item.
+        public int? AttachTo { get; init; }
     }
 
-    public (Prefab Prefab, List<string> Skipped) CapturePrefab(IEnumerable<string> ids, string name, Vector3? pivot)
+    // With carryAttachedCollisions, the project collisions attached to the captured meshes come along,
+    // each linked to its mesh by item index; a selected collision whose mesh is selected too is carried
+    // by the mesh (never captured twice).
+    public (Prefab Prefab, List<string> Skipped) CapturePrefab(IEnumerable<string> ids, string name, Vector3? pivot, bool carryAttachedCollisions = false)
     {
         var items = ids.Distinct().Select(Document.TryGetObject).OfType<ScenePlacement>().Where(o => !o.Deleted).ToList();
         if (items.Count == 0) throw new InvalidOperationException("Nothing to capture: none of these objects is loaded.");
@@ -242,17 +250,35 @@ internal sealed partial class StudioSession
             catch (InvalidDataException) { return t with { Position = t.Position - at }; }
         }
         var result = new List<PrefabItem>(); var skipped = new List<string>();
+        var itemIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+        var selectedIds = new HashSet<string>(items.Select(o => o.Id), StringComparer.Ordinal);
+        // The shapes of a collision (project or game actor), disabled shapes off; null when it has none.
+        (ImmutableArray<CollisionShape> Shapes, ulong Cooked)? ShapesOf(ScenePlacement item)
+        {
+            var shapes = item.CollisionShapes;
+            if (item.Original is not null && Document.Project.Changes.Modified.GetValueOrDefault(item.Id)?.DisabledShapes is { IsDefaultOrEmpty: false } quiet)
+                shapes = shapes.Where((_, i) => !quiet.Contains(i)).ToImmutableArray();
+            if (shapes.IsDefaultOrEmpty) return null;
+            ulong cooked = item.AuthoredCollision?.CookedSector ?? item.Original?.Collision?.CookedSector ?? 0;
+            return (shapes, shapes.Any(s => s.IsMesh) ? cooked : 0);
+        }
+        // Carrying attached collisions: selected game actors bound to a selected mesh are carried by the mesh.
+        var carriedGameActors = new HashSet<string>(StringComparer.Ordinal);
+        if (carryAttachedCollisions)
+            foreach (var o in items)
+                if (!o.IsCollision)
+                    foreach (var actor in Document.CollisionOf(o.Id))
+                        if (selectedIds.Contains(actor)) carriedGameActors.Add(actor);
         foreach (var o in items)
         {
             var local = Local(o.Transform);
+            int before = result.Count;
             if (o.IsCollision)
             {
-                var shapes = o.CollisionShapes;
-                if (o.Original is not null && Document.Project.Changes.Modified.GetValueOrDefault(o.Id)?.DisabledShapes is { IsDefaultOrEmpty: false } off)
-                    shapes = shapes.Where((_, i) => !off.Contains(i)).ToImmutableArray();
-                ulong cooked = o.AuthoredCollision?.CookedSector ?? o.Original?.Collision?.CookedSector ?? 0;
-                if (shapes.IsDefaultOrEmpty) { skipped.Add(Loc.F("{0} (no shape)", o.Id)); continue; }
-                result.Add(new("collision", o.Name, local) { Shapes = shapes, CookedSector = shapes.Any(s => s.IsMesh) ? cooked : 0 });
+                // Carrying attached collisions: a selected collision whose mesh is selected too is carried by the mesh.
+                if (carryAttachedCollisions && (o.AuthoredCollision?.AttachedTo is { } owner && selectedIds.Contains(owner) || carriedGameActors.Contains(o.Id))) continue;
+                if (ShapesOf(o) is not { } shapeData) { skipped.Add(Loc.F("{0} (no shape)", o.Id)); continue; }
+                result.Add(new("collision", o.Name, local) { Shapes = shapeData.Shapes, CookedSector = shapeData.Cooked });
             }
             else if (o.ElementProperties is { } properties)
             {
@@ -264,7 +290,24 @@ internal sealed partial class StudioSession
             else if (o.Mesh is not null)
                 result.Add(new("mesh", o.Name, local) { Mesh = o.Mesh, Occluder = o.Added?.Occluder, Materials = o.Added?.Materials is { IsDefaultOrEmpty: false } worn ? worn : [] });
             else skipped.Add(o.Id + " (" + KindOf(o) + ")");
+            if (result.Count > before) itemIndex[o.Id] = result.Count - 1;
         }
+        // The collisions bound to the captured meshes come along, linked to their mesh by item index:
+        // project collisions attached to them, and the game actors sitting exactly at their transform.
+        if (carryAttachedCollisions)
+            foreach (var o in items)
+                if (itemIndex.ContainsKey(o.Id) && !o.IsCollision)
+                    foreach (string collisionId in Document.AttachedCollisions(o.Id).Concat(Document.CollisionOf(o.Id)))
+                    {
+                        if (itemIndex.ContainsKey(collisionId)) continue;
+                        if (Document.TryGetObject(collisionId) is not { } collision || collision.Deleted) continue;
+                        if (ShapesOf(collision) is not { } shapeData) continue;
+                        result.Add(new("collision", collision.Name, Local(collision.Transform))
+                        {
+                            Shapes = shapeData.Shapes, CookedSector = shapeData.Cooked, AttachTo = itemIndex[o.Id]
+                        });
+                        itemIndex[collisionId] = result.Count - 1;
+                    }
         if (result.Count == 0) throw new InvalidOperationException("Nothing in this selection can be part of a prefab.");
         var materials = result.SelectMany(i => i.Materials).Select(s => s.Material).Distinct(StringComparer.Ordinal)
             .Select(id => Document.Materials.GetValueOrDefault(id)).OfType<ProjectMaterial>().ToImmutableArray();
@@ -290,19 +333,31 @@ internal sealed partial class StudioSession
             used.Add(result);
             return result;
         }
+        // Created ids per prefab item (aligned with Items per place): carried collisions attach to the copy of their mesh.
+        var createdIds = new List<string?>();
         foreach (var at in places)
-        foreach (var item in prefab.Items)
         {
-            var t = at.Apply(item.Transform);
-            switch (item.Kind)
+            int placeStart = createdIds.Count;
+            foreach (var item in prefab.Items)
             {
-                case "mesh" when item.Mesh is { } mesh:
-                    objects.Add(new AuthoredPlacement(EditorDocument.NewObjectId(), item.Name, mesh, t) { Occluder = item.Occluder, Materials = Worn(item.Materials) }); break;
-                case "element" when item.Element is { } properties:
-                    elements.Add(new AuthoredElement(AuthoredElement.NewId(), Unique(item.Name, elementNames), properties, t)); break;
-                case "collision" when !item.Shapes.IsDefaultOrEmpty:
-                    collisions.Add(new AuthoredCollision(AuthoredCollision.NewId(), Unique(item.Name, collisionNames), t, item.Shapes) { CookedSector = item.CookedSector }); break;
-                default: throw new InvalidDataException("Unknown prefab item: " + item.Kind);
+                var t = at.Apply(item.Transform);
+                switch (item.Kind)
+                {
+                    case "mesh" when item.Mesh is { } mesh:
+                        objects.Add(new AuthoredPlacement(EditorDocument.NewObjectId(), item.Name, mesh, t) { Occluder = item.Occluder, Materials = Worn(item.Materials) });
+                        createdIds.Add(objects[^1].Id); break;
+                    case "element" when item.Element is { } properties:
+                        elements.Add(new AuthoredElement(AuthoredElement.NewId(), Unique(item.Name, elementNames), properties, t));
+                        createdIds.Add(elements[^1].Id); break;
+                    case "collision" when !item.Shapes.IsDefaultOrEmpty:
+                        collisions.Add(new AuthoredCollision(AuthoredCollision.NewId(), Unique(item.Name, collisionNames), t, item.Shapes)
+                        {
+                            CookedSector = item.CookedSector,
+                            AttachedTo = item.AttachTo is { } owner && owner >= 0 && placeStart + owner < createdIds.Count ? createdIds[placeStart + owner] : null
+                        });
+                        createdIds.Add(collisions[^1].Id); break;
+                    default: throw new InvalidDataException("Unknown prefab item: " + item.Kind);
+                }
             }
         }
         var placed = AddBatch(objects, elements, collisions, undoName, select, materials);
