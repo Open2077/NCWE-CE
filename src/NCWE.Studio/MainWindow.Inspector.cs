@@ -353,7 +353,8 @@ public sealed partial class MainWindow
     private void ShowCollisionSection(StudioSession s, ScenePlacement? selected)
     {
         bool relevant = selected is not null && !selected.Deleted && (selected.IsCollision || selected.Original?.OccluderNode == true
-            || selected.Element?.Properties.Kind is ElementKind.Occluder or ElementKind.Interior || selected.ElementProperties?.Kind == ElementKind.Zone || (s.Layer == StudioSession.EditLayer.Occlusion && selected.Occluder is not null)
+            || selected.Element?.Properties.Kind is ElementKind.Occluder or ElementKind.Interior || selected.ElementProperties?.Kind == ElementKind.Zone
+            || (s.Layer == StudioSession.EditLayer.Occlusion && (selected.Occluder is not null || selected.Added is not null))
             || (s.Layer == StudioSession.EditLayer.Scene && s.SelectedIds.Count == 1 && s.Document.CollisionOf(selected.Id).Count > 0));
         CollisionSection.Visibility = relevant ? Visibility.Visible : Visibility.Collapsed;
         if (!relevant) return;
