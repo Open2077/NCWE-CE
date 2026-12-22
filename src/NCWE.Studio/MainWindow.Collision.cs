@@ -251,7 +251,10 @@ public sealed partial class MainWindow
         if (selected.AuthoredCollision is { } project) ProjectCollisionInspector(s, project);
         else if (selected.Original is { IsCollisionActor: true } actor) GameCollisionInspector(s, selected, actor);
         else if (selected.Original?.OccluderNode == true || selected.Element?.Properties.Kind == ElementKind.Occluder) OccluderInspector(s, selected);
-        else if (s.Layer == StudioSession.EditLayer.Occlusion && selected.Occluder is { } occluder) MeshOcclusionInspector(s, selected, occluder);
+        else if (s.Layer == StudioSession.EditLayer.Occlusion && (selected.Occluder is { } occluder || selected.Added is not null))
+            // A project mesh with no stored occluder uses the engine default (Default: it occludes) —
+            // show the section so the implicit setting is visible and can be made explicit.
+            MeshOcclusionInspector(s, selected, selected.Occluder ?? new MeshOccluder("Default"), implicitDefault: selected.Occluder is null);
         if (s.Document.CollisionOf(selected.Id).Count is > 0 and var n && !selected.IsCollision)
             CollisionInspector.Children.Add(Caption(Loc.F("{0} game collision actor{1} sit at this mesh: moved and deleted with it. Switch to the Collision layer to edit {2}.", n, (n == 1 ? "" : "s"), (n == 1 ? Loc.T("it") : Loc.T("them")))));
     }
@@ -449,12 +452,14 @@ public sealed partial class MainWindow
         CollisionInspector.Children.Add(ActionButton("", Loc.T("Delete this occluder"), (_, _) => s.DeleteSelected()));
     }
 
-    private void MeshOcclusionInspector(StudioSession s, ScenePlacement selected, MeshOccluder occluder)
+    private void MeshOcclusionInspector(StudioSession s, ScenePlacement selected, MeshOccluder occluder, bool implicitDefault = false)
     {
         CollisionSelectionHeader.Text = Loc.T("Mesh occlusion");
         CollisionInspector.Children.Add(new TextBlock { Text = selected.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
         bool editable = selected.Added is not null || selected.Original?.Source.NodeType is "worldStaticMeshNode" or "worldCookedStaticMeshNode" or "worldMeshNode";
         if (!editable) { CollisionInspector.Children.Add(Caption(Loc.F("Occluder type {0} (this node family keeps its settings).", occluder.Type))); return; }
+        if (implicitDefault)
+            CollisionInspector.Children.Add(Caption(Loc.T("Project default: nothing is stored on this actor yet, the game falls back to Default (this mesh occludes what is behind it). Pick a type to store it on the actor.")));
         CollisionInspector.Children.Add(Caption(occluder.Type == "None" ? Loc.T("This mesh never hides what is behind it.") : Loc.T("This mesh hides what is behind it from the renderer. Set None if things vanish behind it in the game.")));
         CollisionInspector.Children.Add(OccluderControls(occluder.Type, occluder.AutohideScale, (type, scale) =>
         {
