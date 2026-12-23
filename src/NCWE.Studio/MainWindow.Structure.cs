@@ -31,6 +31,7 @@ public sealed partial class MainWindow
             StructureName.Text = now.Kind switch { StructureKind.Room => Loc.T("Room"), StructureKind.Wall => Loc.T("Wall"), _ => WallFitName(s, now.Ids[0]) };
             StructureHeight.Visibility = StructureHeightLabel.Visibility = StructureFinish.Visibility = opening ? Visibility.Collapsed : Visibility.Visible;
             StructureLook.Visibility = opening ? Visibility.Collapsed : Visibility.Visible; StructureExchange.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
+            StructureSplit.Visibility = now.Kind == StructureKind.Room ? Visibility.Visible : Visibility.Collapsed;
             StructureSelectRoom.Visibility = now.Kind == StructureKind.Room ? Visibility.Collapsed : Visibility.Visible;
         }
         double tall = Math.Round(now!.Top - now.Level, 2);
@@ -55,6 +56,15 @@ public sealed partial class MainWindow
     {
         if (_barUpdating || Session is not { Picked: not null } s || double.IsNaN(e.NewValue)) return;
         await s.SetStructureHeight((float)e.NewValue); _barFor = null;
+    }
+
+    private void OnStructureSplit(object sender, RoutedEventArgs e)
+    {
+        if (Session is not { Picked: { Room: { } room } } s || sender is not Button button) return;
+        if (room.Dividers.Count == 0) { s.ShowSplits(); return; }
+        var menu = new MenuFlyout(); var part = new MenuFlyoutItem { Text = Loc.T("Part it again…") }; var join = new MenuFlyoutItem { Text = Loc.T("Join it with what it was parted from") };
+        part.Click += (_, _) => s.ShowSplits(); join.Click += (_, _) => s.JoinRoom();
+        menu.Items.Add(join); menu.Items.Add(part); menu.ShowAt(button);
     }
 
     private void OnStructureRoom(object sender, RoutedEventArgs e)

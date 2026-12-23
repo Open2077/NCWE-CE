@@ -65,7 +65,8 @@ public static class WallPull
 
     // The plan for a pull of about `want` metres along the wall's face (negative: the other way): the
     // nearest distance that whole pieces can follow. Null: the wall is not there. Distance 0: held.
-    public static Plan? Pull(IReadOnlyList<Wall> walls, string id, float want, IReadOnlyList<IReadOnlyList<Size>> kits)
+    // floor: the walls of its floor (WallStack), those that stand on others too; null: those as low as it.
+    public static Plan? Pull(IReadOnlyList<Wall> walls, string id, float want, IReadOnlyList<IReadOnlyList<Size>> kits, IReadOnlySet<string>? floor = null)
     {
         if (walls.FirstOrDefault(w => w.Id == id) is not { Id: not null } pulled) return null;
         var t = Vector3.Transform(Vector3.UnitX, pulled.At.Rotation); t = Vector3.Normalize(t with { Z = 0 });
@@ -73,7 +74,7 @@ public static class WallPull
         var all = new List<Flat>();
         foreach (var w in walls)
         {
-            if (MathF.Abs(w.At.Position.Z - pulled.At.Position.Z) > .3f) continue;
+            if (floor is null ? MathF.Abs(w.At.Position.Z - pulled.At.Position.Z) > .3f : !floor.Contains(w.Id)) continue;
             var x = Vector3.Transform(Vector3.UnitX, w.At.Rotation); float along = Vector3.Dot(x, frame.T), across = Vector3.Dot(x, frame.N);
             if (MathF.Abs(along) < .9995f && MathF.Abs(across) < .9995f) continue;
             var a = frame.Of(w.At.Apply(w.Start, w.Back)); var b = frame.Of(w.At.Apply(w.Start + w.Length, w.Front));
@@ -95,7 +96,7 @@ public static class WallPull
         // The walls across, as runs of touching pieces, from the lowest y.
         var runs = new List<Run>();
         foreach (var f in across1.Where(f => f.Box.X0 <= right + Touch && f.Box.X1 >= left - Touch).OrderBy(f => f.Box.Y0))
-            if (runs.FirstOrDefault(r => r.Pieces[^1] is var last && last.Same == f.Same && last.Wall.Kit == f.Wall.Kit && MathF.Abs(last.Box.X0 - f.Box.X0) < .05f && MathF.Abs(last.Box.Y1 - f.Box.Y0) < Touch) is { } run) run.Pieces.Add(f);
+            if (runs.FirstOrDefault(r => r.Pieces[^1] is var last && last.Same == f.Same && last.Wall.Kit == f.Wall.Kit && MathF.Abs(last.Wall.At.Position.Z - f.Wall.At.Position.Z) < .03f && MathF.Abs(last.Box.X0 - f.Box.X0) < .05f && MathF.Abs(last.Box.Y1 - f.Box.Y0) < Touch) is { } run) run.Pieces.Add(f);
             else runs.Add(new([f]));
 
         Plan Make(float d, List<string> dropped, List<Piece> added) => new(d, frame, left, right, near, far, [.. side.Select(f => f.Wall.Id)], dropped, added);

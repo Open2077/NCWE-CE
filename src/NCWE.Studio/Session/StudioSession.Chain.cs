@@ -27,7 +27,7 @@ internal sealed partial class StudioSession
 
     // The walls near a place on a level, as plain segments along their backs, with who they are.
     private IEnumerable<(string Id, Vector3 From, Vector3 To)> Standing(Vector3 around, float level) =>
-        StandingWalls(around, level).Select(w => { var x = Vector3.Transform(Vector3.UnitX, w.At.Rotation); return (w.Id, w.At.Position + x * w.Start * w.At.Scale.X, w.At.Position + x * (w.Start + w.Length) * w.At.Scale.X); });
+        StandingWalls(around, level, stacked: false).Select(w => { var x = Vector3.Transform(Vector3.UnitX, w.At.Rotation); return (w.Id, w.At.Position + x * w.Start * w.At.Scale.X, w.At.Position + x * (w.Start + w.Length) * w.At.Scale.X); });
 
     // Where a line drawn from a corner meets a wall that stands, near the length wanted. Null: none there.
     private float? MeetsWall(Vector3 from, Vector3 along, float length)

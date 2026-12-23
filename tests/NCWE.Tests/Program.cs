@@ -12,6 +12,9 @@ static void Check(bool condition, string scenario)
     Console.WriteLine($"PASS {scenario}");
 }
 
+// Two parts that can run at the same time: "rooms" and "rest".
+if (args is ["rooms"]) { RoomFixTests.Run(Check); return; }
+
 var sector = new ResourceIdentity(0xabcd, @"base\sample.streamingsector", "sample");
 SourcePlacement Mesh(int n) => new(new(sector, n, n, -1, (ulong)n + 1, "worldMeshNode", 4, 0),
     $"Lamp {n}", new(42, @"base\lamp.mesh"), new(new(n, 0, 0), Quaternion.Identity, Vector3.One),
@@ -366,6 +369,8 @@ foreach (float turn in new[] { 0f, 30, 45, 200 })
     both.AddRange(next1); seen = RoomShape.Find(both, W(3, 2)); var beside = RoomShape.Find(both, W(7.5f, 2)); var between = seen is null || beside is null ? [] : beside.Walls.Where(id => room.Any(w => w.Id == id)).ToArray();
     Check(between.Length > 0 && seen!.Shared.Count == 0 && !seen.Walls.Concat(seen.Behind).Intersect(between).Any(), $"the wall behind a lining that another room has is that room's {of}: {between.Length} {seen?.Shared.Count}");
 }
+
+if (args is not ["rest"]) RoomFixTests.Run(Check);
 
 // A wall that gets another mesh keeps its opening, its collision and its id; a window gives its place to another.
 {

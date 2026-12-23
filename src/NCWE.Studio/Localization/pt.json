@@ -4891,5 +4891,20 @@
   "goes up {0} m": "sobe {0} m",
   "Place stairs": "Pôr escada",
   "Move the stairs": "Mover a escada",
-  "None of these pieces has the look “{0}”.": "Nenhuma destas peças tem a aparência “{0}”."
+  "None of these pieces has the look “{0}”.": "Nenhuma destas peças tem a aparência “{0}”.",
+  "Click a line on the floor: the room is parted there. Esc: cancel.": "Clique numa linha no chão: o cômodo é separado ali. Esc: cancelar.",
+  "This room has no inner corner to part it at.": "Este cômodo não tem quina interna por onde separar.",
+  "That line does not part the room: it must go from wall to wall.": "Essa linha não separa o cômodo: ela precisa ir de parede a parede.",
+  "The room is two now. Nothing was built: only the editor knows the line.": "O cômodo agora são dois. Nada foi construído: só o editor conhece a linha.",
+  "No line parts this room from another.": "Nenhuma linha separa este cômodo de outro.",
+  "Part a room": "Separar um cômodo",
+  "Join rooms": "Juntar cômodos",
+  "Part": "Separar",
+  "Part it again…": "Separar de novo…",
+  "Join it with what it was parted from": "Juntar com o cômodo de que foi separado",
+  "Part the room in two at an inner corner, as corridors that meet, or join it again; nothing is built": "Separa o cômodo em dois numa quina interna, como corredores que se encontram, ou junta de novo; nada é construído",
+  "{0} things around the room stayed where they were: {1}": "{0} coisas em volta do cômodo ficaram onde estavam: {1}",
+  "{0} pieces with a door or a window in them keep the old look, so that it stays open: {1}": "{0} peças com porta ou janela embutida ficam com a aparência antiga, para o vão continuar aberto: {1}",
+  "The walls cannot be that low: “{0}” would not fit.": "As paredes não podem ficar tão baixas: “{0}” não caberia.",
+  "No plain wall stands beside “{0}”: there is nothing to build on top of it with.": "Não há parede lisa ao lado de “{0}”: falta peça para completar em cima dela."
 }

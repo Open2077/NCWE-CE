@@ -21,6 +21,9 @@ internal sealed partial class StudioSession
         public required Vector3 From;           // the point taken hold of
         public required Vector3 Normal;
         public required List<WallPull.Wall> Walls;
+        // Those of its floor, with what stands on them; how high that floor is, and its walls.
+        public required HashSet<string> Floor;
+        public float Level, Top;
         public required List<IReadOnlyList<KitPiece>> Kits;
         public required List<WallPull.Tile> Tiles;
         public required List<IReadOnlyList<KitPiece>> TileKits;
@@ -154,7 +157,7 @@ internal sealed partial class StudioSession
                 if (KitFor(item.Mesh.Path) is { } own && !kitOf.TryGetValue(own, out kit)) { kitOf[own] = kit = kits.Count; kits.Add([.. WallsOf(own.Walls).Select(w => w.Piece)]); }
                 if (kit < 0) { kit = kits.Count; kits.Add([]); }
                 var box = MeshBox(item.Mesh)!.Value;
-                walls.Add(new(item.Id, item.Transform, wall.Length, wall.Start, box.Min.Y, box.Max.Y, kit, MathF.Abs(item.Transform.Scale.X - 1) > .002f || item.MeshEdit is { Ops.IsDefaultOrEmpty: false } || item.Template is not null || IsLocked(item.Id)));
+                walls.Add(new(item.Id, item.Transform, wall.Length, wall.Start, box.Min.Y, box.Max.Y, kit, MathF.Abs(item.Transform.Scale.X - 1) > .002f || item.MeshEdit is { Ops.IsDefaultOrEmpty: false } || item.Template is not null || IsLocked(item.Id), item.Transform.Position.Z + TallOf(item)));
             }
             else if (TileSize(item.Mesh.Path) is var (_, length, width) && MeshBox(item.Mesh) is { } tile && item.MeshEdit is not { Ops.IsDefaultOrEmpty: false } && !IsLocked(item.Id) && TileKitFor(item.Mesh.Path) is { Count: > 0 } set)
             {
@@ -162,7 +165,8 @@ internal sealed partial class StudioSession
                 if (MathF.Abs(tile.Size.X - length) < .1f && MathF.Abs(tile.Size.Y - width) < .1f) tiles.Add(new(item.Id, item.Transform, length, width, KitStart(tile.Min.X, length), KitStart(tile.Min.Y, width), kit));
             }
         }
-        _pull = new() { Id = id, From = from, Normal = Vector3.Transform(Vector3.UnitY, pulled.Transform.Rotation), Walls = walls, Kits = kits, Tiles = tiles, TileKits = tileKits };
+        var beneath = Beneath(pulled.Transform.Position); float level = WallStack.LevelOf(walls, id, beneath); var standing = WallStack.Standing(walls, level, beneath);
+        _pull = new() { Id = id, From = from, Floor = standing.Select(w => w.Id).ToHashSet(StringComparer.Ordinal), Level = level, Normal = Vector3.Transform(Vector3.UnitY, pulled.Transform.Rotation), Walls = walls, Kits = kits, Tiles = tiles, TileKits = tileKits };
         _nextPlan = 0; PlanPull(0);
         return true;
     }
@@ -184,8 +188,9 @@ internal sealed partial class StudioSession
         if (_pull is not { } pull) return;
         pull.Want = want;
         var sizes = pull.Kits.Select(k => WallsOf(k)).ToArray();
-        var plan = WallPull.Pull(pull.Walls, pull.Id, want, [.. sizes.Select(k => (IReadOnlyList<WallPull.Size>)[.. k.Select(s => new WallPull.Size(s.Wall.Length, s.Wall.Start))])]);
+        var plan = WallPull.Pull(pull.Walls, pull.Id, want, [.. sizes.Select(k => (IReadOnlyList<WallPull.Size>)[.. k.Select(s => new WallPull.Size(s.Wall.Length, s.Wall.Start))])], pull.Floor);
         if (plan is null) return;
+        pull.Top = pull.Walls.Where(w => plan.Side.Contains(w.Id)).Max(w => w.Top);
         if (pull.Plan is { } shown && shown.Distance == plan.Distance) { DescribePull(want); return; }
         pull.Plan = plan; pull.Dropped = [.. plan.Dropped]; pull.Pieces = [.. plan.Added.Select(p => (sizes[p.Kit][p.Size].Piece.Mesh, p.At, p.Like))]; pull.Moves = [];
         if (plan.Distance != 0)
@@ -201,7 +206,7 @@ internal sealed partial class StudioSession
 
     private void PullTiles(WallDrag pull, WallPull.Plan plan)
     {
-        float floor = pull.Walls.First(w => w.Id == pull.Id).At.Position.Z, top = floor + MeshBox(Document.Project.Changes.Added[pull.Id].Mesh)!.Value.Max.Z * Document.Project.Changes.Added[pull.Id].Transform.Scale.Z;
+        float floor = pull.Level, top = pull.Top;
         foreach (var level in pull.Tiles.GroupBy(t => MathF.Round(t.At.Position.Z * 20)))
         {
             float z = level.First().At.Position.Z;
@@ -246,7 +251,7 @@ internal sealed partial class StudioSession
     private List<string> InTheWay(WallDrag pull, WallPull.Plan plan)
     {
         var found = new List<string>(); if (plan.Distance == 0) return found;
-        float near = plan.Near + MathF.Min(plan.Distance, 0), far = plan.Far + MathF.Max(plan.Distance, 0), floor = pull.Walls.First(w => w.Id == pull.Id).At.Position.Z;
+        float near = plan.Near + MathF.Min(plan.Distance, 0), far = plan.Far + MathF.Max(plan.Distance, 0), floor = pull.Level;
         var built = pull.Walls.Select(w => w.Id).Concat(pull.Tiles.Select(t => t.Id)).ToHashSet(StringComparer.Ordinal);
         foreach (var item in Document.Project.Changes.Added.Values)
         {

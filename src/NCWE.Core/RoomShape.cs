@@ -25,6 +25,8 @@ public sealed class RoomShape
     public IReadOnlySet<string> Shared { get; private init; } = new HashSet<string>();
     // Walls right behind its own, which hide them: the wall a lining stands on, when no other room is seen from it.
     public IReadOnlyList<string> Behind { get; private init; } = [];
+    // The lines (RoomDivider) that part it from what lies beyond them.
+    public IReadOnlyList<string> Dividers { get; private init; } = [];
     public Vector2 Min { get; private init; }
     public Vector2 Max { get; private init; }
     // A place well inside, for finding the room again.
@@ -48,7 +50,7 @@ public sealed class RoomShape
         return i < 0 || j < 0 || i >= _width || j >= _depth ? Cell.Outside : _plan[j * _width + i];
     }
 
-    private readonly record struct Flat(string Id, Vector2 Center, Vector2 Along, Vector2 Across, float HalfLength, float HalfDepth, float Top)
+    private readonly record struct Flat(string Id, Vector2 Center, Vector2 Along, Vector2 Across, float HalfLength, float HalfDepth, float Bottom, float Top)
     {
         public Vector2 Nearest(Vector2 p) { var from = p - Center; return Center + Along * Math.Clamp(Vector2.Dot(from, Along), -HalfLength, HalfLength) + Across * Math.Clamp(Vector2.Dot(from, Across), -HalfDepth, HalfDepth); }
         // Whether the line between two points goes through it, and how far along (0 to 1).
@@ -76,13 +78,16 @@ public sealed class RoomShape
             along = Vector2.Normalize(along); var across = new Vector2(-along.Y, along.X);
             var scale = Vector3.Abs(w.At.Scale);
             var center = new Vector2(w.At.Position.X, w.At.Position.Y) + along * (w.Start + w.Length / 2) * scale.X + across * (w.Back + w.Front) / 2 * scale.Y;
-            flat.Add(new(w.Id, center, along, across, w.Length / 2 * scale.X, MathF.Max(.03f, (w.Front - w.Back) / 2 * scale.Y), w.Top));
+            flat.Add(new(w.Id, center, along, across, w.Length / 2 * scale.X, MathF.Max(.03f, (w.Front - w.Back) / 2 * scale.Y), w.At.Position.Z, w.Top));
         }
         return flat;
     }
 
-    // Null: the point is in a wall, or the walls around it do not close (Leaks says where).
-    public static RoomShape? Find(IReadOnlyList<WallPull.Wall> walls, Vector3 at)
+    private static IEnumerable<RoomDivider> OnFloor(IReadOnlyCollection<RoomDivider>? dividers, Vector3 at) => dividers?.Where(d => MathF.Abs(d.Level - at.Z) < 1.5f) ?? [];
+
+    // Null: the point is in a wall, or the walls around it do not close (Leaks says where). dividers: those of the
+    // project; the ones on another floor than the point's are passed over.
+    public static RoomShape? Find(IReadOnlyList<WallPull.Wall> walls, Vector3 at, IReadOnlyCollection<RoomDivider>? dividers = null)
     {
         var flat = Flatten(walls);
         if (flat.Count == 0) return null;
@@ -103,6 +108,22 @@ public sealed class RoomShape
             }
         }
         foreach (var f in flat) Each(f, Seam, Face, (cell, _) => plan[cell] = Cell.Wall);
+        // A line parts what is on its two sides; its own cells go to the side they are on.
+        var lines = OnFloor(dividers, at).Where(d => Reached(d) is not null).Select(d => (d.Id, Line: Line(Reached(d)!), On: new List<(int Cell, int Side)>())).ToArray(); var parted = new Dictionary<int, int>();
+        foreach (var (_, line, on) in lines) Each(line, Seam, 0, (cell, where) => { if (plan[cell] == Cell.Free) { plan[cell] = Cell.Wall; int beyond = Next(line, cell, where); on.Add((cell, beyond)); parted[cell] = beyond; } });
+        // From its middle to the walls on both sides, wherever they were pulled to since. Null: a wall is over it.
+        RoomDivider? Reached(RoomDivider d)
+        {
+            var middle = (d.A + d.B) / 2; var way = Vector2.Normalize(d.B - d.A); float half = Vector2.Distance(d.A, d.B) / 2;
+            bool Wall(Vector2 p) { int i = (int)MathF.Floor((p.X - low.X) / Step), j = (int)MathF.Floor((p.Y - low.Y) / Step); return i >= 0 && j >= 0 && i < width && j < depth && plan[j * width + i] == Cell.Wall; }
+            Vector2 To(Vector2 dir) { for (float t = 0; t < half + 3; t += Step / 2) if (Wall(middle + dir * t)) return middle + dir * t; return middle + dir * half; }
+            return Wall(middle) ? null : d with { A = To(-way), B = To(way) };
+        }
+        int Next(Flat line, int cell, Vector2 where)
+        {
+            var p = Middle(cell % width, cell / width) + line.Across * (where.Y >= 0 ? .2f : -.2f); int i = (int)MathF.Floor((p.X - low.X) / Step), j = (int)MathF.Floor((p.Y - low.Y) / Step);
+            return i < 0 || j < 0 || i >= width || j >= depth ? cell : j * width + i;
+        }
         var open = new Stack<int>();
         void Fill(int from, Cell with)
         {
@@ -118,8 +139,17 @@ public sealed class RoomShape
         for (int i = 0; i < width; i++) { Fill(i, Cell.Outside); Fill((depth - 1) * width + i, Cell.Outside); }
         for (int j = 0; j < depth; j++) { Fill(j * width, Cell.Outside); Fill(j * width + width - 1, Cell.Outside); }
         int a = (int)MathF.Floor((at.X - low.X) / Step), b = (int)MathF.Floor((at.Y - low.Y) / Step);
-        if (a < 0 || b < 0 || a >= width || b >= depth || plan[b * width + a] != Cell.Free) return null;
-        Fill(b * width + a, Cell.Room);
+        if (a < 0 || b < 0 || a >= width || b >= depth) return null;
+        int first = b * width + a; if (parted.TryGetValue(first, out int side)) first = side;
+        if (plan[first] != Cell.Free) return null;
+        Fill(first, Cell.Room);
+        var touched = new List<string>();
+        foreach (var (id, _, on) in lines)
+        {
+            var mine = on.Where(c => plan[c.Side] == Cell.Room).ToArray(); if (mine.Length == 0) continue;
+            foreach (var (cell, _) in mine) plan[cell] = Cell.Room;
+            touched.Add(id);
+        }
 
         // Beside each wall, short of its ends: whether this room is there, and whether another is. What stands
         // behind another wall, as the wall a lining is on, is not seen from there.
@@ -127,7 +157,7 @@ public sealed class RoomShape
         foreach (var f in flat)
         {
             var own = new HashSet<int>(); var others = new HashSet<int>(); var hidden = new HashSet<int>();
-            var before = flat.Where(g => g != f && MathF.Abs(Vector2.Dot(g.Along, f.Along)) > .97f && g.Top >= f.Top - .3f && Vector2.Distance(g.Nearest(f.Center), f.Center) < f.HalfLength + 1).ToArray();
+            var before = flat.Where(g => g != f && MathF.Abs(Vector2.Dot(g.Along, f.Along)) > .97f && g.Top >= f.Top - .3f && g.Bottom <= f.Bottom + .3f && Vector2.Distance(g.Nearest(f.Center), f.Center) < f.HalfLength + 1).ToArray();
             bool Seen(int cell, Vector2 where)
             {
                 var from = Middle(cell % width, cell / width); float gap = MathF.Abs(where.Y) - f.HalfDepth - .005f;
@@ -155,14 +185,40 @@ public sealed class RoomShape
         var middle = Vector2.Zero; foreach (int c in cells) middle += new Vector2(c % width, c / width); middle /= cells.Length;
         bool Clear(int c) { int i = c % width, j = c / width; for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) if (i + x < 0 || j + y < 0 || i + x >= width || j + y >= depth || plan[(j + y) * width + i + x] != Cell.Room) return false; return true; }
         int inside = cells.OrderBy(c => Vector2.DistanceSquared(new(c % width, c / width), middle)).Take(4000).FirstOrDefault(Clear, cells[0]);
-        return new(plan, width, depth, low) { Walls = sides, Shared = shared, Behind = behind, Min = low + min * Step - new Vector2(Face), Max = low + max * Step + new Vector2(Face), Inside = Middle(inside % width, inside / width), Area = cells.Length * Step * Step };
+        return new(plan, width, depth, low) { Walls = sides, Shared = shared, Behind = behind, Dividers = touched, Min = low + min * Step - new Vector2(Face), Max = low + max * Step + new Vector2(Face), Inside = Middle(inside % width, inside / width), Area = cells.Length * Step * Step };
     }
+
+    // A divider as thin as the plan lets it be and still hold.
+    private static Flat Line(RoomDivider d) { var along = Vector2.Normalize(d.B - d.A); return new("", (d.A + d.B) / 2, along, new(-along.Y, along.X), Vector2.Distance(d.A, d.B) / 2, Step * .75f, d.Level, d.Level); }
+
+    // Lines a room could be parted along: a wall that ends at an inner corner, carried on to the wall across.
+    public static IReadOnlyList<(Vector2 A, Vector2 B)> Splits(IReadOnlyList<WallPull.Wall> walls, RoomShape room)
+    {
+        var found = new List<(Vector2 A, Vector2 B)>(); bool In(Vector2 p) => room.At(p.X, p.Y) == Cell.Room;
+        foreach (var f in Flatten([.. walls.Where(w => room.Walls.Contains(w.Id))]))
+            foreach (float end in new[] { 1f, -1 }) foreach (float face in new[] { 1f, -1 })
+            {
+                // Along the face the room sees, on past the end of the wall, with the room all around there.
+                var way = f.Along * end; var corner = f.Center + way * f.HalfLength + f.Across * face * f.HalfDepth;
+                if (!In(corner - way * .3f + f.Across * face * .2f)) continue;
+                float from = 0; while (from < .6f && !In(corner + way * from)) from += Step / 2;
+                var past = corner + way * (from + .3f);
+                if (from >= .6f || !In(past) || !In(past + f.Across * .3f) || !In(past - f.Across * .3f)) continue;
+                float to = from; while (to < Longest && In(corner + way * to)) to += Step / 2;
+                if (to < .5f || to >= Longest) continue;
+                Vector2 a = corner - way * .1f, b = corner + way * (to + .1f), middle = (a + b) / 2;
+                if (!found.Any(l => Vector2.Distance((l.A + l.B) / 2, middle) < .35f && MathF.Abs(Vector2.Dot(Vector2.Normalize(l.B - l.A), way)) > .97f)) found.Add((a, b));
+            }
+        return found;
+    }
+    private const float Longest = 12;
 
     // --- Where it does not close ----------------------------------------------------------------------
 
     // A place where the walls around a point leave a way out: its middle, how wide it is (metres), and the
     // walls on its two sides.
     public readonly record struct Leak(Vector2 At, float Width, string? From, string? To);
+    private static string? Told(string? id) => id is { Length: > 0 } ? id : null;
 
     // InWall: the wall the point stands in. Leaks: the ways out, the widest first; none when the point is
     // in no building at all, or the room closes.
@@ -170,9 +226,9 @@ public sealed class RoomShape
 
     private const int MostLeaks = 4;
 
-    public static Open Leaks(IReadOnlyList<WallPull.Wall> walls, Vector3 at)
+    public static Open Leaks(IReadOnlyList<WallPull.Wall> walls, Vector3 at, IReadOnlyCollection<RoomDivider>? dividers = null)
     {
-        var flat = Flatten(walls); var point = new Vector2(at.X, at.Y); var leaks = new List<Leak>();
+        var flat = Flatten(walls); flat.AddRange(OnFloor(dividers, at).Select(Line)); var point = new Vector2(at.X, at.Y); var leaks = new List<Leak>();
         if (flat.Count == 0) return new(null, leaks);
         // The very cells of Find, with more of the outside around them: what is open there is open here.
         const int cap = 25;
@@ -200,7 +256,7 @@ public sealed class RoomShape
             if (i > 0) yield return c - 1; if (i < width - 1) yield return c + 1; if (j > 0) yield return c - width; if (j < depth - 1) yield return c + width;
         }
         int start = b * width + a;
-        if (clear[start] <= 0) return new(flat.MinBy(f => Vector2.DistanceSquared(f.Nearest(point), point)).Id, leaks);
+        if (clear[start] <= 0) return new(Told(flat.MinBy(f => Vector2.DistanceSquared(f.Nearest(point), point)).Id), leaks);
         // From the middle of the room, not from beside a wall.
         while (Around(start).MaxBy(c => clear[c]) is var next && clear[next] > clear[start]) start = next;
 
@@ -250,8 +306,8 @@ public sealed class RoomShape
         {
             var near = flat.Select(f => (f.Id, At: f.Nearest(p))).OrderBy(f => Vector2.DistanceSquared(f.At, p)).ToArray(); var one = near[0]; var side = Vector2.Normalize(one.At - p);
             foreach (var other in near.Skip(1))
-                if (Vector2.Dot(Vector2.Normalize(other.At - p), side) < -.5f) return new((one.At + other.At) / 2, Vector2.Distance(one.At, other.At), one.Id, other.Id);
-            return new(p, Vector2.Distance(one.At, p) * 2, one.Id, null);
+                if (Vector2.Dot(Vector2.Normalize(other.At - p), side) < -.5f) return new((one.At + other.At) / 2, Vector2.Distance(one.At, other.At), Told(one.Id), Told(other.Id));
+            return new(p, Vector2.Distance(one.At, p) * 2, Told(one.Id), null);
         }
 
         // As wide as the room itself: the widest angle with no wall in it.
@@ -274,7 +330,7 @@ public sealed class RoomShape
             if (from < 0) return null;
             int to = 1; while (hits[(from + to) % rays] is null) to++;
             var (left, right) = (hits[from]!.Value, hits[(from + to) % rays]!.Value);
-            return new((left.At + right.At) / 2, widest, left.Id, right.Id);
+            return new((left.At + right.At) / 2, widest, Told(left.Id), Told(right.Id));
         }
     }
 }

@@ -19,11 +19,11 @@ public static class WallRefit
     // The plane a room's corners are laid on: the wall's back, or its origin when that is within it.
     private static float Base(float back, float front) => back <= .05f && front >= -.05f ? 0 : back;
 
-    // heights: what each wall is stretched by (its new pieces' own Z scale).
-    public static Result Walls(IReadOnlyList<WallPull.Wall> walls, IReadOnlyList<WallPull.Wall> sizes, float stretch)
+    // stretch: the new pieces' own Z scale. kept: walls left as they are (WallModule); those beside them end there.
+    public static Result Walls(IReadOnlyList<WallPull.Wall> walls, IReadOnlyList<WallPull.Wall> sizes, float stretch, IReadOnlySet<string>? kept = null)
     {
         var result = new Result([], [], []);
-        foreach (var run in Runs(walls))
+        foreach (var run in Runs(kept is null ? walls : [.. walls.Where(w => !kept.Contains(w.Id))]))
         {
             // A thinned or thickened wall stays as thick as it is, whatever the new pieces are.
             var first = run[0]; float Thick(int size) => MathF.Abs(first.At.Scale.Y - 1) < .002f || sizes[size].Front - sizes[size].Back < .001f ? 1 : first.At.Scale.Y * (first.Front - first.Back) / (sizes[size].Front - sizes[size].Back);

@@ -4,7 +4,8 @@ using NCWE.Core.MeshEditing;
 namespace NCWE.Core;
 
 // Another mesh for an object that stays: Box is the new mesh's own (game axes), for the collision that follows it.
-public sealed record MeshSwap(MeshReference Mesh, PlacementTransform At, Bounds3 Box);
+// TopCut: where the piece is cut off at the top, in its own height (its mesh's axes); infinity: nowhere. Null: as it was.
+public sealed record MeshSwap(MeshReference Mesh, PlacementTransform At, Bounds3 Box, float? TopCut = null);
 
 public sealed partial class EditorDocument
 {
@@ -12,7 +13,8 @@ public sealed partial class EditorDocument
     // pulled, WallPull). A new object goes to the folder and wears the tag of the one it is `Like`;
     // what goes takes its attached collision along. Returns the new objects.
     public IReadOnlyList<string> Reshape(IReadOnlyDictionary<string, PlacementTransform> moves, IReadOnlyCollection<string> dropped, IReadOnlyCollection<(AuthoredPlacement Item, string Like)> added,
-        IReadOnlyCollection<AuthoredCollision> collisions, string name, IReadOnlyDictionary<string, MeshSwap>? swaps = null)
+        IReadOnlyCollection<AuthoredCollision> collisions, string name, IReadOnlyDictionary<string, MeshSwap>? swaps = null,
+        IReadOnlyCollection<AuthoredCollision>? shaped = null, IReadOnlyCollection<RoomDivider>? dividers = null)
     {
         var changes = Project.Changes; var gone = dropped.ToHashSet(StringComparer.Ordinal);
         foreach (var (id, transform) in WithLinked(moves))
@@ -21,6 +23,9 @@ public sealed partial class EditorDocument
             if (item.Transform != validated) changes = WithTransform(changes, item, validated);
         }
         foreach (var (id, swap) in swaps ?? new Dictionary<string, MeshSwap>()) changes = WithSwap(changes, id, swap);
+        // Collisions of another shape, and lines that part rooms, new or somewhere else.
+        foreach (var collision in shaped ?? []) if (changes.Collisions.ContainsKey(collision.Id)) changes = changes with { Collisions = changes.Collisions.SetItem(collision.Id, collision.Validated()) };
+        foreach (var divider in dividers ?? []) changes = changes with { RoomDividers = (changes.RoomDividers ?? System.Collections.Immutable.ImmutableDictionary<string, RoomDivider>.Empty).SetItem(divider.Id, divider.Validated()) };
         foreach (string id in gone)
         {
             if (!changes.Added.ContainsKey(id)) throw new InvalidOperationException("Only a mesh of the project can be replaced.");
@@ -40,6 +45,8 @@ public sealed partial class EditorDocument
                 if (outliner.Entries.GetValueOrDefault(like) is { } beside) outliner = outliner.Update([collision.Id], _ => beside with { Label = null });
             }
         }
+        // Those that follow nothing: copies of loose ones.
+        foreach (var collision in collisions.Where(c => c.AttachedTo is null)) changes = changes with { Collisions = changes.Collisions.Add(collision.Id, collision.Validated()) };
         if (outliner != (changes.Outliner ?? ProjectOutliner.Empty)) changes = changes with { Outliner = outliner };
         if (changes != Project.Changes) Execute(name, changes);
         return [.. added.Select(a => a.Item.Id)];
@@ -60,6 +67,15 @@ public sealed partial class EditorDocument
                 : OpeningLink.Of("", item.Transform, cut, item.Transform).Cut(item.Transform, at, cut.Jambs) with { Link = null })] };
         }
         if (edit is not null && other) edit = edit with { Source = swap.Mesh, SourceFingerprint = null };
+        if (swap.TopCut is { } end)
+        {
+            var ops = edit is { Ops.IsDefaultOrEmpty: false } ? edit.Ops : [];
+            for (int i = ops.Length - 1; i >= 0; i--)
+                if (WallHeight.IsTopCut(ops[i], swap.Box)) ops = !Pinned(ops, i) ? ops.RemoveAt(i) : throw new InvalidOperationException("A wall whose mesh was edited by hand cannot get another height.");
+            if (end < swap.Box.Max.Z - .001f) ops = ops.Add(WallHeight.TopCut(swap.Box, end));
+            edit = ops.IsEmpty ? null : (edit ?? new MeshEditDefinition(id, item.Name, swap.Mesh)) with { Ops = ops };
+            if (edit is not null) MeshEdits.Validate(edit, swap.Mesh);
+        }
         string plain = item.Mesh.Path[(item.Mesh.Path.LastIndexOf('\\') + 1)..], named = swap.Mesh.Path[(swap.Mesh.Path.LastIndexOf('\\') + 1)..];
         static string Stem(string file) => file.EndsWith(".mesh", StringComparison.OrdinalIgnoreCase) ? file[..^5] : file;
         // Project materials are for the slots of the mesh it had, and so is a destructible prop's behaviour.

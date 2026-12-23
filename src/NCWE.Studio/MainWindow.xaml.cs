@@ -487,6 +487,7 @@ public sealed partial class MainWindow : Window
                 if (v.Session.StepBackChain()) { v.HoverNow(); break; }
                 if (v.Session.Pulling) { v.Session.CancelPull(); break; }
                 if (v.Session.PullArmed) { v.Session.SetPullArmed(false); break; }
+                if (v.Session.CancelSplits()) break;
                 if (v.Session.FloorArmed) { v.Session.SetFloorArmed(false); break; }
                 v.EndInteractions();
                 if (v.Tool == EditorTool.Place) SetTool(EditorTool.Select);

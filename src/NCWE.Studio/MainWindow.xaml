@@ -637,6 +637,9 @@
                             <Button Style="{StaticResource BarButtonStyle}" Click="OnStructureCopyFinish" ToolTipService.ToolTip="Copy the finish: the looks of its walls, floor and ceiling"><FontIcon Glyph="&#xEF3C;" FontSize="14" /></Button>
                             <Button x:Name="StructurePaste" Style="{StaticResource BarButtonStyle}" Click="OnStructurePaste" ToolTipService.ToolTip="Paste the finish copied before"><FontIcon Glyph="&#xE77F;" FontSize="14" /></Button>
                         </StackPanel>
+                        <Button x:Name="StructureSplit" Style="{StaticResource BarButtonStyle}" Click="OnStructureSplit" ToolTipService.ToolTip="Part the room in two at an inner corner, as corridors that meet, or join it again; nothing is built">
+                            <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE8C6;" FontSize="14" /><TextBlock Text="Part" /></StackPanel>
+                        </Button>
                         <Rectangle Width="1" Height="20" Fill="{StaticResource HairlineBrush}" Margin="4,0" VerticalAlignment="Center" />
                         <Button Style="{StaticResource BarButtonStyle}" Click="OnStructureKeep" ToolTipService.ToolTip="Keep it as a prefab, for this and other projects"><FontIcon Glyph="&#xE734;" FontSize="14" /></Button>
                         <Button Style="{StaticResource BarButtonStyle}" Click="OnStructureDelete" ToolTipService.ToolTip="Delete it; walls shared with another room stay  (Del)"><FontIcon Glyph="&#xE74D;" FontSize="12" /></Button>

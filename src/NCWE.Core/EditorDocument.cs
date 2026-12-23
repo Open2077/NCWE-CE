@@ -625,7 +625,8 @@ public sealed partial class EditorDocument
         if (after != Project.Changes) Execute(requested == 1 ? "Transform object" : $"Transform {requested} objects", after);
     }
 
-    public void DeleteMany(IEnumerable<string> ids)
+    // dividers: lines that part rooms, which go too.
+    public void DeleteMany(IEnumerable<string> ids, IReadOnlyCollection<string>? dividers = null)
     {
         var explicitIds = ids.Distinct().ToArray();
         var targets = WithLinked(explicitIds).ToList();
@@ -645,13 +646,14 @@ public sealed partial class EditorDocument
                 changes = changes with { Modified = changes.Modified.SetItem(item.Id, new(item.Original.Source, existing?.Transform, true) { DisabledShapes = existing?.DisabledShapes ?? [] }) };
             }
         }
+        if (dividers is { Count: > 0 }) changes = changes with { RoomDividers = RoomDivider.OrNone(RoomDividers.RemoveRange(dividers)) };
         Execute(explicitIds.Length == 1 ? "Delete object" : $"Delete {explicitIds.Length} objects", changes);
     }
 
     public void RestoreMany(IEnumerable<string> ids) => Undelete(ids);
 
-    // place: where each copy stands (as its original without it).
-    public IReadOnlyList<string> DuplicateMany(IEnumerable<string> ids, Func<PlacementTransform, PlacementTransform>? place = null)
+    // place: where each copy stands (as its original without it). dividers: new lines that part the copies' room.
+    public IReadOnlyList<string> DuplicateMany(IEnumerable<string> ids, Func<PlacementTransform, PlacementTransform>? place = null, IReadOnlyCollection<RoomDivider>? dividers = null)
     {
         var items = ids.Distinct().Select(RequireEditable).ToArray();
         var added = Project.Changes.Added; var elements = Project.Changes.Elements; var collisions = Project.Changes.Collisions; var created = new List<string>();
@@ -714,7 +716,8 @@ public sealed partial class EditorDocument
                     ObjectLinks = nif.ObjectLinks.ToImmutableDictionary(p => p.Key, p => copies.GetValueOrDefault(p.Value, p.Value)) } };
                 elements = elements.SetItem(id, element with { Properties = properties });
             }
-        if (created.Count != 0) Execute(created.Count == 1 ? "Duplicate" : $"Duplicate {created.Count} objects", Project.Changes with { Added = added, Elements = elements, Collisions = collisions, Outliner = outliner });
+        if (created.Count != 0) Execute(created.Count == 1 ? "Duplicate" : $"Duplicate {created.Count} objects", Project.Changes with { Added = added, Elements = elements, Collisions = collisions, Outliner = outliner,
+            RoomDividers = dividers is { Count: > 0 } ? RoomDividers.AddRange(dividers.Select(d => KeyValuePair.Create(d.Id, d.Validated()))) : Project.Changes.RoomDividers });
         return created;
     }
 
@@ -1263,6 +1266,7 @@ public sealed partial class EditorDocument
             catch (Exception ex) when (ex is FormatException or EndOfStreamException or InvalidDataException) { throw new InvalidDataException("A terrain cell's data is unreadable: " + ex.Message, ex); }
             if (edit.Cell.ToString() != key) throw new InvalidDataException("A terrain cell's data belongs to another cell.");
         }
+        ValidateRoomDividers(project);
         ValidateMaterials(project);
         ValidateNavigation(project);
         NodeReferences.ValidateProject(project);

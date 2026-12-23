@@ -71,10 +71,19 @@ internal sealed partial class Automation
                 if (!ok) throw new ArgumentException("No room or wall there: the walls around the point must close (their loose ends within 0.2 m) and be pieces of a building kit, placed in the project; the meshes must be loaded (wait_for_streaming).");
                 if (act != "info" && s.Picked is null) throw new ArgumentException("Give at (a point on the room's floor), wall or opening first.");
                 MeshReference Look(string key) { string path = Str(c, key) ?? throw new ArgumentException($"{key}: the path of a mesh of the look (build_catalog lists them)"); return s.Resource(path) is { } mesh ? new(mesh.Hash, mesh.Path, Str(c, "colour") ?? "default") : throw new ArgumentException($"{key}: not in the game's archives."); }
+                // What stays where it is when the room goes is told of the room as it was.
+                var before = act is "move" or "turn" or "duplicate" or "delete" ? s.Picked?.Left : null;
                 switch (act)
                 {
                     case "info": break;
                     case "room": ok = s.RoomOf(s.Picked!); break;
+                    case "split":
+                        if (s.Picked is not { Kind: StructureKind.Room } whole) throw new ArgumentException("split: take a room first (at)");
+                        if (OptV3(c, "from") is { } from && OptV3(c, "to") is { } to) { ok = s.SplitRoom(new(from.X, from.Y), new(to.X, to.Y)); break; }
+                        var lines = s.SplitsOf(whole); int line = (int)(OptFloat(c, "line") ?? 0);
+                        if (line < 0 || line >= lines.Count) throw new ArgumentException(lines.Count == 0 ? "This room has no inner corner to part it at: give from and to, two points from wall to wall." : $"line: 0 to {lines.Count - 1}, of the splits returned by info");
+                        ok = s.SplitRoom(lines[line].A, lines[line].B); break;
+                    case "join": ok = s.JoinRoom(); break;
                     case "turn": s.TurnStructure(OptFloat(c, "degrees") ?? 90); break;
                     case "duplicate": ok = s.DuplicateStructure(); break;
                     case "delete": s.DeleteStructure(); break;
@@ -90,11 +99,13 @@ internal sealed partial class Automation
                     case "exchange":
                         string opened = s.Picked is { Kind: StructureKind.Opening } door ? door.Ids[0] : throw new ArgumentException("opening: the id of a door or window in a wall");
                         ok = await _window.Exchange(opened, Str(c, "mesh") ?? throw new ArgumentException("mesh: the path of the new door or window (.mesh or .ent)"), Str(c, "colour") ?? ""); break;
-                    default: throw new ArgumentException("action: info, room, turn, move, duplicate, delete, height, look, colour, copy_finish, paste_finish or exchange");
+                    default: throw new ArgumentException("action: info, room, turn, move, duplicate, delete, height, look, colour, copy_finish, paste_finish, exchange, split or join");
                 }
                 await Task.Delay(120);
                 var now = s.Picked; var way = act == "exchange" && now is { Kind: StructureKind.Opening } ? s.ReportOpening(now.Ids[0]) : null;
-                return new { ok = ok && s.Error.Length == 0, error = s.Error, status = s.Status, still_closed = way is null ? null : StillClosed(way), kind = now?.Kind.ToString().ToLowerInvariant(), ids = now?.Ids, walls = now?.Walls, shared = now?.Room?.Shared, behind = now?.Room?.Behind, left_out = now?.LeftOut.Select(p => new { id = p.Id, name = p.Name, why = p.Why }), tiles = now?.Tiles, sides = now?.Sides.Count,
+                var left = before ?? now?.Left; var kept = act is "look" or "paste_finish" && s.KeptLook.Count > 0 ? s.KeptLook : null;
+                return new { ok = ok && s.Error.Length == 0, error = s.Error, status = s.Status, kept_look = kept?.Select(k => new { id = k.Id, name = k.Name }), along = now?.Along, left_behind = left?.Select(l => new { id = l.Id, name = l.Name, why = l.Why }),
+                    splits = now?.Room is null ? null : s.SplitsOf(now).Select(l => new { from = new[] { l.A.X, l.A.Y }, to = new[] { l.B.X, l.B.Y } }), dividers = now?.Room?.Dividers, still_closed = way is null ? null : StillClosed(way), kind = now?.Kind.ToString().ToLowerInvariant(), ids = now?.Ids, walls = now?.Walls, shared = now?.Room?.Shared, behind = now?.Room?.Behind, left_out = now?.LeftOut.Select(p => new { id = p.Id, name = p.Name, why = p.Why }), tiles = now?.Tiles, sides = now?.Sides.Count,
                     floor_z = now?.Level, height = now is null ? (float?)null : MathF.Round(now.Top - now.Level, 2), area = now?.Room is { } r ? MathF.Round(r.Area, 1) : (float?)null, inside = now?.Room is { } i ? new[] { i.Inside.X, i.Inside.Y } : null };
             }
             case "api.construction":
