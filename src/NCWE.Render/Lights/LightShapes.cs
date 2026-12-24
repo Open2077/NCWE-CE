@@ -1,28 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The game lights' shape and falloff (plan B3).
-// Studio lights every pixel from the light's centre with window x 1 / (d^2 + 1): a point of fixed
-// 1 m softness, whatever the light's type, area shape, source radius or attenuation law. For each
-// preview light, UploadPreviewLights stamps here what its game node says, in the
-// order of the uploaded lights (t127, LightShapes[i] beside PreviewLights[i]):
-// - a.xyz: half the capsule's axis, camera-space, for an area light (LT_Area) of shape
-//   ALS_Capsule: capsuleLength along the node's local X (hypothesis: the axis the Blender add-on
-//   lays a capsule along, importers/entity/handlers/lights.py; no source gives the engine's).
-//   The shading takes the vector to the nearest point of that segment instead of the centre.
-// - a.w: sourceRadius; the falloff becomes window x 1 / (d^2 + r^2), r at least 5 cm, and for an area
-//   light (LT_Area) with clampAttenuation at least LightMinRadius. Most game lights carry a source radius
-//   of a few centimetres, so a lamp beside a wall or a sign burns it white within a metre; the game clamps
-//   the attenuation of those that set the flag and shows no such burn. Fitted on two game captures, so a
-//   calibration, not the game's formula: 2 m matches the City Hall seal at midnight (six clamped 1 m area
-//   capsules of 3 000 to 5 000 lumens), and any floor on the other lights, even 3 % of their reach,
-//   flattens the Arasaka jungle's lit bushes (view_settings effects.light_min_radius, 0.05 to 4 m).
-// - b.x: 1 for LA_Linear, whose falloff is the window alone (the RED wiki: it drops "according to
-//   the set radius", without inverse square); b.y: sceneSpecularScale / 100; b.z: 1 when set;
-//   b.w: sceneDiffuse.
-// A light without a game node (project, effect) has b.z = 0 and keeps Studio's shading. The light
-// grid (LightGrid.cs) widens a capsule's sphere by its half-length. Spot softness, IES
-// profiles and rectangles (areaRectSideA/B) are not drawn yet.
+// What each lamp's node says of its shape and its falloff, for the shading (LampFunctions.cs): UploadPreviewLights stamps it in the
+// order of the uploaded lights (t127, LightShapes[i] beside PreviewLights[i]).
+// - a.xyz: half the capsule's axis, camera-space: capsuleLength along the node's local X, for an area light of shape ALS_Capsule.
+//   a.w: sourceRadius.
+// - b.x: 1 for LA_Linear; b.y: sceneSpecularScale / 100; b.z: 1 for a light with a node, 2 for an area light; b.w: sceneDiffuse.
+// - c.y: the falloff under twice this runs out to 0.
+// - d: the source's radius, the cone's softness, the bias of the surface's roughness, the most the falloff reaches (0: no limit).
+// A light without a node (effect) has b.z = 0 and keeps Studio's point falloff. The light grid (LightGrid.cs) widens a capsule's
+// sphere by its half-length. IES profiles are not drawn yet.
 // Switch: view_settings effects.light_shapes (default on).
-// - d.x: the source's own radius (AreaSpecular.cs).
 // - c.z, c.w: the light's flicker, stamped whatever the shapes switch:
 //   c.z flickerStrength (0 to 1), c.w floor(flickerPeriod in ms) + a phase in [0, 1) from the light's
 //   position, so lights flicker apart. The shading dims the light by a triangle wave, from 1 down to
@@ -63,12 +49,9 @@ public sealed partial class D3DRenderer
 
 		public Vector4 B;
 
-		// x: shadow softness, the filter radius in shadow-map texels (B4). y: 1 for a one-sided area
-		// light (LT_Area, areaTwoSided false): it emits on its front side only, with a cosine falloff
-		// about the light's forward axis (Studio's Direction, local +Y: hypothesis, the spots' axis).
+		// x: shadow softness, the filter radius in shadow-map texels (B4).
 		public Vector4 C;
 
-		// x: the source's physical radius (A.w may be raised by the clamp), for the area specular.
 		public Vector4 D;
 	}
 
@@ -87,58 +70,48 @@ public sealed partial class D3DRenderer
 
 	private int _capsules, _linearLights;
 
-	// Called for each preview light by UploadPreviewLights, i its index (absolute view space).
-	private void StampLightShape(int i, Vector3 absolute)
+	// Called for each preview light by UploadPreviewLights, i its index (absolute view space), once its colour is set.
+	private void StampLightShape(int i, in PreviewLight light)
 	{
-		LightNodeState.LightNode? found = LightNodeState.AtView(absolute);
-		Vector4 flicker = Flicker(found, absolute);
+		LightNodeState.LightNode? found = LightNodeState.AtView(light.Position);
+		Vector4 flicker = Flicker(found, light.Position);
 		if (!LightShapes || found is not { } node)
 		{
 			_lightShapes[i] = new LightShapeGpu { C = flicker };
 			return;
 		}
-		bool capsule = node.Type == "LT_Area" && node.AreaShape == "ALS_Capsule" && node.CapsuleLength > 0f;
+		bool area = node.Type == "LT_Area", capsule = area && node.AreaShape == "ALS_Capsule" && node.CapsuleLength > 0f;
 		bool linear = node.Attenuation == "LA_Linear";
 		_capsules += capsule ? 1 : 0;
 		_linearLights += linear ? 1 : 0;
+		float sum = light.Color.X + light.Color.Y + light.Color.Z;
 		_lightShapes[i] = new LightShapeGpu
 		{
-			D = new Vector4(node.SourceRadius, 0f, 0f, 0f),
-			A = new Vector4(capsule ? node.AxisView * (node.CapsuleLength * 0.5f) : Vector3.Zero, node.ClampAttenuation && node.Type == "LT_Area" ? MathF.Max(node.SourceRadius, LightMinRadius) : node.SourceRadius),
-			B = new Vector4(linear ? 1f : 0f, node.SceneSpecularScale / 100f, 1f, node.SceneDiffuse ? 1f : 0f),
-			C = new Vector4(ShadowSoftness ? SoftnessTexels(node.ShadowSoftnessMode) : 1.5f, node.Type == "LT_Area" && !node.AreaTwoSided ? 1f : 0f, flicker.Z, flicker.W),
+			A = new Vector4(capsule ? node.AxisView * (node.CapsuleLength * 0.5f) : Vector3.Zero, node.SourceRadius),
+			B = new Vector4(linear ? 1f : 0f, node.SceneSpecularScale / 100f, area ? 2f : 1f, node.SceneDiffuse ? 1f : 0f),
+			C = new Vector4(ShadowSoftness ? SoftnessTexels(node.ShadowSoftnessMode) : 1.5f, sum > 0f ? 0.01f * CandelaColour / sum : 0f, flicker.Z, flicker.W),
+			D = new Vector4(area ? node.SourceRadius : 0f, node.Softness, node.RoughnessBias / 127f, node.ClampAttenuation ? LampClamp : 0f),
 		};
 	}
 
-	// An area light (LT_Area) with spotCapsule set lights a cone, by its innerAngle and outerAngle, about its
-	// forward axis (local +Y, as Studio's spots and as the WolvenKit Blender add-on turns spot and area
-	// lights). Without the flag the angles are leftovers and the light lights every side: the City Hall
-	// seal's capsules carry 30/165 and 140/160 degrees with spotCapsule off, and coning them dimmed the
-	// Arasaka jungle's lit bushes, which the game shows lit. The angles read as full cone angles like
-	// Studio's (cos of angle x pi / 360). Called from UploadPreviewLights before the light's
-	// position becomes camera-relative.
-	// In the game render a clamped area light also takes AreaLightGain on its colour: at full strength the
-	// City Hall seal and canopy capsules (3 000 to 5 000 lumens) burned white beside the game's capture,
-	// while the same scale on every light dimmed the Arasaka jungle's lit bushes, lit by spots. Fitted on
-	// those two captures, so a calibration, not the game's lumen conversion for area lights.
+	// An area light with spotCapsule set lights a cone, by its innerAngle and outerAngle (full angles), about its local +Y; without
+	// the flag the angles are leftovers. A screen's stand-in (EmissiveLights) that shines from its front only is a cone of its whole
+	// half-space, by the cosine. Called from UploadPreviewLights before the light's position becomes camera-relative.
 	private static void AreaCone(ref PreviewLight light)
 	{
-		if (!LightShapes || LightNodeState.AtView(light.Position) is not { } node || node.Type != "LT_Area")
+		if (!LightShapes || LightNodeState.AtView(light.Position) is not { } node || node.Type != "LT_Area" || node.ForwardView == default)
 		{
 			return;
 		}
-		if (GameRender && node.ClampAttenuation)
-		{
-			light.Color *= AreaLightGain;
-		}
-		if (!node.SpotCapsule || node.OuterAngle >= 179f || node.ForwardView == default)
+		bool front = node is { Unit: LightNodeState.DirectUnit, AreaTwoSided: false };
+		if (!front && !node.SpotCapsule)
 		{
 			return;
 		}
 		light.Spot = 1f;
 		light.Direction = node.ForwardView;
-		light.CosOuter = MathF.Cos(node.OuterAngle * MathF.PI / 360f);
-		light.CosInner = MathF.Cos(MathF.Min(node.InnerAngle, node.OuterAngle) * MathF.PI / 360f);
+		light.CosOuter = front ? 0f : MathF.Cos(node.OuterAngle * MathF.PI / 360f);
+		light.CosInner = front ? 1f : MathF.Cos(MathF.Min(node.InnerAngle, node.OuterAngle) * MathF.PI / 360f);
 	}
 
 	// For view_settings: game lights that flicker, stamped last frame.

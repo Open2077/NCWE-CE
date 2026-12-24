@@ -376,9 +376,6 @@ public static partial class RenderMenu
 	{
 		new("sun_alpha_weight", 0, 1, 0.01, "", () => D3DRenderer.SunAlphaWeight, v => D3DRenderer.SunAlphaWeight = v),
 		new("night_sky_reflection", 0, 1, 0.01, "\u00D7", () => D3DRenderer.NightSkyReflection, v => D3DRenderer.NightSkyReflection = v),
-		new("area_light_gain", 0.05, 1, 0.01, "\u00D7", () => D3DRenderer.AreaLightGain, v => D3DRenderer.AreaLightGain = v),
-		new("light_min_radius", 0.05, 4, 0.05, "m", () => D3DRenderer.LightMinRadius, v => D3DRenderer.LightMinRadius = v),
-		new("fog_night_ambient", 0, 1, 0.01, "\u00D7", () => D3DRenderer.FogNightAmbient, v => D3DRenderer.FogNightAmbient = v),
 		new("grade_emissive", 0.02, 1, 0.01, "\u00D7", () => D3DRenderer.GradeEmissive, v => D3DRenderer.GradeEmissive = v),
 		new("particle_lamp_gain", 0, 1, 0.01, "\u00D7", () => D3DRenderer.ParticleLampGain, v => D3DRenderer.ParticleLampGain = v),
 		new("particle_night_ambient", 0.01, 1, 0.01, "\u00D7", () => D3DRenderer.ParticleNightAmbient, v => D3DRenderer.ParticleNightAmbient = v),
@@ -450,6 +447,7 @@ public static partial class RenderMenu
 		D3DRenderer.GlobalIlluminationLamps = _s.GiLamps;
 		D3DRenderer.ShadowMeshQuality = Math.Clamp(_s.ShadowMeshQuality, 0, D3DRenderer.ShadowMeshQualityNames.Length - 1);
 		D3DRenderer.ReflectionStrength = Math.Clamp(_s.ReflectionStrength, 0f, 2f);
+		D3DRenderer.ProbeAmbientLight = _s.ProbeAmbient;
 		Array.ForEach(Tunings, t => { if (_s.GameTuning.TryGetValue(t.Key, out float v)) t.Set(Math.Clamp(v, (float)t.Min, (float)t.Max)); });
 		// The game fog's setters do not redraw a still view by themselves.
 		D3DRenderer.Touch();
@@ -563,6 +561,8 @@ public static partial class RenderMenu
 		// The triangles of the sun's last map.
 		var shadowMeshState = new TextBlock { FontFamily = Font("MonoFont"), FontSize = 12, Foreground = Brush("TextSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
 		var probes = Switch();
+		var probeAmbient = Switch();
+		var probeAmbientState = new TextBlock { FontFamily = Font("MonoFont"), FontSize = 12, Foreground = Brush("TextSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
 		var probeState = new TextBlock { FontFamily = Font("MonoFont"), FontSize = 12, Foreground = Brush("TextSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
 		var reflectionStrength = SliderField(0, 2, 0.05, null, new NumberField(0, 2, 0.05, 2, "\u00D7"));
 		var tuneFields = Tunings.ToDictionary(t => t.Key, t => SliderField(t.Min, t.Max, t.Step, null, new NumberField(t.Min, t.Max, t.Step, 2, t.Unit)));
@@ -578,6 +578,7 @@ public static partial class RenderMenu
 		aoAreas.Toggled += (_, _) => Change("occlusion from the area", () => { _s.AoAreas = aoAreas.IsOn; ApplyEffects(); MarkCustom(); UpdateLabels(); });
 		shadowMesh.SelectionChanged += (_, _) => Change("shadow detail", () => { if (shadowMesh.SelectedItem is ComboBoxItem { Tag: int i }) { _s.ShadowMeshQuality = i; ApplyEffects(); MarkCustom(); UpdateLabels(); Where(); } });
 		probes.Toggled += (_, _) => Change("reflection probes", () => { _s.ReflectionProbes = probes.IsOn; ApplyEffects(); MarkCustom(); UpdateLabels(); Where(); });
+		probeAmbient.Toggled += (_, _) => Change("light from the probes", () => { _s.ProbeAmbient = probeAmbient.IsOn; ApplyEffects(); Where(); });
 		reflectionStrength.Box!.Changed = v => Change("reflection strength", () => { _s.ReflectionStrength = (float)v; ApplyEffects(); });
 		areaSpecular.Toggled += (_, _) => Change("area light reflections", () => { _s.AreaSpecular = areaSpecular.IsOn; ApplyEffects(); MarkCustom(); UpdateLabels(); });
 		roomEnvironment.Toggled += (_, _) => Change("room colour in reflections", () => { _s.RoomEnvironment = roomEnvironment.IsOn; ApplyEffects(); MarkCustom(); UpdateLabels(); });
@@ -665,8 +666,6 @@ public static partial class RenderMenu
 				L.T("The level of all the game's lights, a factor set against a capture of the game. The slider moves by powers of ten.")),
 			Tip(Row("\uEA3A", L.T("Game light shapes"), lightShapes, reset: R(L.T("Game light shapes"), () => $"{OnOff(Base().LightShapes)} ({BaseName()})", () => _s.LightShapes == Base().LightShapes, () => { _s.LightShapes = Base().LightShapes; MarkCustom(); ApplyEffects(); UpdateLabels(); })),
 				L.T("Capsule tubes, source radius and falloff law read from each game light. Off: Studio's point falloff.")),
-			TuneRow("area_light_gain", L.T("Area light strength"), L.T("The strength of the game's clamped area lights, fitted on captures of the game.")),
-			TuneRow("light_min_radius", L.T("Smallest light size"), L.T("The smallest source radius of a clamped area light: a smaller one lights the surfaces near it harder.")),
 			Tip(Row("\uF4A5", L.T("Area light reflections"), areaSpecular, reset: R(L.T("Area light reflections"), () => $"{OnOff(Base().AreaSpecular)} ({BaseName()})", () => _s.AreaSpecular == Base().AreaSpecular, () => { _s.AreaSpecular = Base().AreaSpecular; MarkCustom(); ApplyEffects(); UpdateLabels(); })),
 				L.T("A lamp strip or a panel light reflects as its shape on a glossy surface, a streak that widens with roughness. Off: a round highlight. A Studio preview effect, not a game setting.")),
 			Tip(Row("\uE8B9", L.T("Room colour in reflections"), roomEnvironment, reset: R(L.T("Room colour in reflections"), () => $"{OnOff(Base().RoomEnvironment)} ({BaseName()})", () => _s.RoomEnvironment == Base().RoomEnvironment, () => { _s.RoomEnvironment = Base().RoomEnvironment; MarkCustom(); ApplyEffects(); UpdateLabels(); })),
@@ -692,7 +691,6 @@ public static partial class RenderMenu
 		var air = Column(L.T("Fog and weather"),
 			Row("\uE9F3", L.T("Game fog volumes"), fog, reset: R(L.T("Game fog volumes"), () => $"{OnOff(Base().FogVolumes)} ({BaseName()})", () => _s.FogVolumes == Base().FogVolumes, () => { _s.FogVolumes = Base().FogVolumes; MarkCustom(); ApplyEffects(); UpdateLabels(); })),
 			Row(null, L.T("Density"), density.Panel, indent: true, reset: R(L.T("Density"), () => $"{d.FogDensity:0.00} \u00D7", () => Math.Abs(_s.FogDensity - d.FogDensity) < 0.005f, () => { _s.FogDensity = d.FogDensity; ApplyEffects(); })),
-			TuneRow("fog_night_ambient", L.T("Night ambient"), L.T("The faint ambient light of the fog volumes at night, in the game render.")),
 			Row("\uEA80", L.T("Lights in the fog"), fogLights, reset: R(L.T("Lights in the fog"), () => $"{OnOff(Base().FogLights)} ({BaseName()})", () => _s.FogLights == Base().FogLights, () => { _s.FogLights = Base().FogLights; MarkCustom(); ApplyEffects(); UpdateLabels(); })),
 			Row(null, L.T("Strength"), fogLightGain.Panel, indent: true, reset: R(L.T("Strength"), () => $"{d.FogLightGain:0.00} \u00D7", () => Math.Abs(_s.FogLightGain - d.FogLightGain) < 0.005f, () => { _s.FogLightGain = d.FogLightGain; ApplyEffects(); })),
 			Tip(Row(null, L.T("Rays through the fog"), fogShadows, indent: true, reset: R(L.T("Rays through the fog"), () => $"{OnOff(Base().FogShadows)} ({BaseName()})", () => _s.FogShadows == Base().FogShadows, () => { _s.FogShadows = Base().FogShadows; MarkCustom(); ApplyEffects(); UpdateLabels(); })),
@@ -709,6 +707,8 @@ public static partial class RenderMenu
 				L.T("Outside game interiors, surfaces reflect the game's own reflection probes, relit by the hour. The game always uses them: there is no game setting for them.")),
 			Tip(Row(null, L.T("Strength"), reflectionStrength.Panel, indent: true, reset: R(L.T("Reflection strength"), () => $"{d.ReflectionStrength:0.00} \u00D7", () => Math.Abs(_s.ReflectionStrength - d.ReflectionStrength) < 0.005f, () => { _s.ReflectionStrength = d.ReflectionStrength; ApplyEffects(); })),
 				L.T("1 is the probes as relit.")),
+			Tip(Row("\uE706", L.T("Light from the probes"), new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { probeAmbientState, probeAmbient } }, reset: R(L.T("Light from the probes"), () => OnOff(d.ProbeAmbient), () => _s.ProbeAmbient == d.ProbeAmbient, () => { _s.ProbeAmbient = d.ProbeAmbient; ApplyEffects(); })),
+				L.T("Each surface takes its ambient light from the reflection probe around it, the project's and the game's, as in the game: a sky scale of 0 leaves a room without lamps black. Material shading only.")),
 			Row("\uEBD2", L.T("Holograms"), holograms, reset: R(L.T("Holograms"), () => $"{OnOff(Base().Holograms)} ({BaseName()})", () => _s.Holograms == Base().Holograms, () => { _s.Holograms = Base().Holograms; MarkCustom(); ApplyEffects(); UpdateLabels(); })),
 			Tip(Row(null, L.T("Strength"), hologramStrength.Panel, indent: true, reset: R(L.T("Hologram strength"), () => $"{d.HologramStrength:0.00} \u00D7", () => Math.Abs(_s.HologramStrength - d.HologramStrength) < 0.005f, () => { _s.HologramStrength = d.HologramStrength; ApplyEffects(); })),
 				L.T("1 is the game's look.")),
@@ -802,6 +802,7 @@ public static partial class RenderMenu
 			shadowMesh.SelectedIndex = Math.Clamp(_s.ShadowMeshQuality, 0, shadowMesh.Items.Count - 1);
 			probes.IsOn = _s.ReflectionProbes;
 			reflectionStrength.Set(_s.ReflectionStrength);
+			probeAmbient.IsOn = _s.ProbeAmbient;
 			Array.ForEach(Tunings, t => tuneFields[t.Key].Set(t.Get()));
 			decals.IsOn = _studio!.IsChecked("DecalsMenu");
 			roads.IsOn = _studio.IsChecked("SurfacesMenu");
@@ -851,6 +852,7 @@ public static partial class RenderMenu
 		Bind(shadowMesh, nameof(MenuState.ShadowMeshQuality), EffectsBack);
 		Bind(probes, nameof(MenuState.ReflectionProbes), EffectsBack);
 		Bind(reflectionStrength.Panel, nameof(MenuState.ReflectionStrength), EffectsBack);
+		Bind(probeAmbient, nameof(MenuState.ProbeAmbient), EffectsBack);
 		Watch(flyout, Sync);
 		flyout.Opening += (_, _) => Guard("effects menu", Sync);
 		void Where()
@@ -873,6 +875,7 @@ public static partial class RenderMenu
 			aoState.Text = game && _s.AmbientOcclusion > 0 && !double.IsNaN(D3DRenderer.LastAoGpuMs) ? L.F("{0} ms", D3DRenderer.LastAoGpuMs.ToString("0.00")) : "";
 			probeState.Text = game && _s.ReflectionProbes ? L.F("{0} shown", D3DRenderer.ProbesShown) : "";
 			ToolTipService.SetToolTip(probeState, game && _s.ReflectionProbes ? L.F("{0} probes built. Last frame: {1} ms of GPU. {2}", D3DRenderer.ProbesBuilt, double.IsNaN(D3DRenderer.LastProbeGpuMs) ? "-" : D3DRenderer.LastProbeGpuMs.ToString("0.0"), D3DRenderer.ProbeNames) : null);
+			probeAmbientState.Text = _s.ProbeAmbient ? L.F("{0} shown", D3DRenderer.AmbientProbesShown) : "";
 			bool emissiveDrawn = _s.Mode == "rendered" && _s.EmissiveLights;
 			System.Text.Json.Nodes.JsonObject? census = emissiveDrawn ? EmissiveLights.State() : null;
 			emissiveState.Text = census == null ? "" : L.F("{0} of {1}", (int?)census["lights"] ?? 0, (int?)census["instances"] ?? 0);

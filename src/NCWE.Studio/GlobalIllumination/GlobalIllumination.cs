@@ -13,6 +13,9 @@
 //   not kept: their position is not decoded, so each brick is lit as one sample (A-brick).
 // - The GPU set: the cells of a 7 x 7 x 7 window around the camera's cell, in structured buffers (t1 to t5 of the pass,
 //   ready-state layer "gi").
+// - Up to four nets of tetrahedra a cell, the open air's and the interiors' of each group, chosen per pixel by the GI volume it stands in
+//   (GiVolumes.cs), as the game's shader m_shaderGICalculate does. Left out of that shader: how much each probe counts by its
+//   distance, its direction and the walls between (the constants were not read), except the probes a tetrahedron marks as walled off.
 // - Relight, only when the cell set, the sun, the sun's map or the lamps change: BrickCS lights each brick by the sun with one
 //   tap of the sun map (SunShadow.cs), albedo / pi x sun x N.L, and by the lamps; GatherCS sums each probe face's
 //   factors (weight / 4096) into the face's bounce and keeps its sky visibility (dead probes, with neither, are marked -1).
@@ -37,8 +40,8 @@
 //   Studio: PreviewLight.Color is linear colour x candela x 2^EV x 4 pi / 45 (LightUnits.cs), and its direct light
 //   on a surface is pi x Color x falloff x N.L (the shader's BRDF line, diffuse / pi x Color x ... x pi). So a lamp here
 //   is pi x Color x scaleGI / 100 x localLightsScale, with the falloff Studio's direct light uses: s is the source radius it
-//   floors the distance with (LightShapes.cs Falloff: at least 5 cm, a clamped area light at least LightMinRadius,
-//   1 m for a light without a node or with the shapes off). The game floors d^2 at 1e-4 only (blob, FMax before the
+//   floors the distance with: what caps the falloff at LampClamp for a lamp with clampAttenuation, else its source radius, at least
+//   5 cm; 1 m for a light without a node or with the shapes off. The game floors d^2 at 1e-4 only (blob, FMax before the
 //   division), on surfels that lie on geometry; a brick's grid point can sit on the lamp, where 1e-4 would multiply its
 //   light by up to 10^4.
 // - The pass, once per drawn frame after the kept depth (ScreenReflections.cs CaptureKeptFrame), at half resolution
@@ -163,6 +166,7 @@ public static class GlobalIllumination
 			GiSet? set = GiCells.Set;
 			effects["gi_state"] = new JsonObject
 			{
+				["volumes"] = D3DRenderer.GlobalIlluminationVolumes,
 				["cells_wanted"] = GiCells.WantedCells,
 				["cells_loaded"] = GiCells.LoadedCells,
 				["cells_in_window"] = set?.CellCount ?? 0,

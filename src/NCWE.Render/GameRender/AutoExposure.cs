@@ -4,6 +4,9 @@
 // frame's mean brightness is measured on the GPU (the scene copied into a mip chain, its 1x1 mip
 // read back two frames later without stalling) and the exposure moves toward a target, as the
 // eye adapts between a bright and a dark place.
+// The game render exposes as the game does (NCWE.Core GameExposure): a small copy of the frame is read back, its colours taken back
+// to the light before the tone curve (GradeInverse), and the level of that light, held within the game's bounds for the hour,
+// gives the exposure.
 // On with NCWE_AUTO_EXPOSURE=1 before Studio starts; the render options menu is.
 using System;
 using Vortice.Direct3D11;
@@ -35,6 +38,29 @@ public sealed partial class D3DRenderer
 
 	private const float GameInteriorTarget = 0.10f;
 
+	// The game render's own exposure (NCWE.Core GameExposure), without which it keeps the fixed one.
+	private bool GameExposed => GameRender && AutoExposure && !_aeBroken;
+
+	// The level the exposure works from, in the game's unit of light; 0 before the first measure.
+	private float _aeLevel;
+
+	// How many of the frame's units a cd/m2 makes: by day the lamps are counted DayGainNow times less (GameRender.cs).
+	private float FrameUnit => GameExposure.LampUnit / (DayLights ? MathF.Max(DayGainNow, 1f) : 1f);
+
+	private GradeInverse? _gradeInverse;
+
+	private string _gradeInverseOf = "";
+
+	private System.Threading.Tasks.Task<GradeInverse>? _gradeInverseBuild;
+
+	// Measures in a row that changed nothing. The copies come back some frames late, so a still view is drawn until this passes the ring.
+	private int _aeQuiet;
+
+	private readonly float[] _aeTaps = new float[GameExposure.Taps * GameExposure.Taps];
+
+	// What each copy on its way back was drawn with: the exposure and the vignette's radius.
+	private readonly (float Exposure, float Vignette)[] _aeDrawn = new (float, float)[ExposureRing];
+
 	// The target of this frame: the work view's fixed one, or the game render's by the sun and the place.
 	private float ExposureTargetNow()
 	{
@@ -62,9 +88,15 @@ public sealed partial class D3DRenderer
 
 	private readonly ID3D11Texture2D?[] _aeStaging = new ID3D11Texture2D?[ExposureRing];
 
-	private int _aeFrame;
+	// Copies made, and copies read back.
+	private int _aeFrame, _aeRead;
 
 	private uint _aeWidth, _aeHeight, _aeMips;
+
+	// The game render reads back a small copy of the frame (the mip that is at most 256 wide) instead of its one mean pixel.
+	private bool _aeSmall;
+
+	private uint _aeTapMip, _aeTapWidth, _aeTapHeight;
 
 	private float _aeScale = 1f;
 
@@ -72,9 +104,9 @@ public sealed partial class D3DRenderer
 
 	private bool _aeBroken;
 
-	public float ExposureScale => _aeScale;
+	public float ExposureScale => GameExposed ? FrameExposure(1f) : _aeScale;
 
-	// The mean display brightness the exposure measured last, and its target (view_settings).
+	// The mean display brightness the exposure measured last (in the game render its level, in cd/m2), and its target (view_settings).
 	public float ExposureMean { get; private set; }
 
 	public float ExposureTargetShown => ExposureTargetNow();
@@ -82,6 +114,11 @@ public sealed partial class D3DRenderer
 	// The exposure UpdateMaterialFrame sends, from Studio's fixed one.
 	private float FrameExposure(float fixedExposure)
 	{
+		if (GameExposed)
+		{
+			// The exposure of cd/m2, brought to the frame's units.
+			return GameExposure.Exposure(_aeLevel > 0f ? _aeLevel : 1f, Hour ?? 12f) / FrameUnit * MathF.Pow(2f, ExposureEv);
+		}
 		// The game render has no night gain: Studio's x1.6 belongs to its own night preview.
 		if (GameRender)
 		{
@@ -93,28 +130,57 @@ public sealed partial class D3DRenderer
 	// Called at the end of RenderScene, after the scene is resolved.
 	private void MeasureExposure()
 	{
-		if (!AutoExposure || _aeBroken || (object?)_scene == null)
+		// The coverage view's paint is not light: the exposure stays where the scene left it.
+		if (!AutoExposure || ProbeCoverage || _aeBroken || (object?)_scene == null)
 		{
 			return;
 		}
 		try
 		{
 			EnsureExposureTargets();
+			if (_aeQuiet > ExposureRing)
+			{
+				// A frame drawn for another reason than the exposure: what it shows comes back some frames later.
+				_aeQuiet = 0;
+			}
 			Context.CopySubresourceRegion(_aeTexture!, 0u, 0u, 0u, 0u, _scene, 0u, null);
 			Context.GenerateMips(_aeView!);
-			int slot = _aeFrame % ExposureRing;
-			Context.CopySubresourceRegion(_aeStaging[slot]!, 0u, 0u, 0u, 0u, _aeTexture!, _aeMips - 1, null);
-			_aeFrame++;
-			if (_aeFrame < ExposureRing)
+			// A queue: a copy the GPU has not finished is never written over, else on a slow frame none would ever come back.
+			if (_aeFrame - _aeRead < ExposureRing)
 			{
-				return;
+				int slot = _aeFrame % ExposureRing;
+				Context.CopySubresourceRegion(_aeStaging[slot]!, 0u, 0u, 0u, 0u, _aeTexture!, _aeSmall ? _aeTapMip : _aeMips - 1, null);
+				_aeDrawn[slot] = (FrameExposure(1f), VignetteNow);
+				_aeFrame++;
+				if (_aeFrame - _aeRead < ExposureRing)
+				{
+					if (_aeSmall)
+					{
+						Touch();
+					}
+					return;
+				}
 			}
-			int oldest = _aeFrame % ExposureRing;
+			int oldest = _aeRead % ExposureRing;
 			if (Context.Map(_aeStaging[oldest]!, 0u, MapMode.Read, Vortice.Direct3D11.MapFlags.DoNotWait, out MappedSubresource mapped).Failure)
 			{
 				// The copy is not back yet: draw again, else a still view keeps its last measure and its
 				// exposure stops wherever it was.
 				Touch();
+				return;
+			}
+			_aeRead++;
+			if (_aeSmall)
+			{
+				float level = GradeBack(out bool ready) is var back && ready ? MeasureLevel(mapped, _aeDrawn[oldest], back) : 0f;
+				Context.Unmap(_aeStaging[oldest]!, 0u);
+				if (!ready)
+				{
+					Touch();
+					return;
+				}
+				ExposureMean = level;
+				AdaptLevel(level);
 				return;
 			}
 			float mean;
@@ -132,6 +198,80 @@ public sealed partial class D3DRenderer
 		{
 			_aeBroken = true;
 			StudioLog.Error("exposure", "auto exposure off for this run", ex);
+		}
+	}
+
+	// The way back from the frame's colours to its light: the LUT's inverse, built once per LUT off this thread; null for Studio's curve.
+	private GradeInverse? GradeBack(out bool ready)
+	{
+		ready = true;
+		if (_studioParamValues[4].X < 0.5f)
+		{
+			return null;
+		}
+		string path = GradeLutShown.Split(" (area", 2)[0];
+		string key = FormattableString.Invariant($"{path}|{_gradeMapping.X}|{_gradeMapping.Y}");
+		if (_gradeInverseBuild is { IsCompleted: true } done)
+		{
+			_gradeInverse = done.GetAwaiter().GetResult();
+			_gradeInverseBuild = null;
+		}
+		if (key != _gradeInverseOf && _gradeInverseBuild == null && GradeState.Texels.TryGetValue(path, out byte[]? texels))
+		{
+			(int input, int output) = ((int)_gradeMapping.X, (int)_gradeMapping.Y);
+			_gradeInverseOf = key;
+			_gradeInverse = null;
+			_gradeInverseBuild = System.Threading.Tasks.Task.Run(() => new GradeInverse(texels, GradeState.Size, input, output));
+		}
+		ready = _gradeInverse != null;
+		return _gradeInverse;
+	}
+
+	// The level of a frame that came back, from the taps the game takes of its own (GameExposure).
+	private unsafe float MeasureLevel(MappedSubresource mapped, (float Exposure, float Vignette) drawn, GradeInverse? back)
+	{
+		int w = (int)_aeTapWidth, h = (int)_aeTapHeight, n = 0;
+		float centre = GameExposure.Centre(Hour ?? 12f), aspect = w / (float)h, unit = 1f / (MathF.Max(drawn.Exposure, 1e-6f) * FrameUnit);
+		for (int y = 0; y < GameExposure.Taps; y++)
+		{
+			for (int x = 0; x < GameExposure.Taps; x++)
+			{
+				System.Numerics.Vector2 at = GameExposure.Tap(x, y, centre);
+				byte* p = (byte*)mapped.DataPointer + Math.Min((int)(at.Y * h), h - 1) * (int)mapped.RowPitch + Math.Min((int)(at.X * w), w - 1) * 4;
+				float light = back?.Luminance(p[2] / 255f, p[1] / 255f, p[0] / 255f) ?? 0.2126f * AcesBack(p[2]) + 0.7152f * AcesBack(p[1]) + 0.0722f * AcesBack(p[0]);
+				if (p[3] < 255)
+				{
+					// White hides how bright it is; the frame keeps it in its alpha (GradeFunction.cs, Beyond).
+					light = MathF.Max(light, MathF.Pow(2f, (255 - p[3]) * (12f / 255f)) * (0.2126f * p[2] + 0.7152f * p[1] + 0.0722f * p[0]) / Math.Max(1, (int)Math.Max(p[0], Math.Max(p[1], p[2]))));
+				}
+				_aeTaps[n++] = light * unit / (drawn.Vignette > 0f ? GameExposure.Vignette(at, aspect) : 1f);
+			}
+		}
+		return GameExposure.Level(_aeTaps);
+	}
+
+	// Studio's curve run backwards, for a channel.
+	private static float AcesBack(byte shown)
+	{
+		float y = MathF.Pow(Math.Min(shown / 255f, 0.99f), 2.2f), p = 0.59f * y - 0.03f, q = 2.43f * y - 2.51f;
+		return (-p - MathF.Sqrt(MathF.Max(p * p - 0.56f * q * y, 0f))) / (2f * q);
+	}
+
+	// The level follows the measure in a log space; the first one is taken as it is. A white frame hides how bright it is: each
+	// darker one shows more, and the level climbs to it.
+	private void AdaptLevel(float level)
+	{
+		float hour = Hour ?? 12f;
+		long now = System.Diagnostics.Stopwatch.GetTimestamp();
+		float dt = _aeLastTicks == 0 ? 0f : (float)((now - _aeLastTicks) / (double)System.Diagnostics.Stopwatch.Frequency);
+		_aeLastTicks = now;
+		float wanted = GameExposure.Held(level, hour);
+		float held = _aeLevel > 0f ? GameExposure.Held(_aeLevel, hour) : wanted;
+		_aeLevel = held * MathF.Pow(wanted / held, 1f - MathF.Exp(-Math.Min(dt, 0.5f) / ExposureSpeed));
+		_aeQuiet = MathF.Abs(MathF.Log(wanted / _aeLevel)) > 0.01f ? 0 : _aeQuiet + 1;
+		if (_aeQuiet <= ExposureRing)
+		{
+			Touch();
 		}
 	}
 
@@ -159,7 +299,7 @@ public sealed partial class D3DRenderer
 	private void EnsureExposureTargets()
 	{
 		Texture2DDescription scene = _scene!.Description;
-		if ((object?)_aeTexture != null && scene.Width == _aeWidth && scene.Height == _aeHeight)
+		if ((object?)_aeTexture != null && scene.Width == _aeWidth && scene.Height == _aeHeight && _aeSmall == GameExposed)
 		{
 			return;
 		}
@@ -169,13 +309,21 @@ public sealed partial class D3DRenderer
 		_aeWidth = scene.Width;
 		_aeHeight = scene.Height;
 		_aeMips = (uint)(Math.Floor(Math.Log2(Math.Max(_aeWidth, _aeHeight))) + 1);
+		_aeSmall = GameExposed;
+		_aeTapMip = 0u;
+		while (Math.Max(_aeWidth, _aeHeight) >> (int)_aeTapMip > 256u)
+		{
+			_aeTapMip++;
+		}
+		_aeTapWidth = Math.Max(1u, _aeWidth >> (int)_aeTapMip);
+		_aeTapHeight = Math.Max(1u, _aeHeight >> (int)_aeTapMip);
 		_aeTexture = Device.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, _aeWidth, _aeHeight, 1u, _aeMips, BindFlags.ShaderResource | BindFlags.RenderTarget, ResourceUsage.Default, CpuAccessFlags.None, 1u, 0u, ResourceOptionFlags.GenerateMips));
 		_aeView = Device.CreateShaderResourceView(_aeTexture);
 		for (int i = 0; i < ExposureRing; i++)
 		{
-			_aeStaging[i] = Device.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, 1u, 1u, 1u, 1u, BindFlags.None, ResourceUsage.Staging, CpuAccessFlags.Read, 1u, 0u, ResourceOptionFlags.None));
+			_aeStaging[i] = Device.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, _aeSmall ? _aeTapWidth : 1u, _aeSmall ? _aeTapHeight : 1u, 1u, 1u, BindFlags.None, ResourceUsage.Staging, CpuAccessFlags.Read, 1u, 0u, ResourceOptionFlags.None));
 		}
-		_aeFrame = 0;
+		_aeFrame = _aeRead = 0;
 		StudioLog.Info("exposure", $"auto exposure on: {_aeWidth}x{_aeHeight}, {_aeMips} mips");
 	}
 }

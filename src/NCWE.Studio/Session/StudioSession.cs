@@ -884,6 +884,7 @@ internal sealed partial class StudioSession : IDisposable
         }
         if (mesh is not null && _assets.ContainsKey(MeshKeyFor(id, mesh)))
         {
+            if (Document.TryGetObject(id)?.Added is { } added) MeshShadowFlags.SetProject(added);
             // The selection's lead carries its marker (SpaceMode.Placement).
             if (offsets.IsDefaultOrEmpty) instances.Add(SpaceMode.Placement(id, MeshKeyFor(id, mesh), transform.ViewMatrix, selected, appearance: mesh.Appearance,
                 proxy: NodeFamilies.IsProxy(Document.TryGetObject(id)?.Original?.Source.NodeType)));

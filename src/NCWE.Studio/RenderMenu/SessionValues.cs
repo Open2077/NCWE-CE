@@ -291,6 +291,7 @@ public static partial class RenderMenu
 		T(nameof(MenuState.EmissiveLightGain), EmissiveLights.Gain);
 		T(nameof(MenuState.EmissiveLightMax), EmissiveLights.Max);
 		T(nameof(MenuState.ReflectionStrength), D3DRenderer.ReflectionStrength);
+		T(nameof(MenuState.ProbeAmbient), D3DRenderer.ProbeAmbientLight);
 		T(nameof(MenuState.IdleFps), D3DRenderer.IdleFps);
 		T(nameof(MenuState.LightGrid), D3DRenderer.LightGrid);
 		T(nameof(MenuState.Background), FramePacer.Background);

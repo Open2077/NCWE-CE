@@ -42,6 +42,7 @@ public sealed partial class D3DRenderer
         UploadChannelVolumes(frame);
         BeginShadowSlots();
         BeginLightUnits();
+        var view = new ViewFrustum(frame.ViewProjection);
         var mapped = Context.Map(_previewLightBuffer, 0, MapMode.WriteDiscard);
         try
         {
@@ -51,11 +52,12 @@ public sealed partial class D3DRenderer
                 var l = _previewLights[i];
                 l.Padding.X = LightChannelFor(l.Position, frame.Origin);
                 l.Padding.Y = LightFogScaleFor(l.Position);
-                l.Padding.Z = ShadowSlotFor(l.Position, l.Radius, frame.Origin);
+                l.Padding.Z = ShadowSlotFor(l.Position, l.Radius, frame.Origin, in view);
                 l.Color = LightColorFor(l.Position, l.Color) * LampOn(l.Padding.X);
                 AreaCone(ref l);
                 KeepGiLight(i, in l);
-                StampLightShape(i, l.Position);
+                StampLightShape(i, in l);
+                KeepProbeLamp(i, in l);
                 l.Position -= frame.Origin; target[i] = l;
             }
         }

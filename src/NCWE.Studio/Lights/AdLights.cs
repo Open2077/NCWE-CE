@@ -148,7 +148,7 @@ public static class AdLights
 						d.ShadowFadeDistance, d.ShadowFadeRange, (byte)d.ScaleVolFog, d.SourceRadius, d.AreaShape.ToString(), d.Unit.ToString(), d.Intensity, d.EV, d.CapsuleLength,
 						d.Temperature, colour, d.EnvColorGroup.ToString(), d.Type.ToString(), d.Attenuation.ToString(), d.SceneDiffuse, (byte)d.SceneSpecularScale,
 						axis, d.ShadowSoftnessMode.ToString(), d.AreaTwoSided, d.Flicker?.FlickerStrength ?? 0f, d.Flicker?.FlickerPeriod ?? 0f,
-						d.InnerAngle, d.OuterAngle, Vector3.Normalize(Coordinates.GameToView(Vector3.Transform(Vector3.UnitY, rotation))), d.ClampAttenuation, d.SpotCapsule, ScaleGI: (byte)d.ScaleGI));
+						d.InnerAngle, d.OuterAngle, Vector3.Normalize(Coordinates.GameToView(Vector3.Transform(Vector3.UnitY, rotation))), d.ClampAttenuation, d.SpotCapsule, ScaleGI: (byte)d.ScaleGI, Softness: d.Softness, RoughnessBias: (sbyte)d.RoughnessBias));
 					bool spot = d.Type.ToString() == "LT_Spot";
 					Vector3 direction = Vector3.Normalize(Coordinates.GameToView(Vector3.Transform(Vector3.UnitY, rotation)));
 					Known[(resource.Hash, ad.Node, k)] = new AdLight(game, direction, d.Radius, colour, d.Intensity, spot,

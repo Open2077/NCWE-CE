@@ -22,7 +22,7 @@
 //   scales that ambient by ParticleNightAmbient (ParticleInfo.w; view_settings effects.particle_night_ambient);
 // - Studio's x1.6 night exposure is off (AutoExposure.cs), and so is its x1.6 on emissive surfaces
 //   in the lights-only view (StudioParams[3].z), a look of Studio's own that the game does not have;
-// - by day the lamps count DaySunGain times less against the sun and the sky (StudioParams[1].w,
+// - by day the lamps count DayGainNow times less against the sun and the sky (StudioParams[1].w,
 //   the shader's day branch): in the game the sun's illuminance is far above any lamp's, so a lamp
 //   that shows at night fades by day. Done in the lights, not the exposure: a facade in the shade
 //   at noon, lit by the sky alone, keeps its brightness.
@@ -30,6 +30,7 @@
 // effects.day_sun_gain.
 using System;
 using NCWE.Core;
+using Vector4 = System.Numerics.Vector4;
 
 namespace NCWE.Render;
 
@@ -75,7 +76,8 @@ public sealed partial class D3DRenderer
 		Bloom = on;
 		AreaSpecular = on;
 		RoomEnvironment = on;
-		StudioHooks.SetEmissiveLights?.Invoke(on);
+		// The game's screens and signs light nothing by themselves (its GI's emissiveScale is 0); only a hand turns this on.
+		StudioHooks.SetEmissiveLights?.Invoke(false);
 		ReflectionProbes = on;
 		// The game's ScreenSpaceReflectionsQuality at High in the game render (3), off in the work view.
 		ScreenReflectionQuality = on ? 3 : 0;
@@ -104,10 +106,7 @@ public sealed partial class D3DRenderer
 	// view_settings effects.day_light_share (0.005 to 1).
 	public static float DayShare { get; set; } = 0.03f;
 
-	// The smallest source radius of a clamped game area light's falloff, in metres (LightShapes.cs).
-	public static float LightMinRadius { get; set; } = 2f;
-
-	// view_settings effects.day_sun_gain (1 to 16).
+	// view_settings effects.day_sun_gain (0.1 to 4): the daylight against the lamps, times the game's own (GameExposure.SkyLight).
 	public static float DaySunGain { get; set; } = 1f;
 
 	// The sun's height (sine of its elevation) above which an outdoor lamp is off: about 3 degrees.
@@ -135,24 +134,34 @@ public sealed partial class D3DRenderer
 	// veiled the bush it lights, which the game shows crisp under a faint shaft.
 	public static float ParticleLampGain { get; set; } = 0.15f;
 
-	// view_settings effects.fog_night_ambient (0 to 1): the fog volumes' faint ambient in the game render's
-	// lights-only view (FogVolumes.cs). At 1 the Arasaka jungle's fog was a blue-grey haze everywhere;
-	// the game's mist there shows only where a lamp crosses it.
-	public static float FogNightAmbient { get; set; } = 0.2f;
-
-	// view_settings effects.area_light_gain (0.05 to 1): clamped area lights' strength in the game render, 0.06 fitted
-	// under the game's LUT (0.25 under Studio's ACES curve)
-	// (LightShapes.cs, AreaCone).
-	public static float AreaLightGain { get; set; } = 0.06f;
-
 	// view_settings effects.particle_night_ambient (0.01 to 1): the particles' lights-only ambient in the game render.
 	public static float ParticleNightAmbient { get; set; } = 0.1f;
 
 	// ParticleInfo.w for the particle pass: 0 keeps Studio's ambient (the work view).
 	private static float ParticleAmbientScale => GameRender ? ParticleNightAmbient : 0f;
 
-	// The lamps' day dimming at this hour: DaySunGain in full day, 1 at the horizon and at night.
-	internal static float DayGainNow => GameRender && Hour.HasValue ? 1f + (DaySunGain - 1f) * SkyWeights().Day : 1f;
+	// How many times less the lamps count against the sun and the sky at this hour: what brings Studio's sky to the light the game's
+	// gives, in the unit of the lamps. 1 at night, and with a fixed exposure, under which a room lit by lamps would go black.
+	internal static float DayGainNow
+	{
+		get
+		{
+			if (!GameRender || !AutoExposure || Hour is not float hour)
+			{
+				return 1f;
+			}
+			// The shader's sky light on level ground (SunSky).
+			Vector4 zenith = SkyZenith(new Vector4(0.2f, 0.31f, 0.47f, 1f)), horizon = SkyHorizon(new Vector4(0.62f, 0.66f, 0.72f, 1f));
+			static float Lin(float c) => MathF.Pow(Math.Clamp(c, 0f, 1f), 2.2f);
+			float sky = Luma(new Vector4(Lin(zenith.X), Lin(zenith.Y), Lin(zenith.Z), 0f)) * 1.57f + Luma(new Vector4(Lin(horizon.X), Lin(horizon.Y), Lin(horizon.Z), 0f)) * 0.43f;
+			return MathF.Max(1f, GameExposure.DayGain(hour, sky) * DaySunGain);
+		}
+	}
+
+	// view_settings effects.vignette: the game's darkening towards the corners, in the game render.
+	public static bool Vignette { get; set; } = true;
+
+	private static float VignetteNow => GameRender && Vignette ? GameExposure.VignetteRadius : 0f;
 
 	// The brightest channel of the sun colour sent this frame (TimeOfDay.SunColorNow).
 	internal static float SunLuma { get; private set; } = 2.7f;
@@ -164,10 +173,11 @@ public sealed partial class D3DRenderer
 	private static float DayReach(in PreviewLight light)
 	{
 		float colour = MathF.Max(light.Color.X, MathF.Max(light.Color.Y, light.Color.Z));
-		float r2 = colour * MathF.PI / (DayShare * MathF.Max(SunLuma, 0.05f) * DayGainNow) - 1f;
+		// Without the day gain: a lamp lost in the sun still lights a room the sun does not reach.
+		float r2 = colour * MathF.PI / (DayShare * MathF.Max(SunLuma, 0.05f)) - 1f;
 		return r2 > 0f ? MathF.Sqrt(r2) : 0f;
 	}
 
 	// The light grid is rebuilt when the day cut changes: off, or the sun's level moved by 5 %.
-	private float DayGridKey => DayLights ? MathF.Round(SunLuma * DayGainNow * 20f) + DayShare * 1000f : -1f;
+	private float DayGridKey => DayLights ? MathF.Round(SunLuma * 20f) + DayShare * 1000f : -1f;
 }

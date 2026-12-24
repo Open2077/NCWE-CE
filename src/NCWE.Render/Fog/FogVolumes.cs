@@ -4,8 +4,9 @@
 // FogFeed reads the fog nodes of each sector near the camera once (in the background, from the game
 // archives, after streaming settles, kept on disk by FogDiskCache), and
 // every frame hands the renderer the boxes near the camera. D3DRenderer.DrawFogVolumes draws each
-// box after the decals: the view ray is cut by the box and by the scene's depth, and the fog's
-// density is integrated along it.
+// box after the decals: the view ray is cut by the box and by the scene's depth, and the light the fog
+// scatters and the share it hides are added up along it (GameFogArea.cs has the game's amounts). The boxes
+// go to a light buffer of their own; one pass then puts it over the picture, in light, not in screen colours.
 // A fog node's box is the unit cube from -1 to +1 scaled by its placement (WolvenKit Blender
 // add-on: "CP77_UNIT_BOX_MINUS_ONE_TO_ONE_SCALED_BY_NODE_DATA"; the node has no size field).
 using System;
@@ -28,8 +29,9 @@ using Quaternion = System.Numerics.Quaternion;
 
 namespace NCWE.Render;
 
-// One fog node's values, read from its sector.
-public sealed record FogParams(Vector3 Color, float DensityFactor, bool Absolute, float DensityFalloff, float BlendFalloff, float AmbientScale, bool Visible);
+// One fog node's values, read from its sector. Absorption: under 0 when the node has none of its own.
+public sealed record FogParams(Vector3 Color, float DensityFactor, bool Absolute, float DensityFalloff, float BlendFalloff, float AmbientScale, bool Visible,
+	float Absorption, bool Thins, int Priority);
 
 // One box to draw, in game space.
 public readonly record struct FogBox(Vector3 Position, Quaternion Rotation, Vector3 HalfExtents, FogParams Params);
@@ -39,12 +41,14 @@ public sealed partial class D3DRenderer
 	[StructLayout(LayoutKind.Sequential)]
 	private struct FogGpu
 	{
-		public Vector4 M0, M1, M2, I0, I1, I2, Color, Shape, Extra;
+		public Vector4 M0, M1, M2, I0, I1, I2, Color, Shape, Extra, Over;
 	}
 
 	private const int MaximumFogBoxes = 256;
 
 	private FogBox[] _fogBoxes = Array.Empty<FogBox>();
+
+	private FogBox[] _fogGiven = Array.Empty<FogBox>();
 
 	private readonly FogGpu[] _fogScratch = new FogGpu[MaximumFogBoxes];
 
@@ -53,7 +57,26 @@ public sealed partial class D3DRenderer
 	// The fog pixel shader then visits only those, not all 256 lights for every box it crosses.
 	private const int FogLightsPerBox = 32;
 
-	private readonly int[] _fogLightIndices = new int[MaximumFogBoxes * FogLightsPerBox];
+	// After the lights, the boxes that come before each box where they overlap: at most FogOverPerBox.
+	private const int FogOverPerBox = 8;
+
+	private const int FogOverFirst = MaximumFogBoxes * FogLightsPerBox;
+
+	private readonly int[] _fogLightIndices = new int[FogOverFirst + MaximumFogBoxes * FogOverPerBox];
+
+	private readonly int[] _fogOverCounts = new int[MaximumFogBoxes];
+
+	private ID3D11Texture2D? _fogAir, _fogCopy;
+
+	private ID3D11RenderTargetView? _fogAirTarget;
+
+	private ID3D11ShaderResourceView? _fogAirView, _fogCopyView;
+
+	private ID3D11VertexShader? _fogMixVs;
+
+	private ID3D11PixelShader? _fogMixPs;
+
+	private (int, int) _fogAirSize;
 
 	private ID3D11Buffer? _fogLightBuffer;
 
@@ -85,11 +108,13 @@ public sealed partial class D3DRenderer
 	public void SetFogBoxes(FogBox[] boxes)
 	{
 		// FogFeed sends the boxes every frame: only a different set redraws a still view.
-		if (!boxes.AsSpan().SequenceEqual(_fogBoxes))
+		if (!boxes.AsSpan().SequenceEqual(_fogGiven))
 		{
 			Touch();
+			_fogBoxes = boxes.OrderByDescending(b => b.Params.Priority).ThenBy(b => b.HalfExtents.X * b.HalfExtents.Y * b.HalfExtents.Z).Take(MaximumFogBoxes).ToArray();
+			FogOverlaps(_fogBoxes);
+			_fogGiven = boxes;
 		}
-		_fogBoxes = boxes;
 	}
 
 	// Called right after DrawDecals. True when it changed the pipeline state.
@@ -116,10 +141,10 @@ public sealed partial class D3DRenderer
 		int count = 0;
 		foreach (FogBox box in boxes.AsSpan(0, Math.Min(boxes.Length, MaximumFogBoxes)))
 		{
-			if (ToGpu(box, origin) is FogGpu g)
-			{
-				_fogScratch[count++] = g;
-			}
+			// A box without a size keeps its place: the lists of overlaps count the boxes.
+			FogGpu g = ToGpu(box, origin) ?? default;
+			g.Over = new Vector4(FogOverFirst + count * FogOverPerBox, _fogOverCounts[count], box.Params.BlendFalloff, 0f);
+			_fogScratch[count++] = g;
 		}
 		if (count == 0)
 		{
@@ -141,19 +166,21 @@ public sealed partial class D3DRenderer
 		{
 			Context.Unmap(_fogBuffer!, 0u);
 		}
-		if (listed > 0)
 		{
 			MappedSubresource indices = Context.Map(_fogLightBuffer!, 0u, MapMode.WriteDiscard);
 			try
 			{
-				Marshal.Copy(_fogLightIndices, 0, indices.DataPointer, listed);
+				Marshal.Copy(_fogLightIndices, 0, indices.DataPointer, _fogLightIndices.Length);
 			}
 			finally
 			{
 				Context.Unmap(_fogLightBuffer!, 0u);
 			}
 		}
-		Context.OMSetRenderTargets(_sceneView, _depthRead);
+		EnsureFogAir();
+		Context.ClearRenderTargetView(_fogAirTarget!, new Vortice.Mathematics.Color4(0f, 0f, 0f, 0f));
+		Context.OMSetRenderTargets(_fogAirTarget!);
+		BindStudioResources(Context);
 		Context.OMSetBlendState(_premultiplied);
 		Context.OMSetDepthStencilState(_fogDepth);
 		Context.RSSetState(_decalBoxRasterizer);
@@ -173,6 +200,23 @@ public sealed partial class D3DRenderer
 		Context.PSSetSampler(7u, _shadowSampler);
 		Mark(GpuMark.FogBegin);
 		Context.DrawInstanced(36u, (uint)count, 0u, 0u);
+		// The fog's light over the picture: the pixel goes back to light, takes the fog, and through the screen's curve again.
+		Context.OMSetRenderTargets(_sceneView!);
+		if (_multisampled != null)
+		{
+			Context.ResolveSubresource(_fogCopy!, 0u, _multisampled, 0u, Format.B8G8R8A8_UNorm);
+		}
+		else
+		{
+			Context.CopyResource(_fogCopy!, _scene!);
+		}
+		Context.OMSetBlendState(null);
+		Context.RSSetState(_rasterizer);
+		Context.VSSetShader(_fogMixVs);
+		Context.PSSetShader(_fogMixPs);
+		Context.PSSetShaderResource(14u, _fogCopyView);
+		Context.PSSetShaderResource(15u, _fogAirView);
+		Context.Draw(3u, 0u);
 		Mark(GpuMark.FogEnd);
 		DrawCalls++;
 		FogBoxesDrawn = count;
@@ -190,11 +234,11 @@ public sealed partial class D3DRenderer
 
 	// Fills _fogLightIndices and each box's Extra.zw. A light meets a box when its distance to the
 	// box, measured in metres along the box's own axes (the outside part of its box coordinates times
-	// the axis lengths), is under its radius. Only in the lights-only view with fog lights on.
+	// the axis lengths), is under its radius. In the lights-only view and the game render by day, with fog lights on.
 	private int FogLightLists(int count, Vector3 origin)
 	{
 		int listed = 0;
-		bool lit = LightsOnly && FogLights && _worldInstances != null;
+		bool lit = (LightsOnly || DayLights) && FogLights && _worldInstances != null;
 		ReadOnlySpan<PreviewLight> lights = _previewLights.AsSpan(0, lit ? _previewCount : 0);
 		for (int b = 0; b < count; b++)
 		{
@@ -218,6 +262,62 @@ public sealed partial class D3DRenderer
 		return listed;
 	}
 
+	// The boxes ahead of each box, by the order they are given in, that reach into it.
+	private void FogOverlaps(FogBox[] boxes)
+	{
+		for (int i = 0; i < boxes.Length; i++)
+		{
+			int found = 0;
+			for (int j = 0; j < i && found < FogOverPerBox; j++)
+			{
+				if (Apart(boxes[i], boxes[j]) || Apart(boxes[j], boxes[i]))
+				{
+					continue;
+				}
+				_fogLightIndices[FogOverFirst + i * FogOverPerBox + found++] = j;
+			}
+			_fogOverCounts[i] = found;
+		}
+
+		// True when a face of a has the whole of b on its far side.
+		static bool Apart(in FogBox a, in FogBox b)
+		{
+			Quaternion qa = a.Rotation == default ? Quaternion.Identity : Quaternion.Normalize(a.Rotation);
+			Quaternion qb = b.Rotation == default ? Quaternion.Identity : Quaternion.Normalize(b.Rotation);
+			Quaternion back = Quaternion.Conjugate(qa);
+			Vector3 at = Vector3.Abs(Vector3.Transform(b.Position - a.Position, back));
+			Quaternion turn = Quaternion.Concatenate(qb, back);
+			Vector3 reach = Vector3.Abs(Vector3.Transform(new Vector3(b.HalfExtents.X, 0, 0), turn)) + Vector3.Abs(Vector3.Transform(new Vector3(0, b.HalfExtents.Y, 0), turn))
+				+ Vector3.Abs(Vector3.Transform(new Vector3(0, 0, b.HalfExtents.Z), turn));
+			return at.X >= reach.X + a.HalfExtents.X || at.Y >= reach.Y + a.HalfExtents.Y || at.Z >= reach.Z + a.HalfExtents.Z;
+		}
+	}
+
+	private void EnsureFogAir()
+	{
+		if (_fogAir != null && _fogAirSize == (SceneWidth, SceneHeight))
+		{
+			return;
+		}
+		DisposeFogAir();
+		_fogAirSize = (SceneWidth, SceneHeight);
+		_fogAir = Device.CreateTexture2D(Format.R16G16B16A16_Float, (uint)SceneWidth, (uint)SceneHeight, 1u, 1u, null, BindFlags.ShaderResource | BindFlags.RenderTarget);
+		_fogAirTarget = Device.CreateRenderTargetView(_fogAir);
+		_fogAirView = Device.CreateShaderResourceView(_fogAir);
+		_fogCopy = Device.CreateTexture2D(Format.B8G8R8A8_UNorm, (uint)SceneWidth, (uint)SceneHeight, 1u, 1u, null, BindFlags.ShaderResource);
+		_fogCopyView = Device.CreateShaderResourceView(_fogCopy);
+	}
+
+	private void DisposeFogAir()
+	{
+		_fogAirView?.Dispose();
+		_fogAirTarget?.Dispose();
+		_fogAir?.Dispose();
+		_fogCopyView?.Dispose();
+		_fogCopy?.Dispose();
+		_fogAir = _fogCopy = null;
+	}
+
 	// One box as the shader reads it: box-to-view rows (m) and view-to-box rows (i), camera-relative.
 	private static FogGpu? ToGpu(FogBox box, Vector3 origin)
 	{
@@ -232,9 +332,7 @@ public sealed partial class D3DRenderer
 		Vector3 t = Coordinates.GameToView(box.Position) - origin;
 		Vector3 ix = ax / ax.LengthSquared(), iy = ay / ay.LengthSquared(), iz = az / az.LengthSquared();
 		FogParams p = box.Params;
-		// Extinction per metre: an absolute density as is, a relative one in thousandths (the
-		// WolvenKit add-on's reading). Height falloff along the box's own Z, blend at its faces.
-		float density = (p.Absolute ? p.DensityFactor : p.DensityFactor * 0.001f) * FogGain;
+		FogAir air = GameFogArea.Of(p.DensityFactor, p.Absorption, p.AmbientScale, p.Absolute, p.Thins, box.Position.Z, Hour ?? 12f);
 		return new FogGpu
 		{
 			M0 = new Vector4(ax.X, ay.X, az.X, t.X),
@@ -243,9 +341,8 @@ public sealed partial class D3DRenderer
 			I0 = new Vector4(ix, -Vector3.Dot(ix, t)),
 			I1 = new Vector4(iy, -Vector3.Dot(iy, t)),
 			I2 = new Vector4(iz, -Vector3.Dot(iz, t)),
-			// In the game render's lights-only view the faint ambient takes FogNightAmbient (GameRender.cs).
-			Color = new Vector4(p.Color, p.AmbientScale * (GameRender && Current?.LightsOnly == true ? FogNightAmbient : 1f)),
-			Shape = new Vector4(FogDebug ? -1f : Math.Clamp(density, 0f, 10f), p.DensityFalloff, p.BlendFalloff, 2f * box.HalfExtents.Z),
+			Color = new Vector4(p.Color, air.Ambient),
+			Shape = new Vector4(FogDebug ? -1f : Math.Min(air.Density * FogGain, 10f), p.DensityFalloff, p.BlendFalloff, air.Absorption),
 			// x: how strongly the placed and game lights light this fog (0: not at all).
 			// y: 1 when the scattering takes the lights' shadow cubes (god rays).
 			Extra = new Vector4(FogLights ? FogLightGain : 0f, FogShadows && Shadows ? 1f : 0f, 0f, 0f)
@@ -262,6 +359,8 @@ public sealed partial class D3DRenderer
 		ReadOnlyMemory<byte> vs = ShaderCache.Compile(source, "FogVS", "NCWE.Fog", "vs_5_0");
 		_fogVs = Device.CreateVertexShader(vs.Span);
 		_fogPs = Device.CreatePixelShader(ShaderCache.Compile(source, "FogPS", "NCWE.Fog", "ps_5_0").Span);
+		_fogMixVs = Device.CreateVertexShader(ShaderCache.Compile(FogMixShader, "MixVS", "NCWE.FogMix", "vs_5_0").Span);
+		_fogMixPs = Device.CreatePixelShader(ShaderCache.Compile(FogMixShader, "MixPS", "NCWE.FogMix", "ps_5_0").Span);
 		_fogBuffer = Device.CreateBuffer(new BufferDescription((uint)(MaximumFogBoxes * Marshal.SizeOf<FogGpu>()), BindFlags.ShaderResource, ResourceUsage.Dynamic, CpuAccessFlags.Write, ResourceOptionFlags.BufferStructured, (uint)Marshal.SizeOf<FogGpu>()));
 		_fogView = Device.CreateShaderResourceView(_fogBuffer);
 		_fogLightBuffer = Device.CreateBuffer(new BufferDescription((uint)(_fogLightIndices.Length * 4), BindFlags.ShaderResource, ResourceUsage.Dynamic, CpuAccessFlags.Write, ResourceOptionFlags.BufferStructured, 4u));
@@ -286,11 +385,13 @@ Texture2DMS<uint2> SceneStencil : register(t13);
 Texture2D<float> SceneDepth : register(t12);
 Texture2D<uint2> SceneStencil : register(t13);
 #endif
-struct FogBox { float4 m0, m1, m2, i0, i1, i2, color, shape, extra; };
+struct FogBox { float4 m0, m1, m2, i0, i1, i2, color, shape, extra, over; };
 struct PreviewLight { float3 position; float radius; float3 color; float spot; float3 direction; float cosOuter; float cosInner; float3 pad; };
 StructuredBuffer<PreviewLight> PreviewLights : register(t3);
 StructuredBuffer<FogBox> Fogs : register(t14);
 StructuredBuffer<uint> FogLightIndex : register(t15);
+struct LightShape { float4 a, b, c, d; };
+StructuredBuffer<LightShape> LightShapes : register(t127);
 // The shadow cubes, read as the scene's LightShadow does (ShadowMaps.cs, pad.z = slot + 1).
 TextureCubeArray<float> ShadowMaps : register(t121);
 SamplerComparisonState ShadowCmp : register(s7);
@@ -312,19 +413,52 @@ FOut FogVS(uint vertex:SV_VertexID, uint instance:SV_InstanceID) {
   o.position.z = max(o.position.z, 0);
   return o;
 }
+StructuredBuffer<float4> StudioParams : register(t126);
+float LightFlicker(LightShape s) { if (s.c.z <= 0 || StudioParams[1].y < .5) return 1; float p = max(floor(s.c.w)/1000, .01); float t = frac(StudioParams[1].x/p + frac(s.c.w)); return 1 - s.c.z*(1 - abs(1 - 2*t)); }
+" + LampFunctions + @"
+// How far inside a box a point is: 0 at its faces, 1 at its middle.
+float Inside(FogBox b, float3 at) {
+  float3 q = abs(float3(dot(at, b.i0.xyz) + b.i0.w, dot(at, b.i1.xyz) + b.i1.w, dot(at, b.i2.xyz) + b.i2.w))*2;
+  return saturate(1 - max(q.x, max(q.y, q.z)));
+}
+float Thickness(FogBox b, float3 at) { float e = Inside(b, at); return saturate(e/max(b.shape.y, 1e-7))*saturate(e/max(b.shape.z, 1e-7)); }
+// The density left to a box at a point, once the boxes ahead of it have taken their share of the air there.
+// ahead: where the ray enters and leaves each of them, t: how far along it the point is.
+float Share(FogBox b, float3 at, float t, float2 ahead[8], uint count) {
+  float left = Thickness(b, at);
+  [loop] for (uint k = 0; k < count; k++) {
+    if (t < ahead[k].x || t > ahead[k].y) continue;
+    FogBox o = Fogs[FogLightIndex[(uint)b.over.x + k]]; left *= o.shape.z <= 0 ? 0 : 1 - saturate(Inside(o, at)/o.shape.z);
+  }
+  return left;
+}
+// The light of the probes at a point of the air (ProbeAir, in the materials' shader, takes a whole way). a: how much of it they cover.
+StructuredBuffer<uint4> AmbientProbes : register(t115);
+float4 AmbientOf(uint k, uint value) { return asfloat(AmbientProbes[k*18 + value]); }
+float4 ProbeAirAt(float3 at) {
+  float3 light = 0; float cover = 0, previous = -1; uint count = min((uint)AmbientOf(0, 4).y, 32u);
+  [loop] for (uint k = 0; k < count; k++) {
+    float4 i0 = AmbientOf(k, 0), i1 = AmbientOf(k, 1), i2 = AmbientOf(k, 2), falloff = AmbientOf(k, 3);
+    if (AmbientOf(k, 4).x < .5) continue;
+    float3 d = (1 - abs(.95*float3(dot(at, i0.xyz) + i0.w, dot(at, i1.xyz) + i1.w, dot(at, i2.xyz) + i2.w)))*falloff.xyz;
+    float w = saturate(min(d.x, min(d.y, d.z)));
+    if (w <= 0) continue;
+    float keep = 1 - saturate(falloff.w - previous)*w, under = previous > 0 ? previous : falloff.w; previous = under + (falloff.w - under)*w;
+    cover = cover*keep + w; light = light*keep + w*AmbientOf(k, 17).rgb;
+  }
+  return float4(light/max(cover, 1), min(cover, 1));
+}
 float3 Lin(float3 c) { return pow(saturate(c), 2.2); }
-float3 Aces(float3 x) { return saturate((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14)); }
-float3 Display(float3 c) { return pow(Aces(c*max(TimeExposure.y, .5)), 1/2.2); }
+" + GradeFunction + @"
 float4 FogPS(FOut v
-#ifdef FOG_MSAA
-  , uint sampleIndex : SV_SampleIndex
-#endif
 ) : SV_TARGET {
   FogBox b = Fogs[v.box];
   if (b.shape.x < 0) return float4(.5, 0, .5, .5);
+  // Clear air: a volume with nothing in it only takes the place of others.
+  if (b.shape.x <= 0) discard;
   int2 pixel = int2(v.position.xy);
 #ifdef FOG_MSAA
-  float depth = SceneDepth.Load(pixel, sampleIndex); uint mark = SceneStencil.Load(pixel, sampleIndex).g;
+  float depth = SceneDepth.Load(pixel, 0); uint mark = SceneStencil.Load(pixel, 0).g;
 #else
   float depth = SceneDepth.Load(int3(pixel, 0)); uint mark = SceneStencil.Load(int3(pixel, 0)).g;
 #endif
@@ -343,70 +477,72 @@ float4 FogPS(FOut v
   float3 tn = min(t0, t1), tf = max(t0, t1);
   float enter = max(max(max(tn.x, tn.y), tn.z), 0), leave = min(min(min(tf.x, tf.y), tf.z), surface);
   if (leave <= enter) discard;
-  float density = b.shape.x, falloff = b.shape.y, blend = max(b.shape.z, 1e-3), height = b.shape.w;
-  // Density s*exp(-k*h) with h the height above the box's floor, linear along the ray:
-  // h(t) = h0 + r*t. Its integral from enter to leave in closed form, no ray march.
-  float h0 = (o.z + .5)*height, r = d.z*height, k = falloff, x = k*r;
-  float span = leave - enter;
-  float integral = abs(x) < 1e-4 ? exp(-k*(h0 + r*(enter + leave)*.5))*span
-    : (exp(-k*(h0 + r*enter)) - exp(-k*(h0 + r*leave)))/x;
-  // The soft faces (blend falloff): the weight at the middle of the path inside the box.
-  float3 mid = o + d*(enter + leave)*.5;
-  float3 edge = (.5 - abs(mid))*2;
-  float w = saturate(min(min(edge.x, edge.y), edge.z)/blend);
-  float tau = density*w*integral;
-  float fog = 1 - exp(-tau);
-  if (fog < .002) discard;
-  // Lit by the sky by day; in the lights-only view (night, interior, world light off), a faint ambient.
-  float3 ambient = LightInfo.y > .5 ? float3(.04, .045, .06) : Lin(Horizon.rgb)*.9 + Lin(Zenith.rgb)*.3;
-  float3 c = b.color.rgb*ambient*b.color.a;
-  // The lights scattered by the fog, in the lights-only view. For each light, the path inside the
-  // box is cut to the light's sphere, and the shading's falloff 1/(d^2+1) is integrated along it
-  // in closed form: with tp the ray's nearest point to the light and q^2 = h^2+1 (h the distance
-  // of that point), the integral from a to b is (atan((b-tp)/q) - atan((a-tp)/q))/q. Isotropic
-  // phase 1/(4 pi); spot cones taken at the nearest point; averaged over the path in the box.
-  [branch] if (LightInfo.y > .5 && b.extra.x > 0) {
+  // Density: full inside, down to nothing at the faces over the share DensityFalloff of the half size; the volume's own share of the
+  // air goes the same way over BlendFalloff, and what is left goes to the volumes it overlaps, by priority (Share).
+  float span = leave - enter, jitter = frac(52.9829189*frac(dot(v.position.xy, float2(.06711056, .00583715))));
+  // Where the ray is in each volume ahead of this one; one without a soft edge that holds the whole way leaves nothing.
+  float2 ahead[8]; uint overs = min((uint)b.over.y, 8u);
+  [loop] for (uint w = 0; w < overs; w++) {
+    FogBox a = Fogs[FogLightIndex[(uint)b.over.x + w]];
+    float3 ao = float3(dot(eye, a.i0.xyz) + a.i0.w, dot(eye, a.i1.xyz) + a.i1.w, dot(eye, a.i2.xyz) + a.i2.w);
+    float3 ad = float3(dot(dir, a.i0.xyz), dot(dir, a.i1.xyz), dot(dir, a.i2.xyz)); ad = 1/(abs(ad) > 1e-8 ? ad : 1e-8);
+    float3 a0 = (-.5 - ao)*ad, a1 = (.5 - ao)*ad, an = min(a0, a1), af = max(a0, a1);
+    ahead[w] = float2(max(max(an.x, an.y), an.z), min(min(af.x, af.y), af.z));
+    if (a.shape.z <= 0 && ahead[w].x <= enter && ahead[w].y >= leave) discard;
+  }
+  float mean = 0;
+  [unroll] for (uint n = 0; n < 6; n++) { float t = enter + span*(n + jitter)/6; mean += Share(b, eye + dir*t, t, ahead, overs); }
+  mean /= 6;
+  float amount = b.shape.x*mean*span, tau = amount*b.shape.w;
+  float fog = 1 - exp(-tau), kept = tau > 1e-4 ? fog/tau : 1;
+  // The room's probes light the air of a room, the sky the rest; in the lights-only view the rest is dark but for a faint sky.
+  float3 sky = LightInfo.y > .5 ? float3(.02, .024, .035) : Lin(Horizon.rgb)*.215 + Lin(Zenith.rgb)*.785;
+  float4 room = StudioParams[13].y > .5 ? ProbeAirAt(eye + dir*(enter + span*.5)) : 0;
+  float3 c = (sky*(1 - room.a) + room.rgb)*(b.color.a*amount*kept);
+  // The lamps: the same falloff and cone as on a surface (LampTo), an isotropic phase of 1/(4 pi) times the pi of a surface's light in
+  // this unit. Eight samples at equal steps of the angle seen from the lamp (equiangular), shifted per pixel so steps do not band.
+  [branch] if (b.extra.w > .5 && b.extra.x > 0) {
     float3 scatter = 0;
-    // Only the lights listed for this box (FogLightLists): their spheres meet it.
     uint first = (uint)b.extra.z, listed = (uint)b.extra.w;
     for (uint k = 0; k < listed; k++) {
-      PreviewLight l = PreviewLights[FogLightIndex[first + k]];
+      uint li = FogLightIndex[first + k]; PreviewLight l = PreviewLights[li];
       float3 toLight = l.position - eye;
-      float tp = dot(toLight, dir);
-      float h2 = max(dot(toLight, toLight) - tp*tp, 0);
-      float r2 = l.radius*l.radius;
+      float tp = dot(toLight, dir), h2 = max(dot(toLight, toLight) - tp*tp, 0), r2 = l.radius*l.radius;
       if (h2 >= r2) continue;
-      float reach = sqrt(r2 - h2);
-      float a = max(enter, tp - reach), bb = min(leave, tp + reach);
-      if (bb <= a) continue;
-      float q = sqrt(h2 + 1);
-      float ta = atan((a - tp)/q), tb = atan((bb - tp)/q);
-      float along = (tb - ta)/q;
-      // God rays: a light with a shadow cube lights only the part of the path it sees. The
-      // samples sit at equal steps of the angle (equiangular sampling), so each carries the same
-      // share of the closed-form integral above: their lit fraction scales it, without bias.
-      // Eight samples, shifted per pixel (interleaved gradient noise) so steps do not band.
-      [branch] if (b.extra.y > .5 && l.pad.z > .5) {
-        float jitter = frac(52.9829189*frac(dot(v.position.xy, float2(.06711056, .00583715))));
-        float lit = 0;
-        [unroll] for (uint k = 0; k < 8; k++) {
-          float t = tp + q*tan(lerp(ta, tb, (k + jitter)/8));
-          lit += LightShadow(l, eye + dir*t);
-        }
-        along *= lit/8;
-      }
-      float cone = 1;
-      if (l.spot > .5) {
-        float3 nearest = eye + dir*clamp(tp, a, bb);
-        float3 fromLight = normalize(nearest - l.position);
-        cone = saturate((dot(fromLight, l.direction) - l.cosOuter)/max(l.cosInner - l.cosOuter, 1e-3));
+      float reach = sqrt(r2 - h2), from = max(enter, tp - reach), to = min(leave, tp + reach);
+      if (to <= from) continue;
+      float q = sqrt(h2 + .0025), ta = atan((from - tp)/q), tb = atan((to - tp)/q), sum = 0;
+      [unroll] for (uint m = 0; m < 8; m++) {
+        float along = q*tan(lerp(ta, tb, (m + jitter)/8)); float3 at = eye + dir*(tp + along);
+        float light = LampTo(li, l, at).light*Share(b, at, tp + along, ahead, overs)*(q*q + along*along);
+        [branch] if (light > 0 && b.extra.y > .5 && l.pad.z > .5) light *= LightShadow(l, at);
+        sum += light;
       }
       // The light's own share in the fog (the game's scaleVolFog / 100, in pad.y).
-      scatter += l.color*along*cone*l.pad.y;
+      scatter += l.color*(sum*(tb - ta)/(8*q)*l.pad.y);
     }
-    c += b.color.rgb*scatter*b.extra.x*(1/(4*3.14159265))/max(span, .25);
+    c += scatter*(b.shape.x*b.extra.x*(LightInfo.y > .5 ? 1 : 1/max(StudioParams[1].w, 1))*.25*exp(-tau*.5));
   }
-  return float4(Display(c)*fog, fog);
+  c *= b.color.rgb;
+  if (fog < 1e-4 && max(c.r, max(c.g, c.b)) < 1e-6) discard;
+  return float4(c*Vignette(ndc), fog);
+}
+";
+
+	private const string FogMixShader = @"
+cbuffer MaterialFrame : register(b4) { float4 TimeExposure; float4 SunColor; };
+Texture2D<float4> Shown : register(t14);
+Texture2D<float4> Air : register(t15);
+StructuredBuffer<float4> StudioParams : register(t126);
+" + GradeFunction + @"
+float4 MixVS(uint i : SV_VertexID) : SV_POSITION { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+float4 MixPS(float4 position : SV_POSITION) : SV_TARGET {
+  int3 pixel = int3(position.xy, 0); float4 air = Air.Load(pixel);
+  if (air.a < 1e-4 && max(air.r, max(air.g, air.b)) < 1e-6) discard;
+  float4 shown = Shown.Load(pixel);
+  // What the search for the light misses by falls out, since only the change it makes is drawn.
+  float3 light = LightBehind(shown);
+  return float4(saturate(shown.rgb + Display(light*(1 - air.a) + air.rgb) - Display(light)), shown.a);
 }
 ";
 }

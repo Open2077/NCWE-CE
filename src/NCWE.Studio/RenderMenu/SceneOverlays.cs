@@ -63,6 +63,10 @@ public static partial class RenderMenu
 			sub.Items.Add(ViewToggle(o.Text(), o.Glyph, o.Get, v => { o.Set(v); ApplyVolumes(); }));
 		}
 		sub.Items.Add(new MenuFlyoutSeparator());
+		ToggleMenuFlyoutItem coverage = ViewToggle(L.T("What each probe lights"), "\uE790", () => _s.OverlayProbeCoverage, v => { _s.OverlayProbeCoverage = v; ApplyVolumes(); });
+		ToolTipService.SetToolTip(coverage, L.T("Paints each surface with the colour of the reflection probe that gives it ambient light. Stripes: two probes mix there. Red: no probe."));
+		sub.Items.Add(coverage);
+		sub.Items.Add(new MenuFlyoutSeparator());
 		sub.Items.Add(ViewToggle(L.T("Fill the volumes"), "", () => _s.VolumesFill, v => { _s.VolumesFill = v; ApplyVolumes(); }));
 		sub.Items.Add(ViewToggle(L.T("Volume labels"), "", () => _s.VolumesLabels, v => { _s.VolumesLabels = v; ApplyVolumes(); }));
 		MenuFlyoutSubItem range = ViewSub(L.T("Volumes within"), "");
@@ -114,7 +118,7 @@ public static partial class RenderMenu
 	private static void ApplyVolumes()
 	{
 		string overlays = string.Join(",", VolumeOverlays.Select(o => $"\"{o.Key}\":{(o.Get() ? "true" : "false")}"));
-		string json = $"{{\"op\":\"api.view\",\"overlay\":{{{overlays}}},\"volumes\":{{\"mode\":{(_volumesMode ? "true" : "false")},\"fill\":{(_s.VolumesFill ? "true" : "false")},\"labels\":{(_s.VolumesLabels ? "true" : "false")},\"range\":{Math.Clamp(_s.VolumesRange, 50, 400).ToString(CultureInfo.InvariantCulture)}}}}}";
+		string json = $"{{\"op\":\"api.view\",\"overlay\":{{{overlays},\"probe_coverage\":{(_s.OverlayProbeCoverage ? "true" : "false")}}},\"volumes\":{{\"mode\":{(_volumesMode ? "true" : "false")},\"fill\":{(_s.VolumesFill ? "true" : "false")},\"labels\":{(_s.VolumesLabels ? "true" : "false")},\"range\":{Math.Clamp(_s.VolumesRange, 50, 400).ToString(CultureInfo.InvariantCulture)}}}}}";
 		using JsonDocument command = JsonDocument.Parse(json);
 		RenderSettings.Apply(command.RootElement);
 	}

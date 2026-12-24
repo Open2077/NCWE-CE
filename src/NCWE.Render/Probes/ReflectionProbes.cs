@@ -53,15 +53,16 @@
 // - Shading (ProbeReflection): a pixel inside a box takes that probe's reflection, box-projected when the
 //   node asks for it, along the game's dominant direction and at the game's mip for the roughness (both read in
 //   m_shaderLightIntegrate's DXIL), faded by the node's edgeScale, highest priority first. A pixel of
-//   an interior channel takes none. Where no probe covers it the sky reflection stays.
+//   an interior channel takes none. Where no probe covers it the sky reflection stays, dimmed by the light of the place (SkyMirror).
+//   A probe covers what is mirrored by its own whole weight, also where the baked light silences its ambient.
 // - Dimming (ProbeDimming), read in the same DXIL: the game multiplies each probe's sample by
 //   saturate(luma(the pixel's GI diffuse) / luma(the probe's ambient cube at the normal) + bias), the bias
-//   1 - reflectionDimming (DimmingBias). A probe relit brighter than the light the pixel itself gets is dimmed to it, so a shaded floor
+//   1 - reflectionDimming, at least the ambient's reflectionCompensation (DimmingBias). A probe relit brighter than the light the pixel itself gets is dimmed to it, so a shaded floor
 //   does not mirror a sunlit facade at the probe's brightness. Studio's pixel ambient stands in for the game's GI: the
 //   open sky's ambient cube (SkyCube, in the probe's unit) times the pixel's sky visibility, plus the GI bounce when on.
 //   Studio's own sky term is not the integral of its sky colours, so it is not used for the ratio.
-// Not done: relighting by the local lights, the game's ambient cube and sky specular, the emission of probes with ambient,
-// the height fog of global probes, the sky's occlusion, the game's neighbour modes.
+// Not done: relighting by the local lights, the emission of probes with ambient,
+// the height fog of global probes, the game's neighbour modes.
 // Switches: view_settings effects.reflection_probes, effects.reflection_strength, effects.probe_sun_shadows, effects.probe_dimming,
 // effects.probe_game_relight, effects.probe_rough_ambient, effects.probe_world_sun_shadow; debug.probe_view draws the nearest
 // probe's cube along the view instead of the shading (from the probe's centre it must match the scene).
@@ -353,10 +354,15 @@ public sealed partial class D3DRenderer
 		return FormattableString.Invariant($"{(LightsOnly ? 1 : 0)}|{sun.X:F2},{sun.Y:F2},{sun.Z:F2}|{horizon.X:F2},{horizon.Y:F2},{horizon.Z:F2}|{ProbeFaceMap}|{(ProbeSunShadows ? 1 : 0)}|{(ProbeGameRelight ? 1 : 0)}|{ProbeSunMask}");
 	}
 
-	// The game's bias for a probe: 1 - x clamped to 0.01 .. 1, x a float of the probe's render proxy (Cyberpunk2077.exe 2.5,
-	// the probe constants' fill at 0x14340cfc6 to 0x14340cfe4, row 1 w). That x is the node's reflectionDimming is inferred
-	// from its name: the copy from node to proxy was not read. 1 when the dimming is off, which leaves the reflection as relit.
-	private static float DimmingBias(float dimming) => ProbeDimming ? Math.Clamp(1f - dimming, 0.01f, 1f) : 1f;
+	// How much of a mirrored probe or sky stays however dark the place: the ambient's reflectionCompensation (0.3 in the game's
+	// master environment and its weathers). Without it, metal in a dim room goes black.
+	internal const float ReflectionCompensation = 0.3f;
+
+	// The game's bias for a probe: 1 - x clamped to max(reflectionCompensation, 0.01) .. 1, x a float of the probe's render proxy
+	// (Cyberpunk2077.exe 2.5, the probe constants' fill at 0x14340cfc6 to 0x14340cfe4, row 1 w). That x is the node's
+	// reflectionDimming is inferred from its name: the copy from node to proxy was not read. 1 when the dimming is off, which
+	// leaves the reflection as relit.
+	private static float DimmingBias(float dimming) => ProbeDimming ? Math.Clamp(1f - dimming, MathF.Max(ReflectionCompensation, 0.01f), 1f) : 1f;
 
 	// An ambient cube (AmbientCube): the Rec. 601 luma of an axis, and an axis as rgb (zero before the probe's first build).
 	private static float Luma(float[] rgb, int axis) => 0.299f * rgb[3 * axis] + 0.587f * rgb[3 * axis + 1] + 0.114f * rgb[3 * axis + 2];

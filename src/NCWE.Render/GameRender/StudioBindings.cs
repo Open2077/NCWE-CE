@@ -23,6 +23,7 @@ public sealed partial class D3DRenderer
 		context.PSSetShaderResource(112u, _aoView);
 		context.PSSetShaderResource(113u, _giTexBound);
 		context.PSSetShaderResource(114u, _giInfoBound);
+		context.PSSetShaderResource(115u, _ambientView);
 		context.PSSetSampler(9u, _reflectSampler);
 		context.PSSetShaderResource(121u, _shadowView);
 		context.PSSetSampler(7u, _shadowSampler);

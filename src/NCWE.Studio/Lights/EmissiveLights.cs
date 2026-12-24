@@ -392,7 +392,8 @@ public static class EmissiveLights
 		{
 			return ScreenRadiance(index, m);
 		}
-		ulong texture = m.Kind == SurfaceKind.Emissive ? m.BaseColor : m.Emissive;
+		// A sign's picture only picks its colors: its own stands for them.
+		ulong texture = m.Sign is not null ? 0 : m.Kind == SurfaceKind.Emissive ? m.BaseColor : m.Emissive;
 		Vector3 mean = texture != 0 ? (TextureMean(index, texture)?.Rgb ?? new Vector3(0.5f)) : Vector3.One;
 		return m.EmissiveColor * m.EmissiveIntensity * mean;
 	}
@@ -427,9 +428,9 @@ public static class EmissiveLights
 			// alpha-blended one shows by its coverage.
 			float weights = MathF.Max(layers.Intensity.X, 0f) + MathF.Max(layers.Intensity.Y, 0f) + MathF.Max(layers.Intensity.Z, 0f) + MathF.Max(layers.Intensity.W, 0f);
 			float coverage = layers.Additive > 0.5f ? 1f : Math.Clamp(mean.Alpha * weights * m.BaseColorScale.W, 0f, 1f);
-			return gain * mean.Rgb * (weights * coverage);
+			return gain * (m.Picture?.Shown(mean.Rgb) ?? mean.Rgb) * (weights * coverage);
 		}
-		return gain * mean.Rgb;
+		return m.Picture is { } picture ? picture.Shown(mean.Rgb * m.EmissiveColor) * m.EmissiveIntensity : gain * mean.Rgb;
 	}
 
 	internal readonly record struct Mean(Vector3 Rgb, float Alpha);

@@ -7,24 +7,26 @@
 // WolvenKit's CGIDataReader.
 // - GiCells (below) reads the cells whose centre lies within the game's streaming distance of the camera (153 m, the
 //   worldGINode streamingDistance), on its own below-normal thread, through Studio's archive reader. It wakes only when
-//   a drawn frame's camera moved by a few metres: no timer. A cell is decoded once: its bricks (4 m, one normal each, the
-//   mean albedo of their palette runs), its probes (position, six ambient-cube faces, each a list of factors into the
-//   bricks and a sky visibility), its tetrahedra (four probes, four neighbours) and its 32³ lookup grid. The surfels are
-//   not kept: their position is not decoded, so each brick is lit as one sample (A-brick).
+//   a drawn frame's camera moved by a few metres: no timer. A cell is decoded once: its bricks (4 m, one normal each), its probes (position, six ambient-cube faces, each a list of factors into the
+//   bricks and a sky visibility), its tetrahedra (four probes, four neighbours) and its 32³ lookup grid, and the bricks'
+//   points (GiPoints: 0.25 m apart, each with its own colour).
 // - The GPU set: the cells of a 7 x 7 x 7 window around the camera's cell, in structured buffers (t1 to t5 of the pass,
 //   ready-state layer "gi").
-// - Relight, only when the cell set, the sun, the sun's map or the lamps change: BrickCS lights each brick by the sun with one
-//   tap of the sun map (SunShadow.cs), albedo / pi x sun x N.L, and by the lamps; GatherCS sums each probe face's
-//   factors (weight / 4096) into the face's bounce and keeps its sky visibility (dead probes, with neither, are marked -1).
+// - Relight, only when the cell set, the sun, the sun's map or the lamps change, as the game's m_giLitBrickLights has it for each
+//   point: DirectCS lights every point of a brick by the sun (one tap of the sun map, SunShadow.cs) and the lamps, times
+//   (albedo / pi + lightScaleCompensation), and keeps the brick's mean; GatherCS sums each probe face's factors (weight / 4096)
+//   into the face's light and keeps its sky visibility (dead probes, with neither, are marked -1); BounceCS gives each brick back
+//   what its probes gathered, times lerp(1, albedo, multiBouceSaturation) and multiBouceScale. The game goes round once a
+//   frame and never stops; here the last two go round GiRounds times at a relight, where little is left to add.
 // - The lamps, as the game's m_giLitBrickLights does: the lights Studio uploads this frame
 //   (UploadPreviewLights hands each one to KeepGiLight, units, outdoor lamps off by day and area cones applied), except the
 //   emissive stand-ins (the game's emissiveScale is 0), each times its node's scaleGI / 100 (a light with 0 is left out) and
-//   the environment's localLightsScale. A brick takes the first 32 lamps whose radius + 3 m holds it; each lights a 3 x 3 grid
-//   over the brick's 4 m face: windowed inverse square (1 - (d^2/r^2)^2)^2 / (d^2 + s^2), or 1 - d/r for a linear light,
-//   times N.L and the spot's cone, no shadow and no light channel (the game's shader has neither). Brick radiance adds
-//   (albedo / pi + lightScaleCompensation) x the lamps' irradiance. By day the lamps' part is divided by the day gain, as
+//   the environment's localLightsScale. A brick takes the first 32 lamps whose radius + 3 m holds it: windowed inverse square
+//   (1 - (d^2/r^2)^2)^2 / max(d^2, 1e-4), or 1 - d/r for a linear light, times N.L and the spot's cone, no shadow and no light
+//   channel (the game's shader has neither). A lamp whose intensity x scaleGI / 100 has a square of 0.01 or less is left out, as
+//   the game's list leaves it. By day the lamps' part is divided by the day gain, as
 //   the material counts lamps against the sun. The lamp list (at most 256, those reaching the loaded cells) is rebuilt only
-//   when an uploaded light, a light node or the light-shape settings change.
+//   when an uploaded light or a light node changes.
 // - The lamps' scale, so that a lamp's bounce keeps the game's ratio to its direct light:
 //   [read] game, CPU (exe 2.5 at 0x14349a91a-0x14349a95a): a GI lamp's colour is the light's colour x 1/(4 pi) x scaleGI x
 //   0.01; lamps with a radius of 0.25 m or less are left out (0x14349a922).
@@ -36,11 +38,7 @@
 //   direct irradiance a surface at the brick would get, x scaleGI / 100 x localLightsScale.
 //   Studio: PreviewLight.Color is linear colour x candela x 2^EV x 4 pi / 45 (LightUnits.cs), and its direct light
 //   on a surface is pi x Color x falloff x N.L (the shader's BRDF line, diffuse / pi x Color x ... x pi). So a lamp here
-//   is pi x Color x scaleGI / 100 x localLightsScale, with the falloff Studio's direct light uses: s is the source radius it
-//   floors the distance with (LightShapes.cs Falloff: at least 5 cm, a clamped area light at least LightMinRadius,
-//   1 m for a light without a node or with the shapes off). The game floors d^2 at 1e-4 only (blob, FMax before the
-//   division), on surfels that lie on geometry; a brick's grid point can sit on the lamp, where 1e-4 would multiply its
-//   light by up to 10^4.
+//   is pi x Color x scaleGI / 100 x localLightsScale.
 // - The pass, once per drawn frame after the kept depth (ScreenReflections.cs CaptureKeptFrame), at half resolution
 //   (Ultra: full): each texel's position and normal from the kept depth, its cell, the lookup grid's tetrahedron, a walk
 //   through the neighbours of at most 9 steps, the barycentric weights of the four probes, each probe's three faces chosen
@@ -105,8 +103,17 @@ internal sealed class GiCell
 	// The core's minimum corner (game space): the cell index x 64.
 	public Vector3 Core;
 
-	// Two per brick: (sample point, normal axis 0..5 for +X, -X, +Y, -Y, +Z, -Z), (linear albedo, flag bits 30-31).
+	// Per brick: (its minimum corner, normal axis 0..5 for +X, -X, +Y, -Y, +Z, -Z, plus 8 where the bake says no sun comes).
 	public Vector4[] Bricks = Array.Empty<Vector4>();
+
+	// Per brick: (first point, points, first bounce, bounces).
+	public GiU4[] Spans = Array.Empty<GiU4>();
+
+	// GiPoints.Pack.
+	public uint[] Points = Array.Empty<uint>();
+
+	// The light that comes back to a brick: (the share of it, the probe's face).
+	public Vector4[] Bounces = Array.Empty<Vector4>();
 
 	// Six per probe: (first factor, factor count, 0, sky visibility x 4096 | dead << 16).
 	public GiU4[] Faces = Array.Empty<GiU4>();
@@ -114,13 +121,14 @@ internal sealed class GiCell
 	// Weight (1/4096) in the low 16 bits, brick index in the high 16.
 	public uint[] Factors = Array.Empty<uint>();
 
-	// Per tetrahedron: four probe indices, four neighbours (0xFFFF none), two per uint.
+	// Per tetrahedron: four probe indices (their bit 15: walled off, the tetrahedron's own mark), four neighbours (0xFFFF none), two per uint.
 	public GiU4[] Tets = Array.Empty<GiU4>();
 
 	// Three per tetrahedron: the barycentric rows over core-relative positions (lambda_i = dot(r.xyz, p) + r.w).
 	public Vector4[] Rows = Array.Empty<Vector4>();
 
-	// 32³ starting tetrahedra, x fastest, 2 m voxels over the 64 m core.
+	// 32³ voxels of 2 m over the 64 m core, x fastest, two entries each: the starting tetrahedra of the four nets, 16 bits
+	// each (0xFFFF none), in the order of GiVolume.Net. The nets share no tetrahedron.
 	public uint[] Lookup = Array.Empty<uint>();
 
 	public int Probes;
@@ -132,7 +140,7 @@ internal sealed class GiCell
 	// Mean sky visibility per face over the live probes, for the reply.
 	public float[] SkyMean = new float[6];
 
-	public long Bytes => Bricks.Length * 16L + Faces.Length * 16L + Factors.Length * 4L + Tets.Length * 16L + Rows.Length * 16L + Lookup.Length * 4L;
+	public long Bytes => Bricks.Length * 16L + Spans.Length * 16L + Points.Length * 4L + Bounces.Length * 16L + Faces.Length * 16L + Factors.Length * 4L + Tets.Length * 16L + Rows.Length * 16L + Lookup.Length * 4L;
 
 	public double ReadMs, DecodeMs;
 }
@@ -145,9 +153,11 @@ internal sealed class GiSet
 	// The window's minimum cell (game cell indices).
 	public (int X, int Y, int Z) Origin;
 
-	public Vector4[]? Bricks;
+	public Vector4[]? Bricks, Bounces;
 
-	public GiU4[]? Faces;
+	public GiU4[]? Faces, Spans;
+
+	public uint[]? Points;
 
 	public uint[]? Factors;
 
@@ -160,7 +170,7 @@ internal sealed class GiSet
 	// Per window cell (7³): (probe base, tetrahedron base, lookup slot, 1 when loaded).
 	public GiU4[]? Window;
 
-	public int BrickCount, FaceCount, FactorCount, TetCount, CellCount;
+	public int BrickCount, PointCount, FaceCount, FactorCount, TetCount, CellCount;
 
 	public long Bytes;
 }
@@ -192,19 +202,19 @@ public sealed partial class D3DRenderer
 	private struct GiLamp
 	{
 		// Game space: (position, radius), (irradiance colour, flags: bit 0 windowed inverse square), (spot axis, the cone's scale
-		// and bias as two halves; 0 and 1 without a cone): the game's SimpleLight. Shape.x: the square of the source radius
-		// Studio's direct light floors the distance with.
-		public Vector4 Position, Colour, Axis, Shape;
+		// and bias as two halves; 0 and 1 without a cone): the game's SimpleLight.
+		public Vector4 Position, Colour, Axis;
 	}
 
 	// The irradiance of Studio's direct light per unit of PreviewLight.Color and of falloff (the pi of its BRDF line).
 	private const float StudioIrradiancePerColour = MathF.PI;
 
-	// Studio's direct falloff floors: the source radius at least 5 cm (Falloff's .0025); 1 m without a node or shapes.
-	private const float GiMinSourceRadius2 = 0.0025f, GiStudioPointRadius2 = 1f;
+	// PreviewLight.Color (4 pi / 45 of the game's intensity) to that intensity: the game's list leaves out a lamp whose intensity x
+	// scaleGI / 100 has a square of 0.01 or less, and one of a radius of 0.25 m or less.
+	private const float GameIntensityPerColour = 45f / (4f * MathF.PI), GiLampFloor = .01f, GiLampRadiusFloor = .25f;
 
-	// The light-shape settings the lamp list was built with: a change rebuilds it.
-	private float _giLampShapeKey = float.NaN;
+	// Rounds of the light between bricks and probes at a relight.
+	private const int GiRounds = 12;
 
 	private ID3D11Buffer? _giLamps;
 
@@ -250,15 +260,13 @@ public sealed partial class D3DRenderer
 	{
 		int count = GatherLights && _giLampsOn ? Math.Min(_previewCount, GiMaxLamps) : 0;
 		long nodes = LightNodeState.Version;
-		float shapeKey = LightShapes ? LightMinRadius : -1f;
-		if (!_giLampDirty && count == _giLampKept && nodes == _giLampNodes && shapeKey == _giLampShapeKey)
+		if (!_giLampDirty && count == _giLampKept && nodes == _giLampNodes)
 		{
 			return _giLampVersion;
 		}
 		_giLampDirty = false;
 		_giLampKept = count;
 		_giLampNodes = nodes;
-		_giLampShapeKey = shapeKey;
 		// The loaded window's bounds in game space, each lamp's reach (radius + 3 m) tested against it.
 		Vector3 low = new Vector3(_giOrigin.X, _giOrigin.Y, _giOrigin.Z) * 64f, high = low + new Vector3(GiCells.Window * 64f);
 		int n = 0, scaled = 0;
@@ -275,7 +283,7 @@ public sealed partial class D3DRenderer
 			{
 				scaled++;
 			}
-			if (scale <= 0f || l.Color.X + l.Color.Y + l.Color.Z <= 0f)
+			if (scale <= 0f || l.Radius <= GiLampRadiusFloor || (l.Color * (scale * GameIntensityPerColour)).LengthSquared() <= GiLampFloor)
 			{
 				continue;
 			}
@@ -291,17 +299,11 @@ public sealed partial class D3DRenderer
 			Vector3 axis = cone && l.Direction.LengthSquared() > 1e-8f ? Vector3.Normalize(Coordinates.ViewToGame(l.Direction)) : Vector3.UnitZ;
 			uint halves = BitConverter.HalfToUInt16Bits((Half)coneScale) | ((uint)BitConverter.HalfToUInt16Bits((Half)coneBias) << 16);
 			uint flags = node?.Attenuation == "LA_Linear" ? 0u : 1u;
-			// The source radius Studio's direct light (LightShapes.cs) floors this lamp's distance with.
-			float source = node is { } shaped && LightShapes
-				? (shaped.ClampAttenuation && shaped.Type == "LT_Area" ? MathF.Max(shaped.SourceRadius, LightMinRadius) : shaped.SourceRadius)
-				: 1f;
-			float source2 = node != null && LightShapes ? MathF.Max(source * source, GiMinSourceRadius2) : GiStudioPointRadius2;
 			_giLampOut[n++] = new GiLamp
 			{
 				Position = new Vector4(p, l.Radius),
 				Colour = new Vector4(l.Color * (StudioIrradiancePerColour * scale * GiLocalLightsScale), BitConverter.UInt32BitsToSingle(flags)),
 				Axis = new Vector4(axis, BitConverter.UInt32BitsToSingle(halves)),
-				Shape = new Vector4(float.IsFinite(source2) ? source2 : GiStudioPointRadius2, 0f, 0f, 0f),
 			};
 		}
 		_giLampCount = n;
@@ -367,7 +369,7 @@ public sealed partial class D3DRenderer
 	private struct GiPassGpu
 	{
 		// The kept frame's clip space to camera-relative view space; Eye (its origin, the depth mip); Size (width, height,
-		// fade start, fade end); Win (the window's minimum cell, its size); Misc (the side faces' open-field sky, 0, 0, 0); Clip
+		// fade start, fade end); Win (the window's minimum cell, its size); Misc (the side faces' open-field sky, the GI volumes, 0, 0); Clip
 		// (the kept view-projection's fourth column: a point's planar depth, which the material shader compares).
 		public Vector4 R0, R1, R2, R3, Eye, Size, Win, Misc, Clip;
 	}
@@ -381,13 +383,13 @@ public sealed partial class D3DRenderer
 		public Vector4 Sun, SunColour, R0, R1, R2, R3, Centre, Counts, Lamps;
 	}
 
-	private ID3D11Buffer? _giBricks, _giBrickLit, _giFaces, _giFactors, _giProbeLit, _giTets, _giRows, _giLookup, _giWindow, _giPassConstants, _giLightConstants;
+	private ID3D11Buffer? _giBricks, _giSpans, _giPoints, _giBounces, _giDirect, _giBrickLit, _giFaces, _giFactors, _giProbeLit, _giTets, _giRows, _giLookup, _giWindow, _giPassConstants, _giLightConstants;
 
-	private ID3D11ShaderResourceView? _giBricksView, _giBrickLitView, _giFacesView, _giFactorsView, _giProbeLitView, _giTetsView, _giRowsView, _giLookupView, _giWindowView;
+	private ID3D11ShaderResourceView? _giBricksView, _giSpansView, _giPointsView, _giBouncesView, _giDirectView, _giBrickLitView, _giFacesView, _giFactorsView, _giProbeLitView, _giTetsView, _giRowsView, _giLookupView, _giWindowView;
 
-	private ID3D11UnorderedAccessView? _giBrickLitUav, _giProbeLitUav;
+	private ID3D11UnorderedAccessView? _giDirectUav, _giBrickLitUav, _giProbeLitUav;
 
-	private ID3D11ComputeShader? _giBrickCs, _giGatherCs;
+	private ID3D11ComputeShader? _giDirectCs, _giBounceCs, _giGatherCs;
 
 	private ID3D11PixelShader? _giPs;
 
@@ -423,7 +425,7 @@ public sealed partial class D3DRenderer
 
 	private bool _giKept, _giBroken, _giSkipLogged, _giDataLogged;
 
-	private (CameraFrame Frame, long Set, long Relights, uint W, uint H) _giLastPass;
+	private (CameraFrame Frame, long Set, long Relights, uint W, uint H, long Volumes) _giLastPass;
 
 	private bool GlobalIlluminationOn => GlobalIlluminationLevel > 0 && !_giBroken && !GameWorldOff && !TransparentCapture;
 
@@ -464,67 +466,78 @@ cbuffer GiPass : register(b8) { float4 R0; float4 R1; float4 R2; float4 R3; floa
 cbuffer GiLight : register(b9) { float4 Sun; float4 SunColour; float4 S0; float4 S1; float4 S2; float4 S3; float4 SunCentre; float4 Counts; float4 LampInfo; };
 static const float PI = 3.14159265;
 static const float3 Axes[6] = { float3(1, 0, 0), float3(-1, 0, 0), float3(0, 1, 0), float3(0, -1, 0), float3(0, 0, 1), float3(0, 0, -1) };
-// The bricks lit by the sun: one tap of the sun map at each brick's sample point (game space to Studio's view space).
+// A brick's light before any comes back: the mean over its points, 0.25 m apart, each with its own colour (GiPoints).
 StructuredBuffer<float4> Bricks : register(t0);
 Texture2D<float> SunMap : register(t1);
 SamplerComparisonState Cmp : register(s0);
 RWStructuredBuffer<float4> BrickLit : register(u0);
-// The lamps (the game's SimpleLight): (position, radius), (irradiance colour, flags), (spot axis, cone scale and bias as halves),
-// (the square of Studio's source radius for this lamp, 0, 0, 0).
-struct GiLamp { float4 position; float4 colour; float4 axis; float4 shape; };
+// The lamps (the game's SimpleLight): (position, radius), (irradiance colour, flags), (spot axis, cone scale and bias as halves).
+struct GiLamp { float4 position; float4 colour; float4 axis; };
 StructuredBuffer<GiLamp> Lamps : register(t2);
-// The lamps' irradiance on a brick, as the game's m_giLitBrickLights per surfel: the first 32 lamps whose radius + 3 m holds the
-// brick, each over a 3 x 3 grid on the brick's 4 m face (its surfels are not decoded), windowed inverse square or linear, N.L,
-// the cone; no shadow. The distance is floored by the lamp's source radius as Studio's direct light floors it (the game's 1e-4
-// floor alone lets a grid point on the lamp take up to 10^4 times its light).
-float3 LampIrradiance(float3 p, float3 n) {
-  float3 t1 = abs(n.x) > .5 ? float3(0, 1, 0) : float3(1, 0, 0), t2 = abs(n.z) > .5 ? float3(0, 1, 0) : float3(0, 0, 1);
-  float3 e = 0;
-  uint count = min((uint)LampInfo.x, 256u), used = 0;
-  for (uint k = 0; k < count && used < 32; k++) {
-    GiLamp l = Lamps[k];
-    float3 v = l.position.xyz - p;
-    float reach = l.position.w + 3;
-    if (dot(v, v) >= reach*reach) continue;
-    used++;
-    uint flags = asuint(l.colour.w), cone = asuint(l.axis.w);
-    float2 sb = f16tof32(uint2(cone, cone >> 16));
-    float r2 = l.position.w*l.position.w, sum = 0;
-    [unroll] for (uint q = 0; q < 9; q++) {
-      float3 L = v - t1*((q % 3)*(4.0/3) - 4.0/3) - t2*((q / 3)*(4.0/3) - 4.0/3);
-      float d2 = max(dot(L, L), 1e-4), d = sqrt(d2);
-      L /= d;
-      float w = saturate(d2*d2/(r2*r2)), att = (flags & 1) ? (1 - w)*(1 - w)/(d2 + max(l.shape.x, 0)) : max(1 - d/l.position.w, 0);
-      sum += saturate(dot(n, L))*att*saturate(dot(l.axis.xyz, -L)*sb.x + sb.y);
-    }
-    e += l.colour.rgb*(sum/9);
-  }
-  return e;
+StructuredBuffer<uint4> Spans : register(t3);
+StructuredBuffer<uint> Points : register(t4);
+float SunAt(float3 p) {
+  if (SunCentre.w < .5) return 1;
+  float4 s = mul(float4(float3(p.x, p.z, -p.y) - SunCentre.xyz, 1), float4x4(S0, S1, S2, S3));
+  float2 uv = s.xy*float2(.5, -.5) + .5;
+  return all(uv > 0) && all(uv < 1) && s.z < 1 ? SunMap.SampleCmpLevelZero(Cmp, uv, s.z - .0005) : 1;
 }
-[numthreads(64, 1, 1)]
-void BrickCS(uint3 id : SV_DispatchThreadID) {
+[numthreads(16, 1, 1)]
+void DirectCS(uint3 id : SV_DispatchThreadID) {
   uint i = id.x;
   if (i >= (uint)Counts.x) return;
-  float4 b = Bricks[i*2], albedo = Bricks[i*2 + 1];
-  float3 n = Axes[min((uint)b.w, 5u)];
-  float NoL = saturate(dot(n, Sun.xyz)), lit = 0;
-  if (NoL > 0 && Sun.w > .5) {
-    lit = 1;
-    if (SunCentre.w > .5) {
-      float4 s = mul(float4(float3(b.x, b.z, -b.y) - SunCentre.xyz, 1), float4x4(S0, S1, S2, S3));
-      float2 uv = s.xy*float2(.5, -.5) + .5;
-      if (all(uv > 0) && all(uv < 1) && s.z < 1) lit = SunMap.SampleCmpLevelZero(Cmp, uv, s.z - .0005);
-    }
+  float4 b = Bricks[i];
+  uint4 span = Spans[i];
+  uint facing = (uint)b.w, points = min(span.y, 2047u);
+  float3 n = Axes[min(facing & 7, 5u)], middle = b.xyz + 2, c = 0;
+  float NoL = facing < 8 && Sun.w > .5 ? saturate(dot(n, Sun.xyz)) : 0;
+  uint close[32], used = 0, lamps = min((uint)LampInfo.x, 256u);
+  for (uint k = 0; k < lamps && used < 32; k++) {
+    float3 v = Lamps[k].position.xyz - middle; float reach = Lamps[k].position.w + 3;
+    if (dot(v, v) < reach*reach) close[used++] = k;
   }
-  float3 c = albedo.rgb*SunColour.rgb*(NoL*lit/PI);
-  if (LampInfo.x > .5) c += (albedo.rgb/PI + LampInfo.y)*LampIrradiance(b.xyz, n)*LampInfo.z;
+  if (NoL > 0 || used > 0) for (uint q = 0; q < points; q++) {
+    uint s = Points[span.x + q];
+    float3 p = b.xyz + float3(s & 15, (s >> 4) & 15, (s >> 8) & 15)*.25 + n*.125;
+    float3 albedo = float3(((s >> 12) & 127)/127.0, ((s >> 19) & 127)/127.0, (s >> 26)/63.0), e = 0;
+    for (uint j = 0; j < used; j++) {
+      GiLamp l = Lamps[close[j]];
+      float3 L = l.position.xyz - p;
+      float d2 = max(dot(L, L), 1e-4), d = sqrt(d2), r = l.position.w;
+      L /= d;
+      uint cone = asuint(l.axis.w);
+      float2 sb = f16tof32(uint2(cone, cone >> 16));
+      float w = saturate(d2*d2/(r*r*r*r)), att = (asuint(l.colour.w) & 1) ? (1 - w)*(1 - w)/d2 : max(1 - d/r, 0);
+      e += l.colour.rgb*(saturate(dot(n, L))*att*saturate(dot(l.axis.xyz, -L)*sb.x + sb.y));
+    }
+    e *= LampInfo.z;
+    if (NoL > 0) e += SunColour.rgb*(NoL*SunAt(p));
+    c += (albedo*albedo/PI + LampInfo.y)*e;
+  }
+  c /= max(points, 1u);
+  BrickLit[i] = float4(all(c == c) ? c : 0, 0);
+}
+// What the probes gathered, back on the bricks they see (GiPoints.Bounces).
+StructuredBuffer<float4> Direct : register(t5);
+StructuredBuffer<float4> Bounces : register(t6);
+StructuredBuffer<float4> Gathered : register(t7);
+[numthreads(64, 1, 1)]
+void BounceCS(uint3 id : SV_DispatchThreadID) {
+  uint i = id.x;
+  if (i >= (uint)Counts.x) return;
+  uint4 span = Spans[i];
+  float3 c = Direct[i].rgb;
+  for (uint k = 0; k < min(span.w, 64u); k++) {
+    float4 back = Bounces[span.z + k];
+    c += clamp(Gathered[(uint)back.w].rgb, 0, 1000)*back.rgb;
+  }
   BrickLit[i] = float4(all(c == c) ? c : 0, 0);
 }
 // Each probe face: its factors' share of the lit bricks, and its sky visibility (-1 for a dead probe).
-StructuredBuffer<uint4> Faces : register(t0);
-StructuredBuffer<uint> Factors : register(t1);
-StructuredBuffer<float4> BricksLit : register(t2);
-RWStructuredBuffer<float4> ProbeLit : register(u0);
+StructuredBuffer<uint4> Faces : register(t9);
+StructuredBuffer<uint> Factors : register(t10);
+StructuredBuffer<float4> BricksLit : register(t8);
+RWStructuredBuffer<float4> ProbeLit : register(u1);
 [numthreads(64, 1, 1)]
 void GatherCS(uint3 id : SV_DispatchThreadID) {
   uint i = id.x;
@@ -545,6 +558,8 @@ StructuredBuffer<uint> Lookup : register(t2);
 StructuredBuffer<uint4> Tets : register(t3);
 StructuredBuffer<float4> TetRows : register(t4);
 StructuredBuffer<float4> Probes : register(t5);
+StructuredBuffer<float4> Volumes : register(t6);
+StructuredBuffer<float4> Corners : register(t7);
 struct V { float4 position : SV_POSITION; };
 struct GiOut { float4 light : SV_TARGET0; float2 info : SV_TARGET1; };
 float3 Rel(int2 p) {
@@ -555,6 +570,23 @@ float3 Rel(int2 p) {
   return d > 0 ? r.xyz/r.w : float3(0, 0, 6e4);
 }
 uint Half(uint v, uint i) { return (i & 1) ? v >> 16 : v & 0xFFFF; }
+// GiVolume.Holds, for the volumes in turn: a line straight up crosses a closed surface an odd number of times from inside it.
+// The net of the first volume that holds the point (GiVolume.Net); the open air's first one outside every volume.
+uint Net(float3 p) {
+  uint n = min((uint)Misc.y, 96);
+  for (uint i = 0; i < n; i++) {
+    float4 lo = Volumes[i*2], hi = Volumes[i*2 + 1];
+    if (any(p < lo.xyz) || any(p > hi.xyz)) continue;
+    uint first = (uint)lo.w*3, count = (uint)hi.w & 0xFFFF; bool inside = false;
+    for (uint k = 0; k < min(count, 12000); k++) {
+      float3 a = Corners[first + k*3].xyz - p, b = Corners[first + k*3 + 1].xyz - p, c = Corners[first + k*3 + 2].xyz - p;
+      float u = b.x*c.y - b.y*c.x, v = c.x*a.y - c.y*a.x, w = a.x*b.y - a.y*b.x, area = u + v + w;
+      if ((u >= 0) == (v >= 0) && (v >= 0) == (w >= 0) && area != 0 && (u*a.z + v*b.z + w*c.z)/area > 0) inside = !inside;
+    }
+    if (inside) return (uint)hi.w >> 16;
+  }
+  return 0;
+}
 GiOut None(float dist) { GiOut o; o.light = float4(0, 0, 0, 1); o.info = float2(dist, 0); return o; }
 GiOut GiPS(V v) {
   int2 p = int2(v.position.xy);
@@ -578,7 +610,11 @@ GiOut GiPS(V v) {
   if (s.w == 0) return None(planar);
   float3 lp = g - cell*64.0;
   int3 vx = clamp((int3)floor(lp*.5), 0, 31);
-  uint t = Lookup[s.z*32768 + vx.x + vx.y*32 + vx.z*1024];
+  uint net = Net(g);
+  uint t = Half(Lookup[(s.z*32768 + vx.x + vx.y*32 + vx.z*1024)*2 + (net >> 1)], net);
+  // No net of its kind here. As the game's lighting pass has it, where the baked light is nothing at all it covers nothing:
+  // the reflection probes and the sky light the pixel, and nothing dims what it mirrors.
+  if (t == 0xFFFF) return None(planar);
   uint4 tt = 0; float4 lam = .25;
   // The walk: at most 9 steps, toward the face opposite the most negative weight, stopping at the mesh's boundary.
   for (uint k = 0; k < 9; k++) {
@@ -596,18 +632,21 @@ GiOut GiPS(V v) {
   lam = max(lam, 0);
   float3 n2 = ng*ng;
   uint3 f = uint3(ng.x >= 0 ? 0 : 1, ng.y >= 0 ? 2 : 3, ng.z >= 0 ? 4 : 5);
+  // A probe the tetrahedron marks as walled off counts only when all four are.
+  uint4 pr = uint4(Half(tt.x, 0), Half(tt.x, 1), Half(tt.y, 0), Half(tt.y, 1));
+  bool walls = !all(pr & 0x8000);
   float4 acc = 0; float wsum = 0;
   [unroll] for (uint i = 0; i < 4; i++) {
-    uint q = (s.x + Half(i < 2 ? tt.x : tt.y, i))*6;
+    uint q = (s.x + (pr[i] & 0x7FFF))*6;
     float4 fx = Probes[q + f.x], fy = Probes[q + f.y], fz = Probes[q + f.z];
-    float wi = fx.w < 0 ? 0 : lam[i];
+    float wi = fx.w < 0 || walls && (pr[i] & 0x8000) ? 0 : lam[i];
     acc += (fx*n2.x + fy*n2.y + fz*n2.z)*wi; wsum += wi;
   }
   if (wsum < 1e-4) return None(planar);
   acc /= wsum;
   float open = (n2.x + n2.y)*Misc.x + (ng.z > 0 ? n2.z : 0);
   float sky = saturate((acc.w + .02)/(open + .02));
-  if (!all(acc == acc)) return None(planar);
+  if (!all(acc == acc) || !any(acc > 0)) return None(planar);
   GiOut o; o.light = float4(max(acc.rgb, 0), sky); o.info = float2(planar, fade); return o;
 }
 ";
@@ -650,7 +689,7 @@ GiOut GiPS(V v) {
 				_giKept = false;
 				return;
 			}
-			var key = (_ssrFrameKept, _giUploaded, GlobalIlluminationRelights, w, h);
+			var key = (_ssrFrameKept, _giUploaded, GlobalIlluminationRelights, w, h, UpdateGiVolumes());
 			if (_giKept && key == _giLastPass && !GlobalIlluminationEveryFrame)
 			{
 				return;
@@ -665,7 +704,7 @@ GiOut GiPS(V v) {
 				Eye = new Vector4(_ssrFrameKept.Origin, full ? 0f : 1f),
 				Size = new Vector4(w, h, GiFadeStart, GiFadeEnd),
 				Win = new Vector4(_giOrigin.X, _giOrigin.Y, _giOrigin.Z, GiCells.Window),
-				Misc = new Vector4(GiSideSky, 0f, 0f, 0f),
+				Misc = new Vector4(GiSideSky, _giVolumeCount, 0f, 0f),
 				Clip = new Vector4(vp.M14, vp.M24, vp.M34, vp.M44),
 			};
 			Context.UpdateSubresource(in constants, _giPassConstants!);
@@ -686,10 +725,12 @@ GiOut GiPS(V v) {
 			Context.PSSetShaderResource(3u, _giTetsView);
 			Context.PSSetShaderResource(4u, _giRowsView);
 			Context.PSSetShaderResource(5u, _giProbeLitView);
+			Context.PSSetShaderResource(6u, _giVolumeView);
+			Context.PSSetShaderResource(7u, _giTriangleView);
 			Context.RSSetViewport(0f, 0f, w, h);
 			Context.OMSetRenderTargets(new[] { _giTarget!, _giInfoTarget! });
 			Context.Draw(3u, 0u);
-			for (uint slot = 0; slot <= 5; slot++)
+			for (uint slot = 0; slot <= 7; slot++)
 			{
 				Context.PSSetShaderResource(slot, null!);
 			}
@@ -720,7 +761,8 @@ GiOut GiPS(V v) {
 		{
 			return;
 		}
-		_giBrickCs = Device.CreateComputeShader(ShaderCache.Compile(GiShader, "BrickCS", "NCWE.GiBricks", "cs_5_0").Span);
+		_giDirectCs = Device.CreateComputeShader(ShaderCache.Compile(GiShader, "DirectCS", "NCWE.GiDirect", "cs_5_0").Span);
+		_giBounceCs = Device.CreateComputeShader(ShaderCache.Compile(GiShader, "BounceCS", "NCWE.GiBounce", "cs_5_0").Span);
 		_giGatherCs = Device.CreateComputeShader(ShaderCache.Compile(GiShader, "GatherCS", "NCWE.GiGather", "cs_5_0").Span);
 		_giPs = Device.CreatePixelShader(ShaderCache.Compile(GiShader, "GiPS", "NCWE.Gi", "ps_5_0").Span);
 		_giPassConstants = Device.CreateBuffer((uint)Marshal.SizeOf<GiPassGpu>(), BindFlags.ConstantBuffer);
@@ -766,6 +808,10 @@ GiOut GiPS(V v) {
 		ReleaseGlobalIlluminationBuffers();
 		_giBufferBytes = 0;
 		_giBricks = Structured(set.Bricks!, false, out _giBricksView, out _);
+		_giSpans = Structured(set.Spans!, false, out _giSpansView, out _);
+		_giPoints = Structured(set.Points!, false, out _giPointsView, out _);
+		_giBounces = Structured(set.Bounces!, false, out _giBouncesView, out _);
+		_giDirect = Structured(new Vector4[Math.Max(set.BrickCount, 1)], true, out _giDirectView, out _giDirectUav);
 		_giBrickLit = Structured(new Vector4[Math.Max(set.BrickCount, 1)], true, out _giBrickLitView, out _giBrickLitUav);
 		_giFaces = Structured(set.Faces!, false, out _giFacesView, out _);
 		_giFactors = Structured(set.Factors!, false, out _giFactorsView, out _);
@@ -784,7 +830,7 @@ GiOut GiPS(V v) {
 		GlobalIlluminationMegabytes = (_giBufferBytes + _giSize.W * (double)_giSize.H * 12.0) / 1048576.0;
 		LastGiUploadMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 		StudioLog.Info("gi", string.Create(System.Globalization.CultureInfo.InvariantCulture,
-			$"GI set {set.Version} uploaded: {set.CellCount} cells, {set.BrickCount} bricks, {set.FaceCount / 6} probes, {set.FactorCount} factors, {set.TetCount} tetrahedra, {_giBufferBytes / 1048576.0:F1} MB in {LastGiUploadMs:F1} ms"));
+			$"GI set {set.Version} uploaded: {set.CellCount} cells, {set.BrickCount} bricks, {set.PointCount} points, {set.FaceCount / 6} probes, {set.FactorCount} factors, {set.TetCount} tetrahedra, {_giBufferBytes / 1048576.0:F1} MB in {LastGiUploadMs:F1} ms"));
 		Touch();
 	}
 
@@ -858,24 +904,37 @@ GiOut GiPS(V v) {
 		Context.UpdateSubresource(in constants, _giLightConstants!);
 		Mark(GpuMark.GiLightBegin);
 		Context.CSSetConstantBuffer(9u, _giLightConstants);
-		Context.CSSetShader(_giBrickCs);
+		Context.CSSetSampler(0u, _giCmp);
 		Context.CSSetShaderResource(0u, _giBricksView);
 		Context.CSSetShaderResource(1u, map ? _sunView : null);
 		Context.CSSetShaderResource(2u, _giLampCount > 0 ? _giLampsView : null);
-		Context.CSSetSampler(0u, _giCmp);
-		Context.CSSetUnorderedAccessView(0u, _giBrickLitUav);
-		Context.Dispatch((uint)((_giBrickCount + 63) / 64), 1u, 1u);
-		Context.CSSetUnorderedAccessView(0u, null);
-		Context.CSSetShaderResource(1u, null);
-		Context.CSSetShaderResource(2u, null);
-		Context.CSSetShader(_giGatherCs);
-		Context.CSSetShaderResource(0u, _giFacesView);
-		Context.CSSetShaderResource(1u, _giFactorsView);
-		Context.CSSetShaderResource(2u, _giBrickLitView);
-		Context.CSSetUnorderedAccessView(0u, _giProbeLitUav);
-		Context.Dispatch((uint)((_giFaceCount + 63) / 64), 1u, 1u);
-		Context.CSSetUnorderedAccessView(0u, null);
-		for (uint slot = 0; slot <= 2; slot++)
+		Context.CSSetShaderResource(3u, _giSpansView);
+		Context.CSSetShaderResource(4u, _giPointsView);
+		Context.CSSetShaderResource(6u, _giBouncesView);
+		Context.CSSetShaderResource(9u, _giFacesView);
+		Context.CSSetShaderResource(10u, _giFactorsView);
+		void Run(ID3D11ComputeShader? shader, uint slot, ID3D11UnorderedAccessView? into, int items, int group)
+		{
+			Context.CSSetShader(shader);
+			Context.CSSetUnorderedAccessView(slot, into);
+			Context.Dispatch((uint)((items + group - 1) / group), 1u, 1u);
+			Context.CSSetUnorderedAccessView(slot, null);
+		}
+		// The first gather takes the bricks as the sun and the lamps left them, the later ones with what came back.
+		Run(_giDirectCs, 0u, _giDirectUav, _giBrickCount, 16);
+		Context.CSSetShaderResource(8u, _giDirectView);
+		Run(_giGatherCs, 1u, _giProbeLitUav, _giFaceCount, 64);
+		for (int round = 0; round < GiRounds; round++)
+		{
+			Context.CSSetShaderResource(8u, null);
+			Context.CSSetShaderResource(5u, _giDirectView);
+			Context.CSSetShaderResource(7u, _giProbeLitView);
+			Run(_giBounceCs, 0u, _giBrickLitUav, _giBrickCount, 64);
+			Context.CSSetShaderResource(7u, null);
+			Context.CSSetShaderResource(8u, _giBrickLitView);
+			Run(_giGatherCs, 1u, _giProbeLitUav, _giFaceCount, 64);
+		}
+		for (uint slot = 0; slot <= 10; slot++)
 		{
 			Context.CSSetShaderResource(slot, null);
 		}
@@ -915,6 +974,7 @@ GiOut GiPS(V v) {
 		{
 			ReleaseGlobalIlluminationTargets();
 			ReleaseGlobalIlluminationBuffers();
+			ReleaseGiVolumes();
 			_giUploaded = -1;
 			_giLit = "";
 			GlobalIlluminationMegabytes = 0;
@@ -944,7 +1004,7 @@ GiOut GiPS(V v) {
 
 	private void ReleaseGlobalIlluminationBuffers()
 	{
-		foreach (IDisposable? d in new IDisposable?[] { _giBricksView, _giBrickLitView, _giBrickLitUav, _giFacesView, _giFactorsView, _giProbeLitView, _giProbeLitUav, _giTetsView, _giRowsView, _giLookupView, _giWindowView,
+		foreach (IDisposable? d in new IDisposable?[] { _giSpansView, _giPointsView, _giBouncesView, _giDirectView, _giDirectUav, _giSpans, _giPoints, _giBounces, _giDirect, _giBricksView, _giBrickLitView, _giBrickLitUav, _giFacesView, _giFactorsView, _giProbeLitView, _giProbeLitUav, _giTetsView, _giRowsView, _giLookupView, _giWindowView,
 			_giBricks, _giBrickLit, _giFaces, _giFactors, _giProbeLit, _giTets, _giRows, _giLookup, _giWindow, _giLampsView, _giLamps })
 		{
 			d?.Dispose();
@@ -954,9 +1014,9 @@ GiOut GiPS(V v) {
 		_giLampDirty = true;
 		_giLampCount = 0;
 		GlobalIlluminationLampCount = 0;
-		_giBricksView = _giBrickLitView = _giFacesView = _giFactorsView = _giProbeLitView = _giTetsView = _giRowsView = _giLookupView = _giWindowView = null;
-		_giBrickLitUav = _giProbeLitUav = null;
-		_giBricks = _giBrickLit = _giFaces = _giFactors = _giProbeLit = _giTets = _giRows = _giLookup = _giWindow = null;
+		_giBricksView = _giSpansView = _giPointsView = _giBouncesView = _giDirectView = _giBrickLitView = _giFacesView = _giFactorsView = _giProbeLitView = _giTetsView = _giRowsView = _giLookupView = _giWindowView = null;
+		_giDirectUav = _giBrickLitUav = _giProbeLitUav = null;
+		_giBricks = _giSpans = _giPoints = _giBounces = _giDirect = _giBrickLit = _giFaces = _giFactors = _giProbeLit = _giTets = _giRows = _giLookup = _giWindow = null;
 		_giBufferBytes = 0;
 		_giBrickCount = _giFaceCount = 0;
 		_giKept = false;
@@ -1281,7 +1341,7 @@ public static class GiCells
 		o += 44;
 		Vector3 boundsMin = new(BitConverter.ToSingle(b, o), BitConverter.ToSingle(b, o + 4), BitConverter.ToSingle(b, o + 8));
 		o += 24;
-		if (nb < 0 || ns < 0 || np < 0 || nf < 0 || nt < 0 || nb > 65535 || np > 65535 || nt >= 65535)
+		if (nb < 0 || ns < 0 || np < 0 || nf < 0 || nt < 0 || nb > 65535 || np > 32767 || nt >= 65535)
 		{
 			throw new InvalidOperationException($"counts out of range: bricks {nb}, surfels {ns}, probes {np}, factors {nf}, tetrahedra {nt}");
 		}
@@ -1302,59 +1362,56 @@ public static class GiCells
 		int nc = (int)U(o);
 		o += 4;
 		Need(nc * 3);
-		var palette = new Vector3[nc];
-		for (int i = 0; i < nc; i++)
-		{
-			palette[i] = new Vector3(SrgbToLinear(b[o + i * 3]), SrgbToLinear(b[o + i * 3 + 1]), SrgbToLinear(b[o + i * 3 + 2]));
-		}
+		int paletteAt = o;
 		o += nc * 3;
-		cell.Bricks = new Vector4[nb * 2];
+		cell.Bricks = new Vector4[nb];
+		cell.Spans = new GiU4[nb];
+		cell.Points = new uint[ns];
+		var colours = new int[ns];
+		long red = 0, green = 0, blue = 0, known = 0;
 		for (int i = 0; i < nb; i++)
 		{
-			Need(1);
-			int runs = b[o++];
-			Need(runs * 3);
-			Vector3 sum = Vector3.Zero;
-			float weight = 0f;
-			for (int k = 0; k < runs; k++)
-			{
-				int idx = b[o + k * 3] | (b[o + k * 3 + 1] << 8), count = b[o + k * 3 + 2];
-				// Some runs name an index past the palette (not understood): left out of the mean.
-				if (idx < nc)
-				{
-					sum += palette[idx] * count;
-					weight += count;
-				}
-			}
-			o += runs * 3;
 			uint packed = U(bricksAt + i * 8), pos = U(bricksAt + i * 8 + 4);
-			int axis = (int)((pos >> 27) & 7);
+			int axis = (int)((pos >> 27) & 7), first = (int)(packed & 0x1FFFFF), length = (int)(packed >> 21);
 			if (axis > 5)
 			{
 				throw new InvalidOperationException($"brick {i} has normal axis {axis}");
 			}
-			Vector3 corner = cell.Core + new Vector3((int)(pos & 511) - 64, (int)((pos >> 9) & 511) - 64, (int)((pos >> 18) & 511) - 64) * 4f;
-			Vector3 n = Axes[axis];
-			// The sun's sample point: 0.25 m out of the brick's face along its normal; a floor brick (+Z) at the mean
-			// height of its surfels (bits 4-7 of their first u16, 0.25 m steps).
-			Vector3 sample = corner + new Vector3(2f) + n * 2.25f;
-			int first = (int)(packed & 0xFFFFF), length = (int)((packed & 0x7FF00000) >> 21);
 			if (first + (long)length > ns)
 			{
-				throw new InvalidOperationException($"brick {i} names surfels {first} to {first + length} of {ns}");
+				throw new InvalidOperationException($"brick {i} names points {first} to {first + length} of {ns}");
 			}
-			if (axis == 4 && length > 0)
+			Vector3 corner = cell.Core + new Vector3((int)(pos & 511) - 64, (int)((pos >> 9) & 511) - 64, (int)((pos >> 18) & 511) - 64) * 4f;
+			cell.Bricks[i] = new Vector4(corner, axis + ((pos >> 31) != 0 ? 8 : 0));
+			cell.Spans[i] = new GiU4((uint)first, (uint)length, 0u, 0u);
+			Need(1);
+			int runs = b[o++], point = 0;
+			Need(runs * 3);
+			for (int k = 0; k < runs; k++, o += 3)
 			{
-				float h = 0f;
-				for (int k = 0; k < length; k++)
+				int idx = b[o] | (b[o + 1] << 8), count = b[o + 2];
+				for (int end = Math.Min(point + count, length); point < end; point++)
 				{
-					h += ((BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(surfelsAt + (first + k) * 4)) >> 4) & 15) + 0.5f;
+					colours[first + point] = idx;
 				}
-				sample.Z = corner.Z + h / length * 0.25f + 0.25f;
+				if (idx < nc)
+				{
+					red += b[paletteAt + idx * 3] * count;
+					green += b[paletteAt + idx * 3 + 1] * count;
+					blue += b[paletteAt + idx * 3 + 2] * count;
+					known += count;
+				}
 			}
-			Vector3 albedo = weight > 0f ? sum / weight : Vector3.Zero;
-			cell.Bricks[i * 2] = new Vector4(sample, axis);
-			cell.Bricks[i * 2 + 1] = new Vector4(albedo, pos >> 30);
+		}
+		// Some points name a colour past the palette's end (one cell of those looked at; where the game finds it was not read):
+		// they take the cell's mean, so that their walls are not black.
+		byte Mean(long sum) => (byte)(known > 0 ? sum / known : 0);
+		uint unknown = GiPoints.Pack(0, Mean(red), Mean(green), Mean(blue));
+		for (int i = 0; i < ns; i++)
+		{
+			uint place = U(surfelsAt + i * 4) & 0xFFF;
+			int c = paletteAt + colours[i] * 3;
+			cell.Points[i] = colours[i] < nc ? GiPoints.Pack(place, b[c], b[c + 1], b[c + 2]) : unknown | place;
 		}
 		for (int l = 0; l < 255; l++)
 		{
@@ -1422,6 +1479,36 @@ public static class GiCells
 			}
 		}
 		int live = np - cell.DeadProbes;
+		// The light that comes back: from the probes that see each brick (their factors name it).
+		var seenBy = new List<int>[nb];
+		for (int i = 0; i < np * 6; i++)
+		{
+			GiU4 face = cell.Faces[i];
+			for (uint k = face.X; k < face.X + face.Y; k++)
+			{
+				List<int> list = seenBy[cell.Factors[k] >> 16] ??= new List<int>();
+				if (list.Count == 0 || list[^1] != i / 6)
+				{
+					list.Add(i / 6);
+				}
+			}
+		}
+		var bounces = new List<Vector4>(nb * 3);
+		var rows = new List<(int Probe, Vector3 Share)>();
+		for (int i = 0; i < nb; i++)
+		{
+			if (seenBy[i] is not { } seen)
+			{
+				continue;
+			}
+			ref GiU4 span = ref cell.Spans[i];
+			int axis = (int)cell.Bricks[i].W & 7;
+			GiPoints.Bounces(cell.Points.AsSpan((int)span.X, (int)span.Y), new Vector3(cell.Bricks[i].X, cell.Bricks[i].Y, cell.Bricks[i].Z) - cell.Core, Axes[axis], seen, probePos, rows);
+			span.Z = (uint)bounces.Count;
+			span.W = (uint)rows.Count;
+			bounces.AddRange(rows.Select(row => new Vector4(row.Share, row.Probe * 6 + axis)));
+		}
+		cell.Bounces = bounces.ToArray();
 		cell.SkyMean = skySum.Select(v => live > 0 ? (float)(v / live) : 0f).ToArray();
 		Tag("rtet");
 		Need(nt * 88);
@@ -1441,32 +1528,33 @@ public static class GiCells
 					throw new InvalidOperationException($"tetrahedron {i}: probe {v[k]} of {np}, neighbour {n} of {nt}");
 				}
 				nbr[k] = n < 0 ? 0xFFFFu : (uint)n;
+				// 16 bytes a probe: how far toward 15 points of the face across from it the way is free, then the mark. The game
+				// weighs those distances too; only the mark is read here.
+				if (b[o + i * 88 + k * 16 + 15] != 0)
+				{
+					v[k] |= 0x8000;
+				}
 			}
 			cell.Tets[i] = new GiU4((uint)v[0] | ((uint)v[1] << 16), (uint)v[2] | ((uint)v[3] << 16), nbr[0] | (nbr[1] << 16), nbr[2] | (nbr[3] << 16));
-			Barycentric(probePos[v[0]], probePos[v[1]], probePos[v[2]], probePos[v[3]], out cell.Rows[i * 3], out cell.Rows[i * 3 + 1], out cell.Rows[i * 3 + 2]);
+			Barycentric(probePos[v[0] & 0x7FFF], probePos[v[1] & 0x7FFF], probePos[v[2] & 0x7FFF], probePos[v[3] & 0x7FFF], out cell.Rows[i * 3], out cell.Rows[i * 3 + 1], out cell.Rows[i * 3 + 2]);
 		}
 		o += nt * 88;
 		Tag("tlov");
 		Need(32768 * 8);
-		cell.Lookup = new uint[32768];
-		for (int i = 0; i < 32768; i++)
+		cell.Lookup = new uint[65536];
+		for (int i = 0; i < 131072; i++)
 		{
-			uint t = U(o + i * 8);
+			uint t = BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(o + i * 2));
 			if (t >= (uint)Math.Max(nt, 1))
 			{
-				throw new InvalidOperationException($"lookup voxel {i} names tetrahedron {t} of {nt}");
+				throw new InvalidOperationException($"lookup voxel {i / 4}, net {i % 4} names tetrahedron {t} of {nt}");
 			}
-			cell.Lookup[i] = t;
+			// 0 is in the open air's first net: in the others, nothing here.
+			cell.Lookup[i / 2] |= (t == 0 && i % 4 != 0 ? 0xFFFFu : t) << (i % 2 * 16);
 		}
 		o += 32768 * 8;
 		Tag("fdne");
 		return cell;
-	}
-
-	private static float SrgbToLinear(byte c)
-	{
-		float v = c / 255f;
-		return v <= 0.04045f ? v / 12.92f : MathF.Pow((v + 0.055f) / 1.055f, 2.4f);
 	}
 
 	// The rows of the inverse of (a - d, b - d, c - d): lambda_i = dot(r_i, p) + r_i.w for i = 0..2, lambda_3 = 1 - their sum.
@@ -1505,23 +1593,37 @@ public static class GiCells
 			Version = Interlocked.Increment(ref _version),
 			Origin = origin,
 			CellCount = chosen.Length,
-			BrickCount = chosen.Sum(c => c.Bricks.Length / 2),
+			BrickCount = chosen.Sum(c => c.Bricks.Length),
+			PointCount = chosen.Sum(c => c.Points.Length),
 			FaceCount = chosen.Sum(c => c.Faces.Length),
 			FactorCount = chosen.Sum(c => c.Factors.Length),
 			TetCount = chosen.Sum(c => c.Tets.Length),
 		};
-		set.Bricks = new Vector4[set.BrickCount * 2];
+		set.Bricks = new Vector4[set.BrickCount];
+		set.Spans = new GiU4[set.BrickCount];
+		set.Points = new uint[set.PointCount];
+		set.Bounces = new Vector4[chosen.Sum(c => c.Bounces.Length)];
 		set.Faces = new GiU4[set.FaceCount];
 		set.Factors = new uint[set.FactorCount];
 		set.Tets = new GiU4[set.TetCount];
 		set.Rows = new Vector4[set.TetCount * 3];
-		set.Lookup = new uint[chosen.Length * 32768];
+		set.Lookup = new uint[chosen.Length * 65536];
 		set.Window = new GiU4[Window * Window * Window];
-		int brick = 0, face = 0, factor = 0, tet = 0;
+		int brick = 0, point = 0, bounce = 0, face = 0, factor = 0, tet = 0;
 		for (int slot = 0; slot < chosen.Length; slot++)
 		{
 			GiCell c = chosen[slot];
-			c.Bricks.CopyTo(set.Bricks, brick * 2);
+			c.Bricks.CopyTo(set.Bricks, brick);
+			c.Points.CopyTo(set.Points, point);
+			for (int i = 0; i < c.Spans.Length; i++)
+			{
+				GiU4 span = c.Spans[i];
+				set.Spans[brick + i] = new GiU4(span.X + (uint)point, span.Y, span.Z + (uint)bounce, span.W);
+			}
+			for (int i = 0; i < c.Bounces.Length; i++)
+			{
+				set.Bounces[bounce + i] = c.Bounces[i] with { W = c.Bounces[i].W + face };
+			}
 			for (int i = 0; i < c.Faces.Length; i++)
 			{
 				GiU4 f = c.Faces[i];
@@ -1530,15 +1632,17 @@ public static class GiCells
 			c.Factors.CopyTo(set.Factors, factor);
 			c.Tets.CopyTo(set.Tets, tet);
 			c.Rows.CopyTo(set.Rows, tet * 3);
-			c.Lookup.CopyTo(set.Lookup, slot * 32768);
+			c.Lookup.CopyTo(set.Lookup, slot * 65536);
 			int w = ((c.Key.Z - origin.Item3) * Window + (c.Key.Y - origin.Item2)) * Window + (c.Key.X - origin.Item1);
 			set.Window[w] = new GiU4((uint)(face / 6), (uint)tet, (uint)slot, 1u);
-			brick += c.Bricks.Length / 2;
+			brick += c.Bricks.Length;
+			point += c.Points.Length;
+			bounce += c.Bounces.Length;
 			face += c.Faces.Length;
 			factor += c.Factors.Length;
 			tet += c.Tets.Length;
 		}
-		set.Bytes = set.Bricks.Length * 16L + set.Faces.Length * 16L + set.Factors.Length * 4L + set.Tets.Length * 16L + set.Rows.Length * 16L + set.Lookup.Length * 4L + set.Window.Length * 16L;
+		set.Bytes = set.Bricks.Length * 32L + set.Points.Length * 4L + set.Bounces.Length * 16L + set.Faces.Length * 16L + set.Factors.Length * 4L + set.Tets.Length * 16L + set.Rows.Length * 16L + set.Lookup.Length * 4L + set.Window.Length * 16L;
 		return set;
 	}
 
@@ -1547,6 +1651,9 @@ public static class GiCells
 	{
 		long bytes = set.Bytes;
 		set.Bricks = null;
+		set.Spans = null;
+		set.Points = null;
+		set.Bounces = null;
 		set.Faces = null;
 		set.Factors = null;
 		set.Tets = null;

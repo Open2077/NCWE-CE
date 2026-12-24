@@ -134,7 +134,7 @@ internal sealed class MenuState
 
 	// Emissive screens, signs and holograms light the scene (EmissiveLights.cs): the switch, its four
 	// kinds, its strength (0 to 2) and the most lights it adds (0 to 128, set by the quality level).
-	public bool EmissiveLights { get; set; } = true;
+	public bool EmissiveLights { get; set; }
 
 	public bool EmissiveScreens { get; set; } = true;
 
@@ -175,6 +175,9 @@ internal sealed class MenuState
 	public bool ReflectionProbes { get; set; } = true;
 
 	public float ReflectionStrength { get; set; } = 1f;
+
+	// The reflection probes' ambient light on each surface (D3DRenderer.ProbeAmbientLight), in the work view too.
+	public bool ProbeAmbient { get; set; }
 
 	// The sky light shaded by depth maps around the camera in the game render (D3DRenderer.SkyOcclusion).
 	public bool SkyOcclusion { get; set; } = true;
@@ -230,6 +233,9 @@ internal sealed class MenuState
 	public bool OverlayLightChannels { get; set; }
 
 	public bool OverlayPerformanceAreas { get; set; }
+
+	// What each reflection probe lights, painted on the surfaces (ProbeCoverage.cs).
+	public bool OverlayProbeCoverage { get; set; }
 
 	public bool VolumesFill { get; set; } = true;
 
@@ -489,11 +495,11 @@ internal static class Quality
 		new("Low", 40f, 512, false, ScreenReflections: 0, ShadowMeshQuality: 0, GlobalIllumination: 1),
 		new("Medium", 80f, 1024, false, Holograms: true, LightChannels: true, AreaSpecular: true, RoomEnvironment: true, AmbientOcclusion: 1, AoAreas: true, GlobalIllumination: 1),
 		new("High", 120f, 1024, true, Holograms: true, LightChannels: true, FogLights: true, LightUnits: true, LightShapes: true, Bloom: true,
-			AreaSpecular: true, RoomEnvironment: true, EmissiveLights: true, EmissiveMax: 48, ScreenReflections: 3, ReflectionProbes: true, AmbientOcclusion: 1, AoAreas: true, GlobalIllumination: 1),
+			AreaSpecular: true, RoomEnvironment: true, EmissiveMax: 48, ScreenReflections: 3, ReflectionProbes: true, AmbientOcclusion: 1, AoAreas: true, GlobalIllumination: 1),
 		new("Very high", 250f, 2048, true, Holograms: true, LightChannels: true, FogLights: true, LightUnits: true, LightShapes: true, Shadows: true, Bloom: true,
-			AreaSpecular: true, RoomEnvironment: true, EmissiveLights: true, EmissiveMax: 64, ScreenReflections: 3, ReflectionProbes: true, AmbientOcclusion: 2, AoAreas: true, ShadowMeshQuality: 2, GlobalIllumination: 1),
+			AreaSpecular: true, RoomEnvironment: true, EmissiveMax: 64, ScreenReflections: 3, ReflectionProbes: true, AmbientOcclusion: 2, AoAreas: true, ShadowMeshQuality: 2, GlobalIllumination: 1),
 		new("Ultra", 600f, 2048, true, true, true, true, true, true, true, true, true, true, Bloom: true,
-			AreaSpecular: true, RoomEnvironment: true, EmissiveLights: true, EmissiveMax: 128, ScreenReflections: 4, ReflectionProbes: true, AmbientOcclusion: 3, AoAreas: true, ShadowMeshQuality: 2, GlobalIllumination: 2),
+			AreaSpecular: true, RoomEnvironment: true, EmissiveMax: 128, ScreenReflections: 4, ReflectionProbes: true, AmbientOcclusion: 3, AoAreas: true, ShadowMeshQuality: 2, GlobalIllumination: 2),
 	};
 
 	public static string Name(int level) => level >= 0 && level < Levels.Length ? Levels[level].Name : "Custom";

@@ -10,6 +10,15 @@ static void Check(bool condition, string scenario)
     Console.WriteLine($"PASS {scenario}");
 }
 
+// The render's rules ("render": only them).
+GameExposureTests.Run(Check);
+GameLightTests.Run(Check);
+OcclusionHistoryTests.Run(Check);
+ProbeAmbientTests.Run(Check);
+ProbeCoverageTests.Run(Check);
+VolumeSolidTests.Run(Check);
+if (args is ["render"]) return;
+
 var sector = new ResourceIdentity(0xabcd, @"base\sample.streamingsector", "sample");
 SourcePlacement Mesh(int n) => new(new(sector, n, n, -1, (ulong)n + 1, "worldMeshNode", 4, 0),
     $"Lamp {n}", new(42, @"base\lamp.mesh"), new(new(n, 0, 0), Quaternion.Identity, Vector3.One),

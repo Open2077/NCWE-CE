@@ -239,6 +239,7 @@ public sealed partial class D3DRenderer : IDisposable
             UpdateLighting(frame, Atmosphere);
             UploadPreviewLights(frame);
             PrepareReflections(frame);
+            PrepareProbeAmbient(frame);
             PrepareGlobalIllumination(frame);
             // Game materials reflect the sky: it is drawn behind them even without the atmosphere.
             if (TransparentCapture) Context.ClearRenderTargetView(_sceneView, new Color4(0, 0, 0, 0));
@@ -248,6 +249,7 @@ public sealed partial class D3DRenderer : IDisposable
             RenderWorld(frame);
             DrawAssetsStage(frame);
             DrawPuppets(frame);
+            DrawProbeCoverage(frame);
             if (!TransparentCapture) DrawLines(frame);
         }
         else
@@ -328,6 +330,7 @@ public sealed partial class D3DRenderer : IDisposable
         Context.RSSetState(_rasterizer); Context.OMSetDepthStencilState(_skyDepth);
         Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList); Context.IASetInputLayout(null);
         Context.VSSetShader(_skyVs); Context.PSSetShader(_skyPs); Context.PSSetConstantBuffer(1, _lighting);
+        UpdateMaterialFrame(); BindStudioResources(Context);
         Context.Draw(3, 0);
     }
 
@@ -385,7 +388,7 @@ public sealed partial class D3DRenderer : IDisposable
         SceneTexture?.Dispose(); _sceneView?.Dispose(); _scene?.Dispose(); _multisampled?.Dispose(); _depthView?.Dispose(); _depthRead?.Dispose(); _depthSource?.Dispose(); _stencilSource?.Dispose(); _depth?.Dispose();
         _constants.Dispose(); _lighting.Dispose(); _vs.Dispose(); _ps.Dispose(); _skyVs.Dispose(); _skyPs.Dispose(); _layout.Dispose();
         _rasterizer.Dispose(); _wireframe.Dispose(); _cullBack.Dispose(); _cullMirrored.Dispose(); _depthState.Dispose(); _skyDepth.Dispose();
-        _instanceVs.Dispose(); _instanceLayout.Dispose(); _instanceFrame.Dispose(); _partColor?.Dispose(); DisposeLines(); DisposeSurfaces(); DisposeMaterials(); DisposeDecals(); DisposeParticles(); DisposeLightGradients(); DisposeBall(); DisposePreview();
+        _instanceVs.Dispose(); _instanceLayout.Dispose(); _instanceFrame.Dispose(); _partColor?.Dispose(); DisposeLines(); DisposeSurfaces(); DisposeMaterials(); DisposeDecals(); DisposeFogAir(); DisposeParticles(); DisposeLightGradients(); DisposeBall(); DisposePreview();
         _previewLightView.Dispose(); _previewLightBuffer.Dispose();
         _backView?.Dispose(); _back?.Dispose(); _swap.Dispose(); Context.Dispose(); Device.Dispose(); _factory.Dispose();
     }
@@ -454,23 +457,22 @@ public sealed partial class D3DRenderer : IDisposable
     // Light shapes (Lights/LightShapes.cs): a = capsule half-axis and source radius, b = (linear, specular scale, set, diffuse).
     struct LightShape { float4 a, b, c, d; };
     StructuredBuffer<LightShape> LightShapes : register(t127);
-    float3 ShapeVector(uint li, float3 lp, float3 p) { LightShape s = LightShapes[li]; if (s.b.z < .5) return lp - p; float3 ax = s.a.xyz; float t = clamp(dot(p - lp, ax)/max(dot(ax, ax), 1e-6), -1, 1); return lp + ax*t - p; }
     // Flicker (Lights/LightShapes.cs c.z, c.w): a triangle wave from 1 to 1 - strength, StudioParams[1] the clock.
     float LightFlicker(LightShape s) { if (s.c.z <= 0 || StudioParams[1].y < .5) return 1; float p = max(floor(s.c.w)/1000, .01); float t = frac(StudioParams[1].x/p + frac(s.c.w)); return 1 - s.c.z*(1 - abs(1 - 2*t)); }
-    float Falloff(uint li, float d) { LightShape s = LightShapes[li]; float f = LightFlicker(s); if (s.b.z < .5) return f/(d*d + 1); return f*(s.b.x > .5 ? 1 : 1/(d*d + max(s.a.w*s.a.w, .0025))); }
     float ShapeDiffuse(uint li) { LightShape s = LightShapes[li]; return s.b.z < .5 ? 1 : s.b.w; }
-    float ShapeSpecular(uint li) { LightShape s = LightShapes[li]; return s.b.z < .5 ? 1 : s.b.y; }
-    // A one-sided area light (c.y): cosine emission about its forward axis; L points to the light, unit length.
-    float Emission(uint li, PreviewLight l, float3 L) { LightShape s = LightShapes[li]; return (s.b.z > .5 && s.c.y > .5) ? saturate(dot(-L, l.direction)) : 1; }
-    // B4: the shadow averaged over 8 taps on a ring of c.x shadow texels around the pixel (512 px faces).
+    """ + LampFunctions + """
+    // B4: the shadow averaged over 8 taps on a ring of c.x shadow texels around the pixel (512 px faces). Each tap is taken on the
+    // surface's own plane (ShadowPlane, set by the pixel shader): beside the pixel but off that plane, half the ring lies under a
+    // floor lit at an angle, and the floor shades itself.
+    static float3 ShadowPlane = 0;
     float LightShadowSoft(uint li, PreviewLight l, float3 p) {
       if (l.pad.z < .5) return 1;
       float k = LightShapes[li].b.z < .5 ? 1.5 : LightShapes[li].c.x;
       if (k <= 0) return LightShadow(l, p);
       float3 v = p - l.position; float len = length(v); float3 n = v/max(len, 1e-4);
       float3 t1 = normalize(cross(n, abs(n.y) < .99 ? float3(0, 1, 0) : float3(1, 0, 0))); float3 t2 = cross(n, t1);
-      float r = len*k*(2.0/512); float s = 0;
-      [unroll] for (uint i = 0; i < 8; i++) { float a = i*.7853982; s += LightShadow(l, p + (t1*cos(a) + t2*sin(a))*r*((i & 1) ? 1 : .5)); }
+      float r = len*k*(2.0/512), facing = dot(v, ShadowPlane); float s = 0;
+      [unroll] for (uint i = 0; i < 8; i++) { float a = i*.7853982; float3 q = v + (t1*cos(a) + t2*sin(a))*r*((i & 1) ? 1 : .5); float d = dot(q, ShadowPlane); s += LightShadow(l, l.position + q*(abs(d) > 1e-12 ? clamp(facing/d, .5, 2) : 1)); }
       return s/8;
     }
     float SelectionTint() { float4 p = StudioParams[0]; return p.y > .5 ? p.x : 1; }
@@ -486,6 +488,7 @@ public sealed partial class D3DRenderer : IDisposable
     // Night preview: faint ambient plus the nearest placed and game lights (windowed inverse
     // square falloff within the radius, spot cones); positions are camera-relative.
     float3 NightLight(float3 albedo, float3 n, float3 worldPosition) {
+      ShadowPlane = cross(ddx(worldPosition), ddy(worldPosition));
       float3 lit=albedo*AmbientOr(float3(.03,.035,.05)+saturate(n.y)*float3(.012,.014,.022));
       uint count=(uint)LightInfo.x;
       uint pc=PixelChannels(worldPosition);
@@ -494,13 +497,9 @@ public sealed partial class D3DRenderer : IDisposable
       for(uint j=0;j<lc.y;j++) {
         uint li=LightIndex[lc.x+j]; PreviewLight l=PreviewLights[li];
         if((LightChannelOf(l)&pc)==0) continue;
-        float3 L=ShapeVector(li,l.position,worldPosition); float d=length(L);
-        if(d>=l.radius) continue;
-        L/=max(d,1e-3);
-        float w=saturate(1-pow(d/l.radius,4)); w*=w; w*=LightShadowSoft(li,l,worldPosition);
-        float cone=Emission(li,l,L);
-        if(l.spot>.5) cone=saturate((dot(-L,l.direction)-l.cosOuter)/max(l.cosInner-l.cosOuter,1e-3));
-        float sheen=pow(saturate(dot(n,normalize(L-normalize(worldPosition)))),48)*.06*saturate(dot(n,L)); lit+=(albedo*(saturate(dot(n,L))*.85+.15)*ShapeDiffuse(li)+sheen*ShapeSpecular(li))*l.color*(w*Falloff(li,d))*cone;
+        LampAt at=LampTo(li,l,worldPosition); if(at.light<=0) continue;
+        float w=at.light*LightShadowSoft(li,l,worldPosition), NoL=LampCos(li,at,n); float3 L=normalize(at.to);
+        float sheen=pow(saturate(dot(n,normalize(L-normalize(worldPosition)))),48)*.06*NoL; lit+=(albedo*(NoL*.85+.15)*ShapeDiffuse(li)+sheen)*l.color*w;
       }
       // Exposure tone mapping: bright lights keep their hue instead of clipping to white.
       return 1-exp(-lit*1.4);
@@ -543,13 +542,19 @@ public sealed partial class D3DRenderer : IDisposable
     """;
     private const string SkyShader = """
     cbuffer Lighting : register(b1) { row_major float4x4 InverseVP; float4 EyeFog; float4 Sun; float4 Horizon; float4 Zenith; float4 Ground; };
+    cbuffer MaterialFrame : register(b4) { float4 TimeExposure; float4 SunColor; };
+    StructuredBuffer<float4> StudioParams : register(t126);
+    """ + GradeFunction + """
     struct Sky { float4 position:SV_POSITION; float2 ndc:TEXCOORD0; };
     Sky VS(uint id:SV_VertexID) { Sky o; float2 p=float2((id<<1)&2,id&2); o.ndc=p*float2(2,-2)+float2(-1,1); o.position=float4(o.ndc,0,1); return o; }
-    float4 PS(Sky s):SV_TARGET {
-      float4 a=mul(float4(s.ndc,.5,1),InverseVP); float3 dir=normalize(a.xyz/a.w-EyeFog.xyz);
+    float4 PS(Sky s_):SV_TARGET {
+      float4 a=mul(float4(s_.ndc,.5,1),InverseVP); float3 dir=normalize(a.xyz/a.w-EyeFog.xyz);
       float up=dir.y;
       float3 sky=up>=0 ? lerp(Horizon.rgb,Zenith.rgb,pow(saturate(up),.55)) : lerp(Horizon.rgb,Ground.rgb*1.2,saturate(-up*3));
-      float sun=pow(saturate(dot(dir,Sun.xyz)),180)*.9+pow(saturate(dot(dir,Sun.xyz)),12)*.12;
+      float s=saturate(dot(dir,Sun.xyz));
+      // The game render exposes the sky with the scene (SkySeen in MaterialRendering.cs).
+      if(StudioParams[13].w>.5) { float3 c=(pow(saturate(sky),2.2)*2+(pow(s,1800)*40+pow(s,180)*.9+pow(s,12)*.12)*float3(1,.92,.78))*Vignette(s_.ndc); return float4(Display(c),Beyond(c)); }
+      float sun=pow(s,180)*.9+pow(s,12)*.12;
       return float4(sky+sun*float3(1,.92,.78),1);
     }
     """;

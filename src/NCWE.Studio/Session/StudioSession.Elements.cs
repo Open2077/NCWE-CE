@@ -201,7 +201,9 @@ internal sealed partial class StudioSession
             {
                 ElementKind.Light => new Vector4(p.DisplayColor, 1), ElementKind.Sound => new(.35f, .75f, 1f, 1), ElementKind.Decal => new(.78f, .82f, .58f, 1),
                 ElementKind.CustomSound => IsMissingSound(p) ? new(1f, .32f, .3f, 1) : CustomSoundColor,
-                ElementKind.Door => DoorIconColor(p.Door), ElementKind.Entity => new(.55f, .85f, .75f, 1), ElementKind.Interior => InteriorColor, ElementKind.PlantClearing => PlantClearingColor, ElementKind.Zone => p.Zone?.Color ?? new(.74f, .56f, 1f, 1), _ => new(1f, .45f, .85f, 1)
+                ElementKind.Door => DoorIconColor(p.Door), ElementKind.Entity => new(.55f, .85f, .75f, 1), ElementKind.Interior => InteriorColor, ElementKind.PlantClearing => PlantClearingColor, ElementKind.Zone => p.Zone?.Color ?? new(.74f, .56f, 1f, 1),
+                // The coverage view: a probe's icon and box in the colour it paints with.
+                ElementKind.ReflectionProbe when D3DRenderer.ProbeCoverage => new(ProbeCoverageState.ColorOf(element.Id), 1), _ => new(1f, .45f, .85f, 1)
             };
             // Fading over the last 30 % of the distance, as the game's icons do.
             float alpha = selected ? 1 : Math.Clamp((range - distance) / (range * .3f), 0, 1);
@@ -234,7 +236,7 @@ internal sealed partial class StudioSession
             }
             if (p.Kind == ElementKind.ReflectionProbe)
             {
-                var tint = new Vector4(.35f, .85f, 1f, 1);
+                var tint = D3DRenderer.ProbeCoverage ? new Vector4(ProbeCoverageState.ColorOf(item.Id), 1) : new Vector4(.35f, .85f, 1f, 1);
                 D3DRenderer.AddBox(_renderer.OverlayLines, new(new(-1), new(1)), t.ViewMatrix, tint);
                 var edge = Coordinates.GameToView((p.Probe ?? new()).EdgeScale);
                 edge = Vector3.Abs(edge);
@@ -400,6 +402,8 @@ internal sealed partial class StudioSession
             ulong key = SurfacedKey(hash, look);
             if (_assets.ContainsKey(key)) continue;
             _assets[key] = asset with { SourceHash = asset.SourceHash + "+surfaced:" + look };
+            // Near the camera it wears the game's materials (metal, glass, lights), as any mesh: the baked colours are for afar.
+            _renderer.AliasSurface(key, hash);
             if (_doorSurfacesReady.Add((hash, look))) { _doorSurfacesVersion++; _doorSurfacesFresh.Add((hash, look)); }
             changed = true;
         }

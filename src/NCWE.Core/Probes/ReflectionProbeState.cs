@@ -23,8 +23,10 @@ public static class ReflectionProbeState
 	// ReflectionDimming: the node's reflectionDimming, 0 to 1, how far the GI's ratio dims this probe's reflection (ProbeDimming).
 	// NoAmbient: ambientMode is eNO_AMBIENT_CONTRIBUTION (0). GlobalProbe: the node's globalProbe. SimpleFog: the node's
 	// simpleFogColor times its alpha, and simpleFogDensity in w (the relight's fog by distance, ProbeGameRelight).
+	// Edge: edgeScale per axis (EdgeScale is their mean). Ambient: ambientMode as an index of ReflectionProbeSettings.AmbientModes.
+	// LightChannels: the node's lightChannels, the lamps that light its capture.
 	public sealed record ProbeNode(string Data, bool BoxProjection, float EdgeScale, int Priority, Vector3 CaptureOffset, float SkyScale, bool HideSky, bool AllInShadow, ulong VolumeChannels, string Name, float ReflectionDimming,
-		bool NoAmbient, bool GlobalProbe, Vector4 SimpleFog);
+		bool NoAmbient, bool GlobalProbe, Vector4 SimpleFog, Vector3 Edge, int Ambient, uint LightChannels);
 
 	// FaceDepth: the .envprobe's six faceDepth floats, each face's farthest surface depth in metres (not used to decode).
 	public sealed record ProbeData(byte[] Texels, float[] FaceDepth);
