@@ -78,9 +78,9 @@ public sealed partial class EditorDocument
         }
         string plain = item.Mesh.Path[(item.Mesh.Path.LastIndexOf('\\') + 1)..], named = swap.Mesh.Path[(swap.Mesh.Path.LastIndexOf('\\') + 1)..];
         static string Stem(string file) => file.EndsWith(".mesh", StringComparison.OrdinalIgnoreCase) ? file[..^5] : file;
-        // Project materials are for the slots of the mesh it had, and so is a destructible prop's behaviour.
+        // Project materials are for the slots of the mesh it had.
         changes = changes with { Added = changes.Added.SetItem(id, item with { Mesh = swap.Mesh, Transform = at, MeshEdit = edit, Name = item.Name == Stem(plain) ? Stem(named) : item.Name,
-            Materials = other ? [] : item.Materials, Physics = other ? null : item.Physics, StreamingDistance = other ? null : item.StreamingDistance }) };
+            Materials = other ? [] : item.Materials, StreamingDistance = other ? null : item.StreamingDistance }) };
         foreach (var collision in changes.Collisions.Values.Where(c => c.AttachedTo == id))
         {
             var whole = collision.Whole ?? (collision.Shapes.Length == 1 ? collision.Shapes[0] : null);

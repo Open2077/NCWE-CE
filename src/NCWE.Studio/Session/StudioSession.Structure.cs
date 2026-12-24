@@ -541,7 +541,7 @@ internal sealed partial class StudioSession
             foreach (var (size, at, like) in onTop ? result.Swaps.Select(s => (s.Value.Size, s.Value.At, Like: s.Key)).Concat(result.Added) : result.Added)
             {
                 var m = mesh(size); var box = MeshBox(m)!.Value;
-                var item = added[like] with { Id = EditorDocument.NewObjectId(), Name = Path.GetFileNameWithoutExtension(m.Path), Mesh = m, Transform = at, MeshEdit = null, Template = null, Replaces = [], NodeReference = "", Materials = [], Physics = null };
+                var item = added[like] with { Id = EditorDocument.NewObjectId(), Name = Path.GetFileNameWithoutExtension(m.Path), Mesh = m, Transform = at, MeshEdit = null, Template = null, Replaces = [], NodeReference = "", Materials = [] };
                 pieces.Add((item, like));
                 if (boxed.Contains(like)) collisions.Add(new(AuthoredCollision.NewId(), item.Name + " collision", at, [CollisionShape.Box(Vector3.Max(box.Size / 2, new(.02f)), box.Center)]) { AttachedTo = item.Id });
             }

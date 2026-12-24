@@ -64,7 +64,7 @@ internal static class RoomFixTests
         var document = new EditorDocument(ProjectData.Create("Move"));
         document.AddBatch([.. walls.Select(w => Item(w.Id, 200, w.At, Kit + "200" + Look)), Item("a:tile", 11, place.Stand(1, 1)), Item("a:chair", 12, place.Stand(3, 2)),
             Item("a:door", 9, place.Stand(4, -.2f), @"base\test\some_door.mesh"), Item("a:gone", 12, place.Stand(4, 2)), Item("a:held", 12, place.Stand(2, 2)),
-            Item("a:cover", 10, place.Stand(3, 2, Floor + High + .8f), @"base\test\box_invisible_shadows_on.mesh") with { Shadows = new("Always") }], [], [inWall, apart, floor, shared, theirs, block], "Room");
+            Item("a:cover", 10, place.Stand(3, 2, Floor + High + .8f), @"base\test\box_invisible_shadows_on.mesh")], [], [inWall, apart, floor, shared, theirs, block], "Room");
         var scene = new RoomScene(document, m => boxes[m.Hash], path => null) { Shown = id => id is not ("a:cover" or "a:gone"), Locked = id => id == "a:held" };
         var room = RoomShape.Find(walls, place.At(3, 2, Floor + .5f))!;
         check(room is not null && room.Shared.SetEquals(["a:s1_0", "a:s1_1"]), $"the wall between is shared: {string.Join(" ", room?.Shared ?? new HashSet<string>())}");
