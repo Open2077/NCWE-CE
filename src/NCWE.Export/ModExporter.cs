@@ -330,6 +330,8 @@ public static class ModExporter
                 if (edit.SourceFingerprint is { Length: > 0 } fingerprint && !string.Equals(fingerprint, source.Fingerprint, StringComparison.OrdinalIgnoreCase))
                     progress?.Report($"\"{item.Name}\": the game's mesh changed since it was edited (a game update): check the edit in the editor.");
                 var result = NCWE.Core.MeshEditing.MeshEditor.Apply(source.Mesh, NCWE.Core.MeshEditing.MeshEdits.Ops(edit));
+                // A floor tile right over a stair can be all opening: a speck stays, the export goes on.
+                if (result.TriangleCount == 0 && edit.Ops.Any(o => o is NCWE.Core.MeshEditing.CutBoxOp { Link: not null })) result = source.Mesh.Speck();
                 string identity = edit.Id + ":" + NCWE.Core.MeshEditing.MeshEdits.Signature(edit);
                 var bytes = await Task.Run(() => NCWE.Formats.MeshEditing.EditedMeshCooker.Cook(index, source.Path, result, Path.Combine(Path.GetTempPath(), "ncwe-meshedit"), identity), cancellation);
                 var reference = new MeshReference(CustomMeshInfo.Fnv1a64(path), path);

@@ -134,7 +134,7 @@ public sealed partial class MainWindow
         if (PlaceArmedPrefab(gamePosition)) return true;
         if (_selectedAsset is null || Session is not { } s) return false;
         // Alt held: exactly where the click is, without lining it up with its neighbour.
-        s.AddMesh(_selectedAsset, gamePosition, lineUp: !NativeInput.IsVirtualKeyDown(NativeInput.VkMenu));
+        s.AddMesh(_selectedAsset, gamePosition, lineUp: !NativeInput.IsVirtualKeyDown(NativeInput.VkMenu), look: s.ArmedLook);
         return true;
     }
 

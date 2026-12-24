@@ -16,7 +16,8 @@ internal sealed partial class StudioSession
 
     // Where an object goes once lined up with what is drawn next to it, and the name of that
     // neighbour; null when nothing is close enough to line up with.
-    public (PlacementTransform Transform, string With)? LinedUp(ulong meshHash, PlacementTransform transform, string? self = null)
+    // standing: what is under the object (its floor, a table) does not count, and it keeps its height.
+    public (PlacementTransform Transform, string With)? LinedUp(ulong meshHash, PlacementTransform transform, string? self = null, bool standing = false)
     {
         if (!_assets.TryGetValue(meshHash, out var mesh) || _renderer.RenderedWorldCamera is not { } frame) return null;
         var model = frame.Relative(transform.ViewMatrix);
@@ -31,12 +32,13 @@ internal sealed partial class StudioSession
             // No box known; terrain and whole buildings are not something to join edge to edge.
             if (extents == Vector3.Zero || MathF.Max(extents.X, MathF.Max(extents.Y, extents.Z)) > 40) continue;
             if (Vector3.Distance(bounds.Center - frame.Origin, box.Center) > reach + extents.Length()) continue;
+            if (standing && bounds.Center.Y - frame.Origin.Y + extents.Y <= box.Center.Y - box.Extents.Y + .05f) continue;
             if (_renderer.VisibleAt(i) is not { } item || item.Id == self || LightGradient.IsMesh(item.MeshHash) || !_assets.TryGetValue(item.MeshHash, out var other)) continue;
             if (Document.TryGetObject(item.Id) is not { Deleted: false } o || o.Original?.Source.NodeType == "worldFoliageNode") continue;
             // The same mesh first (the next tile of a floor), then what the project added, then the game's.
             neighbours.Add(new(other.Bounds, item.RelativeModel, item.MeshHash == meshHash ? 0 : o.Added is not null ? 1 : 2)); ids.Add(item.Id);
         }
-        if (EdgeAlignment.Align(mesh.Bounds, model, neighbours) is not { } found) return null;
+        if (EdgeAlignment.Align(mesh.Bounds, model, neighbours) is not { } found || standing && MathF.Abs(found.Shift.Y) > .05f) return null;
         return (EdgeAlignment.Apply(transform, found), Document.TryGetObject(ids[found.Neighbour]) is { } beside ? DisplayName(beside) : "");
     }
 

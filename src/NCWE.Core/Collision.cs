@@ -83,6 +83,8 @@ public sealed record AuthoredCollision(string Id, string Name, PlacementTransfor
     public ImmutableArray<string> Replaces { get; init; } = [];
     // A mesh placement the collision follows (moved and deleted with it).
     public string? AttachedTo { get; init; }
+    // The box before the openings of the wall it follows were left out of it (OpeningCollision); null: no opening.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public CollisionShape? Whole { get; init; }
     // Geometry cache group of copied mesh shapes (the source node's SectorHash).
     public ulong CookedSector { get; init; }
 

@@ -182,6 +182,9 @@ internal sealed partial class StudioSession
 
     public string? MeshEditError(string id) => _edited.TryGetValue(id, out var s) ? s.Error : null;
     public bool MeshEditLoading(string id) => !_edited.TryGetValue(id, out var s) || s.Result is null;
+    // The drawn mesh does not show the stored operations yet.
+    internal bool MeshEditPending(string id) => Document.Project.Changes.Added.TryGetValue(id, out var item) && item.MeshEdit is { } edit
+        && (!_edited.TryGetValue(id, out var s) || s.Ops != (edit.Ops.IsDefault ? [] : edit.Ops));
     // The edited geometry of an object (mesh space), as drawn.
     public EditableMesh? EditedMesh(string id) => _edited.TryGetValue(id, out var s) ? s.Result : null;
     // The stored operations' result, without the drag in progress.

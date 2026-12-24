@@ -80,7 +80,9 @@ public static class JunctionExport
                 };
                 files.AddRange(await Task.Run(() => CustomMeshCooker.Cook(info, geometry, work, index, Path.Combine(work, id), null, cancellation), cancellation));
                 var transform = PlacementTransform.Identity with { Position = junction.Center };
-                var node = new worldStaticMeshNode { Mesh = new CResourceAsyncReference<CMesh>(info.MeshPath), MeshAppearance = "default", DebugName = name };
+                var node = new worldStaticMeshNode { Mesh = new CResourceAsyncReference<CMesh>(info.MeshPath), MeshAppearance = "default", DebugName = name,
+                    // As the project's other meshes: it hides nothing behind it.
+                    OccluderType = Enum.Parse<Enums.visWorldOccluderType>(MeshOccluder.ProjectDefault.Type) };
                 nodes.Add(new PreparedNode("junction-" + id, node, transform, null, mesh.Bounds));
                 int part = 0;
                 foreach (var chunk in mesh.Collision.Select(s => s with { Position = s.Position - junction.Center }).Chunk(64))

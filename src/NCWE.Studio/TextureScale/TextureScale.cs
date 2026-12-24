@@ -89,6 +89,16 @@ internal static class TextureScale
 		Seen[id] = scale;
 	}
 
+	// Scales an object was given with another piece of its kit in its place (a wall's height): between two of them,
+	// undo and redo included, nothing was stretched by hand and the texture stays as the kit draws it.
+	private static readonly HashSet<(string Id, Vector3 Scale)> Laid = new();
+
+	internal static void Lay(string id, Vector3 from, Vector3 to)
+	{
+		Laid.Add((id, from));
+		Laid.Add((id, to));
+	}
+
 	// Subscribed once, from StudioEvents' static constructor.
 	internal static void Listen()
 	{
@@ -152,6 +162,7 @@ internal static class TextureScale
 	{
 		_project = document.Project.Id;
 		Seen.Clear();
+		Laid.Clear();
 		Pending.Clear();
 		Tries.Clear();
 		ChangeSet changes = document.Project.Changes;
@@ -245,7 +256,7 @@ internal static class TextureScale
 				}
 				Vector3 madeFor = Pending.TryGetValue(id, out Vector3 waiting) ? waiting : before;
 				Seen[id] = scale;
-				if (!On || TextureScaleModes.Stretches(changes, id))
+				if (!On || Laid.Contains((id, madeFor)) && Laid.Contains((id, scale)) || TextureScaleModes.Stretches(changes, id))
 				{
 					Pending.Remove(id);
 					continue;

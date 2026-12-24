@@ -141,7 +141,7 @@ public sealed partial class D3DRenderer
     """ + SurfacePixel + """
     SurfaceOutput VS(Input v) { SurfaceOutput o; float4 world=mul(float4(v.position,1),Model); o.position=mul(world,VP); o.normal=mul(float4(v.normal,0),Normal).xyz; o.color=float4(Color.rgb,1); o.world=world.xyz; o.uv=v.uv; return o; }
     """;
-    private const string SurfaceInstanceShader = """
+    private const string SurfaceInstanceShader = LowerFunction + """
     cbuffer Frame : register(b0) { row_major float4x4 VP; float4 Eye; float4 Origin; };
     struct Instance { float4 r0, r1, r2, t, n0, n1, n2, color; };
     StructuredBuffer<Instance> Instances : register(t0);
@@ -150,6 +150,7 @@ public sealed partial class D3DRenderer
     SurfaceOutput VS(Input v) {
       Instance i = Instances[v.slot];
       float3 world = v.position.x*i.r0.xyz + v.position.y*i.r1.xyz + v.position.z*i.r2.xyz + (i.t.xyz - Origin.xyz);
+      world = Lower(world, i.r1, i.r2, Origin.y);
       SurfaceOutput o; o.position=mul(float4(world,1),VP); o.world=world;
       o.normal = v.normal.x*i.n0.xyz + v.normal.y*i.n1.xyz + v.normal.z*i.n2.xyz;
       o.color = float4(i.color.rgb, i.color.w); o.uv = v.uv;

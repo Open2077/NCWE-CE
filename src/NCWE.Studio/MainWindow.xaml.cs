@@ -279,6 +279,8 @@ public sealed partial class MainWindow : Window
         UpdateAgentFeed();
         TickLive(s, v);
         UpdateMapMarker();
+        UpdateConstructionBar(s);
+        UpdateStructureBar(s);
         Mark("chrome");
         UpdateOutliner();
         Mark("outliner");
@@ -406,6 +408,44 @@ public sealed partial class MainWindow : Window
         { v.Session.ResizeTerrainBrush((int)e.Key == 221 ? 1.15f : 1 / 1.15f); e.Handled = true; return; }
         // Mesh edit mode (MainWindow.MeshEdit): M starts or ends it; V, B, C, Delete and Esc are its own.
         if (OnMeshEditKey(e.Key)) { e.Handled = true; return; }
+        // A window or a door being placed (StudioSession.Building): R turns it round, T says what it is.
+        if (!alt && !v.IsLooking && v.PointerOverViewport && v.Session.BuildArmed && e.Key is VirtualKey.R or VirtualKey.T)
+        {
+            if (!e.KeyStatus.WasKeyDown) { if (e.Key == VirtualKey.R) v.Session.FlipBuild(); else v.Session.NextBuildKind(); v.HoverNow(); }
+            e.Handled = true; return;
+        }
+        if (e.Key == VirtualKey.Enter && v.Session.Chaining) { v.Session.FinishChain(); v.HoverNow(); e.Handled = true; return; }
+        // A kit's wall on the cursor (StudioSession.Rooms): F says what a drawn room gets besides its walls.
+        if (!alt && !v.IsLooking && v.PointerOverViewport && e.Key == VirtualKey.F && v.Session.DrawsWalls)
+        {
+            if (!e.KeyStatus.WasKeyDown) { v.Session.NextDrawSurfaces(); v.HoverNow(); }
+            e.Handled = true; return;
+        }
+        // Any piece being placed: Z and C turn it by an eighth, Shift finely (held: goes on turning).
+        // A wall, a room or a door picked in the construction mode: a quarter turn each.
+        if (!alt && !NativeInput.IsVirtualKeyDown(NativeInput.VkControl) && !v.IsLooking && v.PointerOverViewport && e.Key is VirtualKey.Z or VirtualKey.C && !v.Session.BuildArmed && v.Session.Picked is not null)
+        {
+            if (!e.KeyStatus.WasKeyDown) v.Session.TurnStructure(e.Key == VirtualKey.Z ? 90 : -90);
+            e.Handled = true; return;
+        }
+        if (!alt && !v.IsLooking && v.PointerOverViewport && e.Key is VirtualKey.Z or VirtualKey.C && v.Session.BuildTurns)
+        {
+            bool fine = NativeInput.IsVirtualKeyDown(NativeInput.VkShift);
+            if (fine || !e.KeyStatus.WasKeyDown) { v.Session.TurnBuild((e.Key == VirtualKey.Z ? 1 : -1) * (fine ? 5 : 45)); v.HoverNow(); }
+            e.Handled = true; return;
+        }
+        // The height of the construction view's cut (StudioSession.Construction); Shift: finely.
+        if (!alt && v.Session.Constructing && e.Key is VirtualKey.PageUp or VirtualKey.PageDown)
+        {
+            v.Session.LiftCut((e.Key == VirtualKey.PageUp ? 1 : -1) * (NativeInput.IsVirtualKeyDown(NativeInput.VkShift) ? .05f : .25f));
+            e.Handled = true; return;
+        }
+        // How its walls are shown.
+        if (!alt && !shift && v.Session.Constructing && e.Key is VirtualKey.Home or VirtualKey.End)
+        {
+            if (!e.KeyStatus.WasKeyDown) v.Session.StepWalls(e.Key == VirtualKey.Home ? -1 : 1);
+            e.Handled = true; return;
+        }
         // Blender shortcuts (MainWindow.Preferences): G, R and S on the selection, before the keys' usual actions.
         if (!alt && OnBlenderKey(e.Key, e.KeyStatus.WasKeyDown)) { e.Handled = true; return; }
         if (ActionFor(e.Key) == "Radial") { if (e.KeyStatus.WasKeyDown || OnRadialKey(e.Key)) e.Handled = true; return; }
@@ -442,6 +482,12 @@ public sealed partial class MainWindow : Window
                 break;
             case "Drop": if (v.Session.SelectedRoad is not null) v.Session.SnapRoadToGround(); else v.Session.DropSelectedToGround(); break;
             case "Deselect":
+                // A room being drawn: only that is dropped.
+                if (v.Session.Drawing) { v.Session.CancelDraw(); break; }
+                if (v.Session.StepBackChain()) { v.HoverNow(); break; }
+                if (v.Session.Pulling) { v.Session.CancelPull(); break; }
+                if (v.Session.PullArmed) { v.Session.SetPullArmed(false); break; }
+                if (v.Session.FloorArmed) { v.Session.SetFloorArmed(false); break; }
                 v.EndInteractions();
                 if (v.Tool == EditorTool.Place) SetTool(EditorTool.Select);
                 else if (v.Session.PopulationLinking is not null) v.Session.CancelPopulationLink();
@@ -455,9 +501,13 @@ public sealed partial class MainWindow : Window
                 else if (v.Session.SelectedRoad is not null) v.Session.SelectRoad(null);
                 else if (v.Session.SelectedElevator is not null) { if (v.Session.SelectedElevatorFloor >= 0) v.Session.SelectElevatorFloor(-1); else v.Session.SelectElevator(null); }
                 else if (v.Session.SelectedNavZoneId is not null) v.Session.SelectNavZone(null);
+                // Nothing in hand: Esc leaves the construction mode.
+                else if (v.Session.Constructing && v.Tool == EditorTool.Select && v.Session.Selected is null) ToggleConstruction();
                 else v.Session.Select(null);
                 break;
             case "Hide": if (alt) v.Session.RevealAll(); else if (shift) v.Session.ToggleIsolation(); else v.Session.HideSelected(); break;
+            case "PullWall": if (!e.KeyStatus.WasKeyDown) TogglePull(); break;
+            case "Construction": if (e.KeyStatus.WasKeyDown) break; if (alt) { if (v.Session.Constructing) v.Session.NextWalls(); } else ToggleConstruction(); break;
             case "Lock": if (alt) v.Session.UnlockAll(); else v.Session.ToggleLockSelected(); break;
             case "ToggleWalk": SetNavigation(v.Navigation == NavigationMode.Fly ? NavigationMode.Walk : NavigationMode.Fly); break;
             // Movement keys are polled by the viewport; keep them from moving focus or scrolling.
@@ -482,6 +532,7 @@ public sealed partial class MainWindow : Window
         if (_viewport is null) return;
         if (_viewport.Tool != tool) App.Breadcrumb("tool " + tool);
         if (tool != EditorTool.Place) _armedPrefab = null;
+        if (tool != EditorTool.Select) { Session?.SetPullArmed(false); Session?.SetFloorArmed(false); }
         if (tool == EditorTool.Place && _selectedAsset is null && _armedPrefab is null)
         {
             ShowAddCategory("Props");
@@ -502,6 +553,7 @@ public sealed partial class MainWindow : Window
             if (tool == EditorTool.Terrain && _viewport.Tool != EditorTool.Terrain) ShowTab("Inspector");
         }
         _viewport.Tool = tool;
+        if (Session is { } building) building.ArmedMesh = tool == EditorTool.Place && _armedPrefab is null ? _selectedAsset : null;
         SelectTool.IsChecked = tool == EditorTool.Select; MoveTool.IsChecked = tool == EditorTool.Move;
         RotateTool.IsChecked = tool == EditorTool.Rotate; ScaleTool.IsChecked = tool == EditorTool.Scale; PlaceTool.IsChecked = tool == EditorTool.Place;
         RoadTool.IsChecked = tool == EditorTool.Road; ElementTool.IsChecked = tool == EditorTool.Element; TrafficTool.IsChecked = tool == EditorTool.Traffic;
@@ -647,6 +699,9 @@ public sealed partial class MainWindow : Window
     internal void OnMarkersMenu(object sender, RoutedEventArgs e) { if (Session is not null) { Session.ShowMarkers = MarkersMenu.IsChecked; _settings.Save(); } }
     internal void OnDoorIconsMenu(object sender, RoutedEventArgs e) { if (Session is not null) { Session.ShowDoorIcons = DoorIconsMenu.IsChecked; _settings.Save(); } }
 
+    internal void OnDoorOpeningsMenu(object sender, RoutedEventArgs e) { if (Session is not null) { Session.ShowDoorOpenings = DoorOpeningsMenu.IsChecked; _settings.Save(); } }
+    internal void SetDoorOpenings(bool on) { DoorOpeningsMenu.IsChecked = _settings.ShowDoorOpenings = on; }
+
     private void OnIconRangeMenu(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { Tag: string tag } || !float.TryParse(tag, System.Globalization.CultureInfo.InvariantCulture, out var range)) return;
@@ -673,7 +728,7 @@ public sealed partial class MainWindow : Window
 
     private void SyncIconMenus()
     {
-        MarkersMenu.IsChecked = _settings.ShowMarkerIcons; DoorIconsMenu.IsChecked = _settings.ShowDoorIcons;
+        MarkersMenu.IsChecked = _settings.ShowMarkerIcons; DoorIconsMenu.IsChecked = _settings.ShowDoorIcons; DoorOpeningsMenu.IsChecked = _settings.ShowDoorOpenings;
         ProjectIconsMenu.IsChecked = _settings.ShowProjectIcons;
         foreach (var item in new[] { ProjectIconRange10, ProjectIconRange25, ProjectIconRange50, ProjectIconRange75, ProjectIconRange150 })
             item.IsChecked = float.TryParse(item.Tag as string, System.Globalization.CultureInfo.InvariantCulture, out var p) && MathF.Abs(p - _settings.ProjectIconRange) < .5f;

@@ -238,6 +238,7 @@ public sealed partial class MainWindow
 
     private void OnCustomContext(LibraryItem item, FrameworkElement target, Windows.Foundation.Point point)
     {
+        if (_addCategory == "Kits" && Session is { } s) { KitMenu(s, item).ShowAt(target, point); return; }
         if (_addCategory != "Custom") return;
         _addChosen = item; UpdateAddSelection();
         CustomMenu().ShowAt(target, point);

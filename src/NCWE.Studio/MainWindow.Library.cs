@@ -52,9 +52,9 @@ public sealed partial class MainWindow
         bool click = !inFront && at is null;
         if (!entity)
         {
-            _selectedAsset = resource; _armedPrefab = null;
+            _selectedAsset = resource; _armedPrefab = null; s.ArmedLook = appearance;
             if (click) { SetTool(EditorTool.Place); s.Status = Loc.F("Click in the world to place {0}. Esc to stop.", name); return s.Status; }
-            s.AddMesh(resource, at ?? FrontOfCamera(s), lineUp: true);
+            s.AddMesh(resource, at ?? FrontOfCamera(s), lineUp: true, look: appearance);
             if (s.Error.Length > 0) return null;
             SetTool(EditorTool.Move);
             return Loc.F("{0} placed.", name);

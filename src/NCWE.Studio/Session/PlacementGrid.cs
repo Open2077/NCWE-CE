@@ -31,12 +31,12 @@ internal sealed class PlacementGrid
 
     // Nearest hit distance along a normalized world-space ray.
     // ignorePrefix skips a family of ids (for example editor roads when snapping onto the ground).
-    public float? Raycast(Ray3 ray, float maximum, string? ignore = null, string? ignorePrefix = null, bool frontOnly = false)
-        => RaycastHit(ray, maximum, ignore, ignorePrefix, null, frontOnly)?.Distance;
+    public float? Raycast(Ray3 ray, float maximum, string? ignore = null, string? ignorePrefix = null, bool frontOnly = false, ConstructionCut? cut = null)
+        => RaycastHit(ray, maximum, ignore, ignorePrefix, null, frontOnly, cut)?.Distance;
 
-    // Nearest hit and the placement it belongs to.
+    // Nearest hit and the placement it belongs to. cut: what the construction view leaves out is not hit.
     // frontOnly: rays from the cursor see what the view shows (the back of a one-sided part is not hit).
-    public (float Distance, string Id)? RaycastHit(Ray3 ray, float maximum, string? ignore = null, string? ignorePrefix = null, IReadOnlySet<string>? ignoreIds = null, bool frontOnly = false)
+    public (float Distance, string Id)? RaycastHit(Ray3 ray, float maximum, string? ignore = null, string? ignorePrefix = null, IReadOnlySet<string>? ignoreIds = null, bool frontOnly = false, ConstructionCut? cut = null)
     {
         float best = maximum; bool found = false; string hitId = "";
         var visited = new HashSet<int>();
@@ -48,11 +48,56 @@ internal sealed class PlacementGrid
                 if (!visited.Add(index)) continue;
                 var entry = _entries[index];
                 if (entry.Id == ignore || (ignorePrefix is not null && entry.Id.StartsWith(ignorePrefix, StringComparison.Ordinal)) || ignoreIds?.Contains(entry.Id) == true || !RayBox(ray, entry.Bounds, best)) continue;
-                var hit = ScenePicking.Intersect(ray, entry.Mesh, entry.Model, entry.Mesh.LodMasks[0], frontOnly);
+                var box = new InstanceBounds(entry.Bounds.Center, entry.Bounds.Size / 2); var stub = cut?.Stub(entry.Id, box);
+                if (stub is null && cut?.Hides(box) == true) continue;
+                var hit = cut is null ? ScenePicking.Intersect(ray, entry.Mesh, entry.Model, entry.Mesh.LodMasks[0], frontOnly)
+                    : cut.Through(ray, Vector3.Zero, r => ScenePicking.Intersect(r, entry.Mesh, entry.Model, entry.Mesh.LodMasks[0], frontOnly && stub is null), stub);
                 if (hit is { } distance && distance < best) { best = distance; found = true; hitId = entry.Id; }
             }
         }
         return found ? (best, hitId) : null;
+    }
+
+    // Whether anything stands on a ray within a distance: the lightest meshes first (a wall before a
+    // whole facade), and the first hit answers. Safe off the UI thread: a published grid does not change.
+    public bool Blocked(Ray3 ray, float maximum, string? ignorePrefix = null, ConstructionCut? cut = null)
+    {
+        var near = new List<(int Triangles, Entry Entry)>(); var visited = new HashSet<int>();
+        foreach (var cell in Cells(ray, maximum))
+        {
+            if (!_cells.TryGetValue(cell, out var list)) continue;
+            foreach (int index in list)
+            {
+                if (!visited.Add(index)) continue;
+                var entry = _entries[index];
+                if (!RayBox(ray, entry.Bounds, maximum) || ignorePrefix is not null && entry.Id.StartsWith(ignorePrefix, StringComparison.Ordinal)) continue;
+                near.Add((entry.Mesh.Parts.Sum(p => p.Indices.Length), entry));
+            }
+        }
+        foreach (var (_, entry) in near.OrderBy(n => n.Triangles))
+        {
+            var box = new InstanceBounds(entry.Bounds.Center, entry.Bounds.Size / 2); var stub = cut?.Stub(entry.Id, box);
+            if (stub is null && cut?.Hides(box) == true) continue;
+            var hit = cut is null ? ScenePicking.Intersect(ray, entry.Mesh, entry.Model, entry.Mesh.LodMasks[0])
+                : cut.Through(ray, Vector3.Zero, r => ScenePicking.Intersect(r, entry.Mesh, entry.Model, entry.Mesh.LodMasks[0]), stub);
+            if (hit < maximum) return true;
+        }
+        return false;
+    }
+
+    // The walls whose middle is within a horizontal distance of a point (ConstructionCut).
+    public ConstructionCut.Wall[] Walls(Vector3 around, float radius)
+    {
+        var walls = new List<ConstructionCut.Wall>(); var visited = new HashSet<int>();
+        for (int x = Key(around.X - radius); x <= Key(around.X + radius); x++)
+        for (int z = Key(around.Z - radius); z <= Key(around.Z + radius); z++)
+        {
+            if (!_cells.TryGetValue((x, z), out var list)) continue;
+            foreach (int index in list)
+                if (visited.Add(index) && _entries[index] is var entry && ConstructionCut.AsWall(entry.Id, entry.Mesh.Bounds, entry.Model) is { } wall
+                    && new Vector2(wall.Center.X - around.X, wall.Center.Z - around.Z).Length() <= radius) walls.Add(wall);
+        }
+        return [.. walls];
     }
 
     // Height of the first surface below a view-space point, if any.

@@ -509,6 +509,7 @@ public sealed partial class EditorDocument
         if (ReadOnly || !_undo.TryPeek(out var last) || !ReferenceEquals(last.After, Project.Changes)
             || last.Before.Added.ContainsKey(id) || !last.After.Added.TryGetValue(id, out var item)) return false;
         var after = last.After with { Added = last.After.Added.SetItem(id, item with { Transform = transform.Validated() }) };
+        after = SettleOpenings(last.After, after);
         var previous = Project;
         _undo.Pop(); _undo.Push(last with { After = after });
         Project = Project with { Changes = after }; Revision++; Sent(previous);
@@ -649,7 +650,8 @@ public sealed partial class EditorDocument
 
     public void RestoreMany(IEnumerable<string> ids) => Undelete(ids);
 
-    public IReadOnlyList<string> DuplicateMany(IEnumerable<string> ids)
+    // place: where each copy stands (as its original without it).
+    public IReadOnlyList<string> DuplicateMany(IEnumerable<string> ids, Func<PlacementTransform, PlacementTransform>? place = null)
     {
         var items = ids.Distinct().Select(RequireEditable).ToArray();
         var added = Project.Changes.Added; var elements = Project.Changes.Elements; var collisions = Project.Changes.Collisions; var created = new List<string>();
@@ -688,6 +690,14 @@ public sealed partial class EditorDocument
             // The copy sits next to its original: same folder and colour tag.
             if (outliner.Entries.GetValueOrDefault(item.Id) is { } entry) outliner = outliner.Update([created[^1]], _ => entry with { Label = null, Hidden = false, Locked = false });
         }
+        foreach (var item in items)
+            // The collision of an object copied along follows the copy.
+            if (item.AuthoredCollision?.AttachedTo is { } owner && copies.TryGetValue(owner, out var followed)) collisions = collisions.SetItem(copies[item.Id], collisions[copies[item.Id]] with { AttachedTo = followed });
+        if (place is not null)
+            foreach (string id in created)
+                if (added.TryGetValue(id, out var mesh)) added = added.SetItem(id, mesh with { Transform = place(mesh.Transform).Validated() });
+                else if (elements.TryGetValue(id, out var placed)) elements = elements.SetItem(id, placed with { Transform = place(placed.Transform).Validated() });
+                else collisions = collisions.SetItem(id, collisions[id] with { Transform = place(collisions[id].Transform).Validated() });
         var copiedProject = Project with { Changes = Project.Changes with { Elements = elements, Added = added } };
         var copiedReferences = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var item in items)
@@ -1146,6 +1156,7 @@ public sealed partial class EditorDocument
 
     internal void Execute(string name, ChangeSet after, bool placeNew = true)
     {
+        after = SettleOpenings(Project.Changes, after);
         DocumentEditGuard.Check?.Invoke(this, name, after, placeNew);
         DocumentChangeEvents.RaiseEditing(this);
         ExecuteStep(name, after, placeNew);
