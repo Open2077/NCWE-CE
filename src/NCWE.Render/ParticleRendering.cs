@@ -455,18 +455,16 @@ public sealed partial class D3DRenderer
       float3 c = 0; uint count = min((uint)LightInfo.x, 160u); uint2 lc = LightCell(world, count);
       for (uint j = 0; j < lc.y; j++) {
         uint li = LightIndex[lc.x + j]; PreviewLight l = PreviewLights[li];
-        float3 L = l.position - world; float d2 = dot(L, L);
-        if (d2 >= l.radius*l.radius) continue;
-        float d = sqrt(d2); L /= max(d, 1e-3);
-        float w = saturate(1 - d2*d2/(l.radius*l.radius*l.radius*l.radius)); w *= w;
-        float cone = l.spot > .5 ? saturate((dot(-L, l.direction) - l.cosOuter)/max(l.cosInner - l.cosOuter, 1e-3)) : 1;
-        c += l.color*(w*Falloff(li, d))*cone*StudioParams[4].w;
+        c += l.color*(LampTo(li, l, world).light*StudioParams[4].w);
       }
       return c;
     }
     float3 ParticleLight(float3 world) {
       if (LightInfo.y > .5) return float3(.05, .06, .085)*(ParticleInfo.w > 0 ? ParticleInfo.w : 1) + ParticleLamps(world);
-      return SunColor.rgb*.32 + Lin(Zenith.rgb)*.9 + Lin(Horizon.rgb)*.5 + ParticleLamps(world);
+      // Under a reflection probe the air has the probe's light, not the open sky's and the sun's.
+      float3 open = SunColor.rgb*.32 + Lin(Zenith.rgb)*.9 + Lin(Horizon.rgb)*.5;
+      [branch] if (StudioParams[13].y > .5) { float4 p = ProbeAir(world); open = open*(1 - p.a) + p.rgb; }
+      return open + ParticleLamps(world)*LampDay();
     }
 
     // One frame of a sheet: column from the frame number, rows counted from the picture's top
@@ -515,7 +513,7 @@ public sealed partial class D3DRenderer
         float unpremultiply = (1/(alpha + .009) - 1)*PB.y + 1;
         float3 fire = max(0, ((k - 1)*sat + 1)*hi*2*unpremultiply);
         float3 lit = PE.x < 1 ? lerp(ParticleLight(v.world), LightInfo.y > .5 && ParticleInfo.w > 0 ? ParticleInfo.w : 1, PE.x)*smoke : smoke;
-        color = lit + fire*ParticleInfo.x;
+        color = lit + fire*Shine(ParticleInfo.x);
         alpha -= .001;
       } else {
         if (PD.w > 0) uv = uv.yx;
@@ -541,10 +539,10 @@ public sealed partial class D3DRenderer
         float luminance = dot(c, float3(.299, .587, .114));
         float3 tinted = PF.rgb*lerp(c, luminance, PB.y);
         color = pow(max(0, PA.y*pow(abs(tinted), PB.z)), 2.2)*saturate(soft*shaped.rgb);
-        color *= (log(PE.x*100 + 1) + 1)*ParticleInfo.x*4;
+        color *= StudioParams[13].z > 0 ? (log2(PE.x*100 + 1) + 1)*StudioParams[13].z : (log(PE.x*100 + 1) + 1)*ParticleInfo.x*4*LampDay();
       }
       // Premultiplied: additive emitters leave the background as it is, blended ones cover it.
-      return float4(Display(Fog(color, v.world))*alpha, saturate(additive*alpha));
+      return float4(DisplayAt(v.position.xy, Fog(color, v.world))*alpha, saturate(additive*alpha));
     }
 
     // Mesh particles: p1 holds the scale on the mesh's axes, axis its orientation (a quaternion).
@@ -561,8 +559,8 @@ public sealed partial class D3DRenderer
       clip(v.color.a - .05);
       float3 n = normalize(v.normal); if (!front) n = -n;
       float3 albedo = Lin(PF.rgb)*saturate(v.color.rgb);
-      float3 c = Light(albedo, n, PA.x, PA.y, v.world) + PG.rgb*PG.w;
-      return float4(Display(Fog(c, v.world)), 1);
+      float3 c = Light(albedo, n, PA.x, PA.y, v.world) + PG.rgb*Shine(PG.w)*(StudioParams[13].z > 0 ? pow(max(PG.w*4, 1e-4), .8) : 1);
+      return FrameAt(v.position.xy, Fog(c, v.world));
     }
     """;
 }

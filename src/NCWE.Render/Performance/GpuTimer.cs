@@ -20,13 +20,13 @@ namespace NCWE.Render;
 
 public sealed partial class D3DRenderer
 {
-	private enum GpuMark { SceneBegin, FogBegin, FogEnd, ShadowBegin, ShadowEnd, BloomBegin, BloomEnd, SunBegin, SunEnd, SkyBegin, SkyEnd, StageBegin, StageEnd, CopyBegin, CopyEnd, ProbeBegin, ProbeEnd, AoBegin, AoEnd, GiBegin, GiEnd, GiLightBegin, GiLightEnd, ProbeMaskBegin, ProbeMaskEnd, SceneEnd }
+	private enum GpuMark { SceneBegin, FogBegin, FogEnd, ShadowBegin, ShadowEnd, BloomBegin, BloomEnd, SunBegin, SunEnd, SkyBegin, SkyEnd, StageBegin, StageEnd, CopyBegin, CopyEnd, ProbeBegin, ProbeEnd, AoBegin, AoEnd, GiBegin, GiEnd, GiLightBegin, GiLightEnd, ProbeMaskBegin, ProbeMaskEnd, CoverageBegin, CoverageEnd, SceneEnd }
 
 	private const int GpuRing = 8;
 
-	private static readonly GpuMark[] OptionalMarks = { GpuMark.FogBegin, GpuMark.FogEnd, GpuMark.ShadowBegin, GpuMark.ShadowEnd, GpuMark.BloomBegin, GpuMark.BloomEnd, GpuMark.SunBegin, GpuMark.SunEnd, GpuMark.SkyBegin, GpuMark.SkyEnd, GpuMark.StageBegin, GpuMark.StageEnd, GpuMark.CopyBegin, GpuMark.CopyEnd, GpuMark.ProbeBegin, GpuMark.ProbeEnd, GpuMark.AoBegin, GpuMark.AoEnd, GpuMark.GiBegin, GpuMark.GiEnd, GpuMark.GiLightBegin, GpuMark.GiLightEnd, GpuMark.ProbeMaskBegin, GpuMark.ProbeMaskEnd };
+	private static readonly GpuMark[] OptionalMarks = { GpuMark.FogBegin, GpuMark.FogEnd, GpuMark.ShadowBegin, GpuMark.ShadowEnd, GpuMark.BloomBegin, GpuMark.BloomEnd, GpuMark.SunBegin, GpuMark.SunEnd, GpuMark.SkyBegin, GpuMark.SkyEnd, GpuMark.StageBegin, GpuMark.StageEnd, GpuMark.CopyBegin, GpuMark.CopyEnd, GpuMark.ProbeBegin, GpuMark.ProbeEnd, GpuMark.AoBegin, GpuMark.AoEnd, GpuMark.GiBegin, GpuMark.GiEnd, GpuMark.GiLightBegin, GpuMark.GiLightEnd, GpuMark.ProbeMaskBegin, GpuMark.ProbeMaskEnd, GpuMark.CoverageBegin, GpuMark.CoverageEnd };
 
-	private const int GpuMarks = 26;
+	private const int GpuMarks = 28;
 
 	private readonly ID3D11Query?[] _timerDisjoint = new ID3D11Query?[GpuRing];
 
@@ -151,6 +151,8 @@ public sealed partial class D3DRenderer
 		double ms = 1000.0 / disjoint.Frequency;
 		GpuTimerReads++;
 		LastSceneGpuMs = (stamps[(int)GpuMark.SceneEnd] - stamps[(int)GpuMark.SceneBegin]) * ms;
+		// What the probes' ambient light adds to it, while it is being measured (ProbeAmbient.cs).
+		NoteAmbientCost(slot, LastSceneGpuMs);
 		LastFogGpuMs = (stamps[(int)GpuMark.FogEnd] - stamps[(int)GpuMark.FogBegin]) * ms;
 		LastShadowGpuMs = (stamps[(int)GpuMark.ShadowEnd] - stamps[(int)GpuMark.ShadowBegin]) * ms;
 		LastBloomGpuMs = (stamps[(int)GpuMark.BloomEnd] - stamps[(int)GpuMark.BloomBegin]) * ms;
@@ -189,6 +191,11 @@ public sealed partial class D3DRenderer
 			LastProbeMaskGpuMs = probeMask;
 			ProbeMaskGpuReads++;
 			ProbeMaskGpuSumMs += probeMask;
+		}
+		// The probe coverage view (ProbeCoverage.cs).
+		if (ProbeCoverage)
+		{
+			LastCoverageGpuMs = (stamps[(int)GpuMark.CoverageEnd] - stamps[(int)GpuMark.CoverageBegin]) * ms;
 		}
 		double sky = (stamps[(int)GpuMark.SkyEnd] - stamps[(int)GpuMark.SkyBegin]) * ms;
 		if (sky > 0)

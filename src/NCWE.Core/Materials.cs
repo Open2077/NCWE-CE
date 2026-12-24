@@ -22,6 +22,14 @@ public enum SurfaceKind : byte
     LightGradient // light_gradients.mt: a plane that lights what stands behind it (no surface of its own)
 }
 
+// A pane of the game's glass (glass.mt, glass_onesided.mt). What is behind it is multiplied by lerp(1, tint x (1 - mask), opacity)
+// and what it mirrors is added: the glass has no body of its own. The mask is its dirt (MaskTexture's alpha x MaskOpacity).
+// Tiles: repeats and offset; the tint's on top of the mask's own (UvTransform), the others straight on the mesh's coordinates.
+// FresnelBias darkens the pane at a slant and sets its reflectance (.25 - .17 up to 1, .04 at 2). Colors are linear.
+public sealed record GlassPane(Vector3 Specular, float MaskOpacity, float FresnelBias, float Mirror, float MirrorBack, float OpacityBack,
+    float RoughnessBias, float MaskRoughnessBias, float MaskMetalness, float NormalOnMirror, ulong TintTexture,
+    Vector4 RoughnessTile, Vector4 NormalTile, Vector4 TintTile);
+
 // The parameters of the game's light_gradients.mt, as its pixel stage reads them. The plane is
 // not seen by itself: it adds a gradient of light (bottom to top color, by height above the
 // ground position or by its round shape) onto the scene within a few metres behind it, and
@@ -71,6 +79,8 @@ public sealed record SurfaceMaterial(string Key, SurfaceKind Kind)
     public Vector3 EmissiveColor { get; init; }
     // Display intensity of the emissive color (0: none).
     public float EmissiveIntensity { get; init; }
+    // Decals on a mesh, of the templates whose mix is known; null: by Opacity.
+    public DecalBlend? Decal { get; init; }
     // Glass, water, decals: coverage; glass and water tint.
     public float Opacity { get; init; } = 1;
     public Vector3 Tint { get; init; } = Vector3.One;
@@ -94,6 +104,11 @@ public sealed record SurfaceMaterial(string Key, SurfaceKind Kind)
     public Vector3 DetailBase { get; init; }
     // Light gradients: their parameters (null for every other kind).
     public LightGradient? Gradient { get; init; }
+    // Screens and luminous signs: how their picture becomes their color (null for every other kind).
+    public ScreenPicture? Picture { get; init; }
+    public SignColors? Sign { get; init; }
+    // Panes of glass.mt and glass_onesided.mt: their parameters (null for every other glass).
+    public GlassPane? Pane { get; init; }
     // Sky objects (SkyBackdrop): no haze, no draw distance, their textures at full size.
     public bool Backdrop { get; init; }
     // The Earth seen from orbit: its cloud cover (red channel), white over the ground, as dense as Opacity. 0: none.
@@ -106,7 +121,22 @@ public sealed record SurfaceMaterial(string Key, SurfaceKind Kind)
 // metalness textures) tiled over the mesh and recolored. Levels map a texture value v to
 // lerp(Out.y, Out.x, saturate((v - In.y) / (In.x - In.y))), as (In.x, In.y, Out.x, Out.y).
 public sealed record MaterialLayer(ulong Color, ulong Normal, ulong Roughness, ulong Metalness, Vector3 ColorScale, float Tile, Vector2 Offset,
-    float Opacity, float NormalStrength, Vector4 RoughLevels, Vector4 MetalLevels);
+    float Opacity, float NormalStrength, Vector4 RoughLevels, Vector4 MetalLevels)
+{
+    // Where the tint shows, from the roughness texture through these levels (colorMaskLevelsIn, colorMaskLevelsOut).
+    // The game's own default, for the templates that leave them out: everywhere.
+    public static readonly Vector4 TintedAll = new(0, 1, 0, 1);
+    public Vector4 TintLevels { get; init; } = TintedAll;
+
+    // The game writes twice the tint in the table its shader reads: the layers' pictures are around half grey.
+    public const float TintGain = 2;
+    // What the layer's picture is multiplied by, where its roughness texture reads this (MultilayerPS does the same).
+    public Vector3 TintAt(float roughness)
+    {
+        float shown = Math.Clamp(Math.Clamp(roughness * TintLevels.X + TintLevels.Y, 0, 1) * TintLevels.Z + TintLevels.W, 0, 1);
+        return Vector3.Lerp(Vector3.One, ColorScale * TintGain, shown);
+    }
+}
 
 // Per drawn part (the same parts, in the same order, as the streamed MeshAsset): UV0 and
 // the vertex count it was read for; per appearance, the material of each part (null: keep

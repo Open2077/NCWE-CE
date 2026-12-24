@@ -56,7 +56,7 @@
 //   an interior channel takes none. Where no probe covers it the sky reflection stays.
 // - Dimming (ProbeDimming), read in the same DXIL: the game multiplies each probe's sample by
 //   saturate(luma(the pixel's GI diffuse) / luma(the probe's ambient cube at the normal) + bias), the bias
-//   1 - reflectionDimming (DimmingBias). A probe relit brighter than the light the pixel itself gets is dimmed to it, so a shaded floor
+//   1 - reflectionDimming, no lower than the environment's reflectionCompensation (DimmingBias). A probe relit brighter than the light the pixel itself gets is dimmed to it, so a shaded floor
 //   does not mirror a sunlit facade at the probe's brightness. Studio's pixel ambient stands in for the game's GI: the
 //   open sky's ambient cube (SkyCube, in the probe's unit) times the pixel's sky visibility, plus the GI bounce when on.
 //   Studio's own sky term is not the integral of its sky colours, so it is not used for the ratio.
@@ -87,7 +87,7 @@ using NCWE.Formats;
 
 namespace NCWE.Studio;
 
-public static class ReflectionProbeFeed
+public static partial class ReflectionProbeFeed
 {
 	private const string Part = "reflections";
 
@@ -98,7 +98,7 @@ public static class ReflectionProbeFeed
 	// Probe boxes whose edge lies within this distance of the camera are candidates.
 	private const float Reach = 150f;
 
-	private readonly record struct Placement(int Node, PlacementTransform Transform, Matrix4x4 InverseBoxView, Matrix4x4 InverseGame);
+	private readonly record struct Placement(int Node, string Id, PlacementTransform Transform, Matrix4x4 InverseBoxView, Matrix4x4 InverseGame);
 
 	private static readonly ConditionalWeakTable<SectorSnapshot, Placement[]> Placements = new();
 
@@ -187,7 +187,7 @@ public static class ReflectionProbeFeed
 			{
 				Matrix4x4.Invert(p.Transform.BoxViewMatrix, out Matrix4x4 inverseBoxView);
 				Matrix4x4.Invert(p.Transform.GameMatrix, out Matrix4x4 inverseGame);
-				return new Placement(p.Source.NodeIndex, p.Transform, inverseBoxView, inverseGame);
+				return new Placement(p.Source.NodeIndex, p.Id, p.Transform, inverseBoxView, inverseGame);
 			})
 			.ToArray());
 	}
@@ -233,7 +233,7 @@ public static class ReflectionProbeFeed
 	private static ReflectionProbeState.ProbeNode ToProbe(worldReflectionProbeNode n)
 	{
 		Vector3 edge = new((float)n.EdgeScale.X, (float)n.EdgeScale.Y, (float)n.EdgeScale.Z);
-		Enums.rendLightChannel volume = n.VolumeChannels;
+		Enums.rendLightChannel volume = n.VolumeChannels, lamps = n.LightChannels;
 		Enums.envUtilsReflectionProbeAmbientContributionMode ambient = n.AmbientMode;
 		HDRColor fog = n.SimpleFogColor;
 		float alpha = (float)fog.Alpha;
@@ -241,7 +241,7 @@ public static class ReflectionProbeFeed
 			(byte)n.Priority, new Vector3((float)n.CaptureOffset.X, (float)n.CaptureOffset.Y, (float)n.CaptureOffset.Z),
 			(float)n.SkyScale, (bool)n.HideSkyColor, (bool)n.AllInShadow, Convert.ToUInt64(volume), n.DebugName.GetResolvedText() ?? "", (float)n.ReflectionDimming,
 			ambient == Enums.envUtilsReflectionProbeAmbientContributionMode.eNO_AMBIENT_CONTRIBUTION, (bool)n.GlobalProbe,
-			new Vector4((float)fog.Red * alpha, (float)fog.Green * alpha, (float)fog.Blue * alpha, (float)n.SimpleFogDensity));
+			new Vector4((float)fog.Red * alpha, (float)fog.Green * alpha, (float)fog.Blue * alpha, (float)n.SimpleFogDensity), edge, ReflectionProbeSettings.AmbientModes.IndexOf(ambient.ToString()), (uint)lamps);
 	}
 
 	private static void LoadData(object? index, string path)
@@ -280,7 +280,7 @@ public static class ReflectionProbeFeed
 			// Keep the decoded probes of the last few choices only.
 			if (ReflectionProbeState.Data.Count > 48)
 			{
-				var keep = ReflectionProbeState.Current.Select(c => c.Probe.Data).ToHashSet(StringComparer.OrdinalIgnoreCase);
+				var keep = ReflectionProbeState.Current.Select(c => c.Probe.Data).Concat(ProbeCoverageState.Probes.Select(p => p.Light?.Capture ?? "")).ToHashSet(StringComparer.OrdinalIgnoreCase);
 				Array.ForEach(ReflectionProbeState.Data.Keys.Where(k => !keep.Contains(k)).ToArray(), k => ReflectionProbeState.Data.TryRemove(k, out _));
 			}
 			D3DRenderer.Touch();

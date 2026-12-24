@@ -7,10 +7,10 @@
 // worldEnvAreaNotifier: where the height fog, exposure and the rest of the environment change). Studio lists them as
 // placements and draws none. This layer draws each one's outline and a faint fill.
 // - Shapes, in node space, placed by the node's transform (the edited one when the project moved it):
-//   fog and probes: the unit cube from -1 to +1 (FogVolumes.cs, ReflectionProbes.cs);
+//   fog: the cube from -.5 to +.5 (FogVolumes.cs); probes: from -1 to +1 (ReflectionProbes.cs);
 //   channel volumes: InteriorFeed's reading (the outline buffer of 2.x sectors, else the points);
 //   GI spaces and environment areas: their AreaShapeOutline, read as Studio reads zones (ZoneNodes.ReadOutline, the
-//   buffer first); shape nodes: the box of their geometry's vertices.
+//   buffer first); shape nodes: the triangle mesh they carry (VolumeSolid), drawn by the edges where it folds.
 // - Reads: no new parse for fog, probes and channel volumes. GI spaces and environment areas are taken from each
 //   sector InteriorFeed parses anyway (Harvest), and the other sectors that hold one within reach are parsed once on
 //   FogFeed's read chain, at below-normal priority, kept on disk (VolumeDiskCache) for the next launch. Nothing is
@@ -53,14 +53,15 @@ using NCWE.Studio.Session;
 namespace NCWE.Studio;
 
 // The GI spaces and environment areas read from the game's sectors, kept on disk as FogDiskCache keeps the fog:
-// Cache\Volumes-v1.json in the state folder, tagged with the game build. Deleting the file is safe.
+// Cache\Volumes-v2.json in the state folder, tagged with the game build. Deleting the file is safe. (v1 had the GI shapes as
+// boxes; an older Studio on the same state folder still reads it.)
 internal static class VolumeDiskCache
 {
 	private const string Part = "volumes-cache";
 
 	private const int FlushDelayMs = 3000;
 
-	private static readonly string FilePath = StudioState.Moved(System.IO.Path.Combine("Cache", "Volumes-v1.json"), "local-patch-volumes-v1.json");
+	private static readonly string FilePath = StudioState.File(System.IO.Path.Combine("Cache", "Volumes-v2.json"));
 
 	private static readonly object Gate = new();
 
@@ -159,7 +160,7 @@ internal static class VolumeDiskCache
 		}
 	}
 
-	// {"n": node, "o": [x, y, ...] or absent, "b": bottom, "h": height, "f": fields, "i": interior, "p": priority}
+	// {"n": node, "o": [x, y, ...] or absent, "b": bottom, "h": height, "v": [x, y, z, ...] and "t": [a, b, c, ...] of a mesh or absent, "f": fields, "i": interior, "p": priority}
 	private static JsonNode Encode((int Node, GameVolumes.Read Read) e)
 	{
 		var o = new JsonObject { ["n"] = e.Node, ["f"] = e.Read.Fields.DeepClone(), ["i"] = e.Read.Interior, ["p"] = e.Read.Priority };
@@ -168,6 +169,11 @@ internal static class VolumeDiskCache
 			o["o"] = new JsonArray(s.Outline.SelectMany(q => new[] { q.X, q.Y }).Select(f => (JsonNode?)JsonValue.Create(f)).ToArray());
 			o["b"] = s.Bottom;
 			o["h"] = s.Height;
+			if (s.Solid is { } solid)
+			{
+				o["v"] = new JsonArray(solid.Points.SelectMany(q => new[] { q.X, q.Y, q.Z }).Select(f => (JsonNode?)JsonValue.Create(f)).ToArray());
+				o["t"] = new JsonArray(solid.Triangles.Select(t => (JsonNode?)JsonValue.Create(t)).ToArray());
+			}
 		}
 		return o;
 	}
@@ -180,6 +186,11 @@ internal static class VolumeDiskCache
 		{
 			float[] f = a.Select(x => x!.GetValue<float>()).ToArray();
 			shape = new GameVolumes.Shape(Enumerable.Range(0, f.Length / 2).Select(i => new Vector2(f[2 * i], f[2 * i + 1])).ToArray(), o["b"]!.GetValue<float>(), o["h"]!.GetValue<float>());
+			if (o["v"] is JsonArray v && o["t"] is JsonArray t)
+			{
+				float[] c = v.Select(x => x!.GetValue<float>()).ToArray();
+				shape = shape with { Solid = VolumeSolid.Of(Enumerable.Range(0, c.Length / 3).Select(i => new Vector3(c[3 * i], c[3 * i + 1], c[3 * i + 2])).ToArray(), t.Select(x => x!.GetValue<int>()).ToArray()) };
+			}
 		}
 		return (o["n"]!.GetValue<int>(), new GameVolumes.Read(shape, (JsonObject)(o["f"]?.DeepClone() ?? new JsonObject()), o["i"]?.GetValue<bool>() ?? false, o["p"]?.GetValue<uint>() ?? 0));
 	}
@@ -238,10 +249,12 @@ internal static class GameVolumes
 	// At most this many volumes drawn, nearest first.
 	private const int MaxDrawn = 400;
 
-	// A volume's shape in node space: an outline polygon, its bottom and height.
-	public sealed record Shape(Vector2[] Outline, float Bottom, float Height)
+	// A volume's shape in node space: an outline polygon, its bottom and height. Solid: the mesh of a shape node, drawn and
+	// clicked in place of the prism, which is then the box around it.
+	public sealed record Shape(Vector2[] Outline, float Bottom, float Height, VolumeSolid? Solid = null)
 	{
 		public static readonly Shape UnitCube = new(new[] { new Vector2(-1, -1), new Vector2(1, -1), new Vector2(1, 1), new Vector2(-1, 1) }, -1f, 2f);
+		public static readonly Shape HalfCube = new(new[] { new Vector2(-.5f, -.5f), new Vector2(.5f, -.5f), new Vector2(.5f, .5f), new Vector2(-.5f, .5f) }, -.5f, 1f);
 	}
 
 	// What a node read gives: its shape and the fields shown in the label data. Null shape: not a volume (a trigger
@@ -415,6 +428,7 @@ internal static class GameVolumes
 		switch (p.Type)
 		{
 			case VolumeType.Fog:
+				return Shape.HalfCube;
 			case VolumeType.Probe:
 				return Shape.UnitCube;
 			case VolumeType.Channel:
@@ -436,6 +450,16 @@ internal static class GameVolumes
 	private static float Distance(Shape s, Matrix4x4 game, Vector3 eye)
 	{
 		Vector3 lo = new(float.PositiveInfinity), hi = new(float.NegativeInfinity);
+		if (s.Solid is { } solid)
+		{
+			foreach (Vector3 q in solid.Points)
+			{
+				Vector3 c = Vector3.Transform(q, game);
+				lo = Vector3.Min(lo, c);
+				hi = Vector3.Max(hi, c);
+			}
+			return (Vector3.Clamp(eye, lo, hi) - eye).Length();
+		}
 		foreach (Vector2 q in s.Outline)
 		{
 			Vector3 c0 = Vector3.Transform(new Vector3(q, s.Bottom), game), c1 = Vector3.Transform(new Vector3(q, s.Bottom + s.Height), game);
@@ -446,7 +470,7 @@ internal static class GameVolumes
 	}
 
 	// The outline prism: per outline point a bottom edge, a top edge and an upright; fill: the sides, and the top and
-	// bottom of a convex outline as fans. A volume whose box holds the camera gets no fill: nested boxes around the
+	// bottom of a convex outline as fans. A mesh: its edges, and its triangles for the fill. A volume whose box holds the camera gets no fill: nested boxes around the
 	// camera would tint the whole view.
 	private static (DebugLine[], DebugTriangle[]) Build(Volume[] volumes, bool fillAll)
 	{
@@ -463,6 +487,19 @@ internal static class GameVolumes
 			float fade = Math.Clamp((Range - v.Distance) / (Range * 0.35f), 0.25f, 1f);
 			Vector4 line = colour with { W = LineAlpha * fade };
 			Vector4 face = colour with { W = FillAlpha * fade };
+			if (v.Shape.Solid is { } solid)
+			{
+				Vector3[] at = solid.Points.Select(p => Coordinates.GameToView(Vector3.Transform(p, v.Game))).ToArray();
+				foreach (var (a, b) in solid.Edges)
+				{
+					lines.Add(new DebugLine(at[a], at[b], line));
+				}
+				for (int i = 0; fill && i < solid.Triangles.Length; i += 3)
+				{
+					fills.Add(new DebugTriangle(at[solid.Triangles[i]], at[solid.Triangles[i + 1]], at[solid.Triangles[i + 2]], face));
+				}
+				continue;
+			}
 			Vector2[] o = v.Shape.Outline;
 			int n = o.Length;
 			if (bottom.Length < n)
@@ -582,6 +619,14 @@ internal static class GameVolumes
 			drawn++;
 			signature = HashCode.Combine(signature, id, t);
 			Matrix4x4 game = t.GameMatrix;
+			if (shape.Solid is { } solid)
+			{
+				foreach (var (a, b) in solid.Edges)
+				{
+					renderer.OverlayLines.Add(new DebugLine(Coordinates.GameToView(Vector3.Transform(solid.Points[a], game)), Coordinates.GameToView(Vector3.Transform(solid.Points[b], game)), SelectedLine));
+				}
+				continue;
+			}
 			Vector2[] o = shape.Outline;
 			for (int i = 0; i < o.Length; i++)
 			{
@@ -615,7 +660,8 @@ internal static class GameVolumes
 	{
 		return p.Type switch
 		{
-			VolumeType.Fog or VolumeType.Probe => Shape.UnitCube,
+			VolumeType.Fog => Shape.HalfCube,
+			VolumeType.Probe => Shape.UnitCube,
 			VolumeType.Channel => InteriorFeed.TryVolume(sector, p.Node) is { } v && v.Outline.Length >= 3 ? new Shape(v.Outline, v.Bottom, v.Height) : null,
 			_ => Reads.TryGetValue((sector, p.Node), out Read? read) ? read.Shape : null,
 		};
@@ -684,6 +730,48 @@ internal static class GameVolumes
 			Load(index, sector);
 		}
 		return best is { } b ? (b.Interior, b.Holder) : null;
+	}
+
+	// Every GI space and shape that may reach the camera's surroundings, as surfaces in game space (GiVolumeFeed.cs).
+	internal static List<GiVolume> GiNear(SectorSnapshot[] resident, ImmutableDictionary<string, PlacementEdit>? edits, object? index, Vector3 eye)
+	{
+		var found = new List<GiVolume>();
+		var toRead = new Dictionary<ulong, ResourceIdentity>();
+		foreach (SectorSnapshot sector in resident)
+		{
+			if (!SectorIndex.Ready(sector))
+			{
+				continue;
+			}
+			foreach (Placement p in PlacementsOf(sector))
+			{
+				if (p.Type != VolumeType.Gi || GameVolumeEdit.Effective(edits, p.Id, p.Transform) is not { } t
+					|| Vector3.Distance(t.Position, eye) > 400f + 2f * t.Scale.Length())
+				{
+					continue;
+				}
+				if (!Reads.TryGetValue((sector.Resource.Hash, p.Node), out Read? read))
+				{
+					if (!Harvested.ContainsKey(sector.Resource.Hash))
+					{
+						toRead[sector.Resource.Hash] = sector.Resource;
+					}
+					continue;
+				}
+				int group = read.Fields["group"]?.GetValue<string>() == "GI_Group1" ? 1 : 0;
+				if (read.Shape is { } shape && (shape.Solid is { } solid
+					? GiVolume.Of(solid.Points, solid.Triangles, t.GameMatrix, read.Interior, read.Priority, group)
+					: GiVolume.Upright(shape.Outline, shape.Bottom, shape.Height, t.GameMatrix, read.Interior, read.Priority, group)) is { } volume)
+				{
+					found.Add(volume with { Runtime = read.Fields["runtime"]?.GetValue<bool>() ?? true });
+				}
+			}
+		}
+		foreach (ResourceIdentity sector in toRead.Values)
+		{
+			Load(index, sector);
+		}
+		return found;
 	}
 
 	private static bool InPolygon(Vector2[] outline, Vector2 p)
@@ -783,7 +871,7 @@ internal static class GameVolumes
 			Read? read = streaming.Nodes[i].Chunk switch
 			{
 				worldGISpaceNode g => Gi(OutlineShape(g.Outline?.Chunk), g.Priority, g.Group.ToString(), g.Interior, g.Runtime),
-				worldGIShapeNode g => Gi(VertexBox(g.Shape?.Chunk), g.Priority, g.Group.ToString(), g.Interior, g.Runtime),
+				worldGIShapeNode g => Gi(MeshShape(g.Shape?.Chunk), g.Priority, g.Group.ToString(), g.Interior, g.Runtime),
 				worldPerformanceAreaNode a => Performance(a),
 				worldTriggerAreaNode t when t.GetType() == typeof(worldTriggerAreaNode) => Env(t),
 				_ => null,
@@ -855,7 +943,9 @@ internal static class GameVolumes
 		}
 	}
 
-	private static Shape? VertexBox(GeometryShape? shape)
+	// A shape node's mesh, with the box around it for the prism. No sound triangle: the box is all that is left to draw, and
+	// the log says so.
+	private static Shape? MeshShape(GeometryShape? shape)
 	{
 		Vector3[] v = shape?.Vertices?.Select(p => new Vector3(p.X, p.Y, p.Z)).ToArray() ?? Array.Empty<Vector3>();
 		if (v.Length < 4)
@@ -863,7 +953,12 @@ internal static class GameVolumes
 			return null;
 		}
 		float x0 = v.Min(p => p.X), x1 = v.Max(p => p.X), y0 = v.Min(p => p.Y), y1 = v.Max(p => p.Y), z0 = v.Min(p => p.Z), z1 = v.Max(p => p.Z);
-		return new Shape(new[] { new Vector2(x0, y0), new Vector2(x1, y0), new Vector2(x1, y1), new Vector2(x0, y1) }, z0, z1 - z0);
+		VolumeSolid? solid = VolumeSolid.Of(v, shape!.Indices?.Select(i => (int)(ushort)i).ToArray() ?? Array.Empty<int>());
+		if (solid == null)
+		{
+			StudioLog.Warn(Part, $"a GI shape of {v.Length} points has no triangles: drawn as the box around it");
+		}
+		return new Shape(new[] { new Vector2(x0, y0), new Vector2(x1, y0), new Vector2(x1, y1), new Vector2(x0, y1) }, z0, z1 - z0, solid);
 	}
 
 	// view_settings: volumes.mode, overlay.fog_boxes, overlay.reflection_boxes, overlay.gi_volumes, overlay.light_channels,
@@ -1042,7 +1137,7 @@ internal static class GameVolumes
 
 	// The volume under a view ray (game space), among the drawn ones: the nearest box face the ray enters, or the far
 	// face of a box that holds the ray's origin. Null when none. Each box is tested in its node space against its
-	// outline's rectangle and height range.
+	// outline's rectangle and height range, a mesh against its triangles.
 	public static (string Id, float Distance)? Pick(Vector3 origin, Vector3 direction)
 	{
 		Volume[] volumes = _lists?.Volumes ?? Array.Empty<Volume>();
@@ -1055,6 +1150,14 @@ internal static class GameVolumes
 			}
 			Vector3 o = Vector3.Transform(origin, inverse);
 			Vector3 d = Vector3.TransformNormal(direction, inverse);
+			if (v.Shape.Solid is { } solid)
+			{
+				if (solid.Hit(o, d) is { } at && Vector3.Distance(Vector3.Transform(o + d * at, v.Game), origin) is var far && (best == null || far < best.Value.Distance))
+				{
+					best = (v.Id, far);
+				}
+				continue;
+			}
 			Vector2[] outline = v.Shape.Outline;
 			Vector3 lo = new(outline.Min(q => q.X), outline.Min(q => q.Y), v.Shape.Bottom);
 			Vector3 hi = new(outline.Max(q => q.X), outline.Max(q => q.Y), v.Shape.Bottom + v.Shape.Height);
@@ -1148,6 +1251,10 @@ internal static class GameVolumes
 			["bottom"] = MathF.Round(v.Shape.Bottom, 3),
 			["height"] = MathF.Round(v.Shape.Height, 3),
 		};
+		if (v.Shape.Solid is { } solid)
+		{
+			o["mesh"] = new JsonObject { ["points"] = solid.Points.Length, ["triangles"] = solid.Triangles.Length / 3, ["edges"] = solid.Edges.Length };
+		}
 		JsonObject? fields = v.Type switch
 		{
 			VolumeType.Gi or VolumeType.Env or VolumeType.Performance => Reads.TryGetValue((v.Sector, v.Node), out Read? read) ? (JsonObject)read.Fields.DeepClone() : null,

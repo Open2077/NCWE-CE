@@ -470,10 +470,6 @@ public static class RenderSettings
 			{
 				D3DRenderer.NightSkyReflection = sky;
 			}
-			if (Find(command, "effects", "fog_night_ambient") is { } fogAmbientValue && Number(fogAmbientValue, "effects.fog_night_ambient", 0f, 1f, ignored) is float fogAmbient)
-			{
-				D3DRenderer.FogNightAmbient = fogAmbient;
-			}
 			if (Find(command, "effects", "sky_occlusion") is { } skyOccValue && Bool(skyOccValue, "effects.sky_occlusion", ignored) is bool skyOn)
 			{
 				D3DRenderer.SkyOcclusion = skyOn;
@@ -494,21 +490,17 @@ public static class RenderSettings
 			{
 				D3DRenderer.GradeEmissive = emissive;
 			}
-			if (Find(command, "effects", "area_light_gain") is { } areaValue && Number(areaValue, "effects.area_light_gain", 0.05f, 1f, ignored) is float areaGain)
-			{
-				D3DRenderer.AreaLightGain = areaGain;
-			}
 			if (Find(command, "effects", "particle_night_ambient") is { } particleValue && Number(particleValue, "effects.particle_night_ambient", 0.01f, 1f, ignored) is float particleAmbient)
 			{
 				D3DRenderer.ParticleNightAmbient = particleAmbient;
 			}
-			if (Find(command, "effects", "light_min_radius") is { } minRadiusValue && Number(minRadiusValue, "effects.light_min_radius", 0.05f, 4f, ignored) is float minRadius)
-			{
-				D3DRenderer.LightMinRadius = minRadius;
-			}
-			if (Find(command, "effects", "day_sun_gain") is { } sunGainValue && Number(sunGainValue, "effects.day_sun_gain", 1f, 16f, ignored) is float sunGain)
+			if (Find(command, "effects", "day_sun_gain") is { } sunGainValue && Number(sunGainValue, "effects.day_sun_gain", 0.1f, 4f, ignored) is float sunGain)
 			{
 				D3DRenderer.DaySunGain = sunGain;
+			}
+			if (Find(command, "effects", "vignette") is { } vignette)
+			{
+				D3DRenderer.Vignette = Bool(vignette, "effects.vignette", ignored) ?? D3DRenderer.Vignette;
 			}
 			// Assets mode.
 			if (Find(command, "effects", "game_world_off") is { } worldOff)
@@ -577,6 +569,29 @@ public static class RenderSettings
 				else
 				{
 					D3DRenderer.RequestTransparentCapture(rawPath);
+				}
+			}
+			// probe_coverage or overlay.probe_coverage (bool, default off): each surface in the colour of the probe that lights it
+			// (ProbeCoverage.cs).
+			if ((command.TryGetProperty("probe_coverage", out JsonElement direct) ? direct : Find(command, "overlay", "probe_coverage")) is { } coverage)
+			{
+				D3DRenderer.ProbeCoverage = Bool(coverage, "overlay.probe_coverage", ignored) ?? D3DRenderer.ProbeCoverage;
+			}
+			// probe_ambient or effects.probe_ambient (bool, default off): the reflection probes' ambient light on each surface
+			// (ProbeAmbient.cs). probe_ambient_cost true: its GPU time, measured on the still view.
+			if ((command.TryGetProperty("probe_ambient", out JsonElement probeLight) ? probeLight : Find(command, "effects", "probe_ambient")) is { } ambientLight)
+			{
+				D3DRenderer.ProbeAmbientLight = Bool(ambientLight, "probe_ambient", ignored) ?? D3DRenderer.ProbeAmbientLight;
+			}
+			if (command.TryGetProperty("probe_ambient_cost", out JsonElement cost) && Bool(cost, "probe_ambient_cost", ignored) == true)
+			{
+				if (D3DRenderer.ProbeAmbientLight)
+				{
+					D3DRenderer.MeasureAmbientCost();
+				}
+				else
+				{
+					ignored.Add(Ignored("probe_ambient_cost", "probe_ambient is off"));
 				}
 			}
 			// volumes.* (GameVolumes.cs): the game volumes layer.
@@ -717,9 +732,8 @@ public static class RenderSettings
 				["world_light"] = D3DRenderer.WorldLight ? "on" : "off",
 				["day_light_share"] = D3DRenderer.DayShare,
 				["day_sun_gain"] = D3DRenderer.DaySunGain,
-				["light_min_radius"] = D3DRenderer.LightMinRadius,
+				["vignette"] = D3DRenderer.Vignette ? "on" : "off",
 				["particle_night_ambient"] = D3DRenderer.ParticleNightAmbient,
-				["area_light_gain"] = D3DRenderer.AreaLightGain,
 				["grade_emissive"] = D3DRenderer.GradeEmissive,
 				["sun_shadows"] = D3DRenderer.SunShadows ? "on" : "off",
 				["keep_texture_scale"] = TextureScale.On ? "on" : "off",
@@ -732,7 +746,6 @@ public static class RenderSettings
 				["sun_casters"] = D3DRenderer.SunCasters,
 				["sun_fit"] = D3DRenderer.SunFitText,
 				["sun_gpu_ms"] = double.IsNaN(D3DRenderer.LastSunGpuMs) ? null : Math.Round(D3DRenderer.LastSunGpuMs, 3),
-				["fog_night_ambient"] = D3DRenderer.FogNightAmbient,
 				["night_sky_reflection"] = D3DRenderer.NightSkyReflection,
 				["particle_lamp_gain"] = D3DRenderer.ParticleLampGain,
 				["game_grade"] = GradeState.On ? (GradeState.Texels.ContainsKey(GradeState.BaseLut) ? "on" : "on, not read yet") : "off",
@@ -783,6 +796,8 @@ public static class RenderSettings
 			reply["scene_stats"] = new JsonObject { ["draw_calls"] = D3DRenderer.Current?.DrawCalls ?? -1, ["visible"] = D3DRenderer.Current?.VisiblePlacements ?? -1 };
 			reply["interior"] = D3DRenderer.Interior ? "inside" : "outside";
 			reply["volumes"] = GameVolumes.State();
+			reply["probe_coverage"] = ReflectionProbeFeed.CoverageReply();
+			reply["probe_ambient"] = ReflectionProbeFeed.AmbientReply();
 			reply["assets"] = new JsonObject
 			{
 				["game_world_off"] = D3DRenderer.GameWorldOff,

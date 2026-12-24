@@ -58,22 +58,24 @@ public sealed partial class D3DRenderer
 	// StudioParams[2], [3]: the game's global fog (GameFog.cs).
 	// StudioParams[4]: (1 when the game's LUT grades the frame (GradeLut.cs), the emissive gain under it, the
 	// lights-only view's sky reflection in the game render (GameRender.cs), the lamps' share on smoke and steam).
-	// StudioParams[5]: the LUT's input and output mapping (GradeLut.cs), 0, 0.
+	// StudioParams[5]: the LUT's input and output mapping (GradeLut.cs), the frame's width over its height, the vignette's radius.
 	// StudioParams[6..10]: the sun's shadow map (SunShadow.cs).
 	// StudioParams[11]: w = 1 while the sky's occlusion maps are valid (SkyOcclusion.cs).
-	// StudioParams[12]: the lights-only ambient, colour and strength; [13].x = 1 when set (AssetsMode.cs).
+	// StudioParams[12]: the lights-only ambient, colour and strength; [13].x = 1 when set (AssetsMode.cs), [13].y = 1 while the
+	// reflection probes' ambient light is on (ProbeAmbient.cs), [13].z = 1 over the game's exposure for what shines by itself (0 without it), [13].w = 1 while the sky is exposed with the scene (AutoExposure.cs).
 	// StudioParams[14..17]: the material preview rig (MaterialPreview.cs): [14] fill direction, w = 1 in a preview; [15] fill colour;
 	// [16] rim direction; [17] rim colour.
 	// StudioParams[18]: area specular and the room's environment colour (AreaSpecular.cs).
 	// StudioParams[19]: the reflection probes (ReflectionProbes.cs); [20..27] the screen reflections (ScreenReflections.cs).
 	// StudioParams[28], [29]: the ambient occlusion (AmbientOcclusion.cs).
 	// StudioParams[30], [31]: the global illumination (GlobalIllumination.cs).
-	private readonly Vector4[] _studioParamValues = new Vector4[32];
+	// StudioParams[32]: x = 1 while the frame keeps its light past white in its alpha (GradeFunction.cs, Bloom.cs).
+	private readonly Vector4[] _studioParamValues = new Vector4[33];
 
 	private bool _studioParamsBroken;
 
 	// The bytes of the last upload: a drawn frame whose values are all the same maps nothing.
-	private readonly Vector4[] _studioParamsWritten = new Vector4[32];
+	private readonly Vector4[] _studioParamsWritten = new Vector4[33];
 
 	private bool _studioParamsWrittenOnce;
 
@@ -106,7 +108,7 @@ public sealed partial class D3DRenderer
 			var values = new Vector4(SelectionTint, 1f, HologramsOn ? HologramStrength : 0f, HighlightScreens ? 1f : 0f);
 			_studioParamValues[0] = values;
 			_studioParamValues[4] = new Vector4(GradeNow(), GradeEmissive, NightSkyReflection, ParticleLampGain);
-			_studioParamValues[5] = _gradeMapping;
+			_studioParamValues[5] = _gradeMapping with { Z = SceneWidth / (float)Math.Max(1, SceneHeight), W = VignetteNow };
 			if (values != _studioParamsUploaded || _studioParamValues[4] != _gradeUploaded || _studioParamValues[5] != _mappingUploaded)
 			{
 				_studioParamsUploaded = values;
@@ -134,7 +136,7 @@ public sealed partial class D3DRenderer
 		{
 			if (_studioParamBuffer == null)
 			{
-				_studioParamBuffer = Device.CreateBuffer(new BufferDescription(512u, BindFlags.ShaderResource, ResourceUsage.Dynamic, CpuAccessFlags.Write, ResourceOptionFlags.BufferStructured, 16u));
+				_studioParamBuffer = Device.CreateBuffer(new BufferDescription((uint)_studioParamValues.Length * 16u, BindFlags.ShaderResource, ResourceUsage.Dynamic, CpuAccessFlags.Write, ResourceOptionFlags.BufferStructured, 16u));
 				_studioParamView = Device.CreateShaderResourceView(_studioParamBuffer);
 				_studioParamsWrittenOnce = false;
 			}
@@ -148,12 +150,13 @@ public sealed partial class D3DRenderer
 			SunParams(_studioParamValues);
 			_studioParamValues[11] = SkyParams();
 			_studioParamValues[12] = new Vector4(AmbientColor, AmbientStrength);
-			_studioParamValues[13] = new Vector4(AmbientSet ? 1f : 0f, 0f, 0f, 0f);
+			_studioParamValues[13] = new Vector4(AmbientSet ? 1f : 0f, ProbeAmbientValue, GameExposed ? MathF.Pow(2f, ExposureEv) / FrameExposure(1f) : 0f, GameExposed && !LightsOnly ? 1f : 0f);
 			_studioParamValues[18] = AreaSpecularValues();
 			ProbeValues(_studioParamValues);
 			ScreenReflectionValues(_studioParamValues);
 			AmbientOcclusionValues(_studioParamValues);
 			GlobalIlluminationValues(_studioParamValues);
+			_studioParamValues[32] = new Vector4(KeepsBeyond ? 1f : 0f, 0f, 0f, 0f);
 			ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(_studioParamValues.AsSpan());
 			if (_studioParamsWrittenOnce && bytes.SequenceEqual(MemoryMarshal.AsBytes(_studioParamsWritten.AsSpan())))
 			{

@@ -134,7 +134,7 @@ public sealed partial class D3DRenderer
 				_skyStarted = Environment.TickCount64;
 				_skyWorld = WorldStamp;
 				_skyBatches = _worldGroups
-					.Where(g => g.Items.Length > 0 && !g.Released && g.Mesh != 0L && Meets(g.Bounds, eye, SkyReach))
+					.Where(g => g.Items.Length > 0 && !g.Released && Meets(g.Bounds, eye, SkyReach))
 					.SelectMany(g => g.Items)
 					.Where(p => p.Slot >= 0 && !p.Source.Proxy && Meets(p.Bounds, eye, SkyReach) && _worldLods.ContainsKey(p.Source.MeshHash)
 						&& MathF.Max(p.Bounds.Extents.X, MathF.Max(p.Bounds.Extents.Y, p.Bounds.Extents.Z)) >= 1f)

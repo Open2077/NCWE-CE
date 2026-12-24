@@ -6,8 +6,9 @@
 // every frame hands the renderer the boxes near the camera. D3DRenderer.DrawFogVolumes draws each
 // box after the decals: the view ray is cut by the box and by the scene's depth, and the fog's
 // density is integrated along it.
-// A fog node's box is the unit cube from -1 to +1 scaled by its placement (WolvenKit Blender
-// add-on: "CP77_UNIT_BOX_MINUS_ONE_TO_ONE_SCALED_BY_NODE_DATA"; the node has no size field).
+// A fog node's box is the cube from -.5 to +.5 scaled by its placement (read in the game, 2.5: worldStaticFogVolumeNodeInstance
+// scales a box of half a metre each way; the node has no size field).
+// The project's rooms have their own (InteriorSettings.Air): clear air there takes the place of the street's fog, as in the game.
 using System;
 using System.Threading;
 using System.Collections.Concurrent;
@@ -120,6 +121,8 @@ internal static class FogFeed
 				return;
 			}
 			Vector3 eye = Coordinates.ViewToGame(eyeView);
+			// The probe coverage view keeps its own key: it follows the project's probes and a drag too.
+			ReflectionProbeFeed.UpdateCoverage(session, document, index, eye);
 			if (Interlocked.Exchange(ref _fogResult, null) is { } gathered && FogFeedState.Enabled)
 			{
 				renderer.SetFogBoxes(gathered);
@@ -128,7 +131,7 @@ internal static class FogFeed
 			// Nothing to redo: the same camera to the metre, the same sectors, nothing newly indexed,
 			// no fog value read since, and the same switches (C1).
 			// The project's change set too: a game volume moved by the gizmo moves its fog and channel volume.
-			var key = (Vector3.Round(eye), document.ResidentSectors.Count, SectorIndex.Version, Params.Count, InteriorFeed.KnownVolumes, Volatile.Read(ref _feedVersion), LightNodeState.Known, FogFeedState.Enabled, renderer.LightsOnly, D3DRenderer.ReflectionProbes, RuntimeHelpers.GetHashCode(document.Project.Changes.Modified));
+			var key = (Vector3.Round(eye), document.ResidentSectors.Count, SectorIndex.Version, Params.Count, InteriorFeed.KnownVolumes, Volatile.Read(ref _feedVersion), LightNodeState.Known, FogFeedState.Enabled, renderer.LightsOnly, D3DRenderer.ReflectionProbes, RuntimeHelpers.GetHashCode(document.Project.Changes.Modified) ^ document.Project.Changes.Elements.GetHashCode());
 			if (key.Equals(_lastKey))
 			{
 				return;
@@ -156,7 +159,7 @@ internal static class FogFeed
 				_fogPublished = Array.Empty<FogBox>();
 				return;
 			}
-			Gather(document.ResidentSectors.Values.ToArray(), document.Project.Changes.Modified, index, eye);
+			Gather(document.ResidentSectors.Values.ToArray(), document.Project.Changes.Modified, document.Project.Changes.Elements, index, eye);
 			double ms = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 			if (ms > 4)
 			{
@@ -171,7 +174,8 @@ internal static class FogFeed
 
 	// UI thread: starts a gathering pass on the thread pool, or marks one for later when a pass runs.
 	// The pass reads only the copied sector list, the fog placements index and Params (concurrent).
-	private static void Gather(SectorSnapshot[] resident, System.Collections.Immutable.ImmutableDictionary<string, PlacementEdit> edits, object? index, Vector3 eye)
+	private static void Gather(SectorSnapshot[] resident, System.Collections.Immutable.ImmutableDictionary<string, PlacementEdit> edits,
+		System.Collections.Immutable.ImmutableDictionary<string, AuthoredElement> elements, object? index, Vector3 eye)
 	{
 		if (Interlocked.CompareExchange(ref _fogBusy, 1, 0) != 0)
 		{
@@ -196,6 +200,7 @@ internal static class FogFeed
 					.Select(e => Params.TryGetValue((e.Hash, e.p.Node), out FogParams? values) && values.Visible
 						? new FogBox(e.p.Position, e.p.Rotation, e.p.Half, values) : (FogBox?)null)
 					.OfType<FogBox>()
+					.Concat(elements.Values.Select(RoomAir).OfType<FogBox>().Where(b => Vector3.Distance(b.Position, eye) - b.HalfExtents.Length() <= Reach))
 					.ToArray();
 				if (!boxes.AsSpan().SequenceEqual(_fogPublished))
 				{
@@ -224,6 +229,18 @@ internal static class FogFeed
 		});
 	}
 
+	// The air of a room of the project, as the export writes it (InteriorNodes.Fog); null for anything else.
+	private static FogBox? RoomAir(AuthoredElement element)
+	{
+		if (element.Properties.Interior is not { Air: true } room)
+		{
+			return null;
+		}
+		Vector3 size = Vector3.Abs(element.Transform.Scale);
+		return new FogBox(element.Transform.Position + Vector3.Transform(Vector3.UnitZ, element.Transform.Rotation) * (size.Z / 2f), element.Transform.Rotation, size / 2f,
+			new FogParams(Vector3.One, room.FogDensity, true, 0f, 0f, 1f, true, -1f, true, 8));
+	}
+
 	// The placement where the project's edit puts it (GameVolumeEdit.cs), null when deleted.
 	private static FogPlacement? Edited(FogPlacement p, System.Collections.Immutable.ImmutableDictionary<string, PlacementEdit> edits)
 	{
@@ -231,7 +248,7 @@ internal static class FogFeed
 		{
 			return p;
 		}
-		return GameVolumeEdit.Effective(edits, p.Id, p.Transform) is { } t ? p with { Position = t.Position, Rotation = t.Rotation, Half = Vector3.Abs(t.Scale), Transform = t } : null;
+		return GameVolumeEdit.Effective(edits, p.Id, p.Transform) is { } t ? p with { Position = t.Position, Rotation = t.Rotation, Half = Vector3.Abs(t.Scale) / 2f, Transform = t } : null;
 	}
 
 	private static void LogDensest(FogBox[] boxes)
@@ -258,7 +275,7 @@ internal static class FogFeed
 			_lastIndexedTick = Environment.TickCount64;
 			return s.Placements
 				.Where(p => p.Source.NodeType == "worldStaticFogVolumeNode")
-				.Select(p => new FogPlacement(p.Source.NodeIndex, p.Transform.Position, p.Transform.Rotation, Vector3.Abs(p.Transform.Scale), p.Id, p.Transform))
+				.Select(p => new FogPlacement(p.Source.NodeIndex, p.Transform.Position, p.Transform.Rotation, Vector3.Abs(p.Transform.Scale) / 2f, p.Id, p.Transform))
 				.ToArray();
 		});
 	}
@@ -318,9 +335,9 @@ internal static class FogFeed
 					.Where(e => e.node != null)
 					.Select(e => new FogDiskCache.Entry(e.i, new FogParams(
 						new Vector3(Lin(e.node!.Color.Red), Lin(e.node.Color.Green), Lin(e.node.Color.Blue)),
-						Finite(e.node.DensityFactor, 0f), e.node.Absolute, Finite(e.node.DensityFalloff, 0f),
+						Math.Max(Finite(e.node.DensityFactor, 0f), 0f), e.node.Absolute, Finite(e.node.DensityFalloff, 0f),
 						Math.Clamp(Finite(e.node.BlendFalloff, 0f), 0f, 1f), Math.Max(Finite(e.node.AmbientScale, 1f), 0f),
-						e.node.IsVisibleInGame)))
+						e.node.IsVisibleInGame, Finite(e.node.Absorption, -1f), e.node.ApplyHeightFalloff, e.node.Priority)))
 					.ToArray();
 				Array.ForEach(entries, e => Params[(sector.Hash, e.Node)] = e.Params);
 				FogDiskCache.Put(index, sector.Hash, entries);

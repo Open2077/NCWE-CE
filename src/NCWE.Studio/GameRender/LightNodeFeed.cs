@@ -198,7 +198,7 @@ public static class LightNodeFeed
 			S("type", "LT_Point"), S("attenuation", "LA_InverseSquare"), B("sceneDiffuse", true), F("sceneSpecularScale", 100f), axis,
 			S("shadowSoftnessMode", "LSSM_Default"), B("areaTwoSided", true), F("flickerStrength"), F("flickerPeriod", 0.2f),
 			F("innerAngle"), F("outerAngle", 180f), Vector3.Normalize(Coordinates.GameToView(Vector3.Transform(Vector3.UnitY, rotation == default ? System.Numerics.Quaternion.Identity : System.Numerics.Quaternion.Normalize(rotation)))),
-			B("clampAttenuation", false), B("spotCapsule", false), F("autoHideDistance", -1f), F("scaleGI", 100f));
+			B("clampAttenuation", false), B("spotCapsule", false), F("autoHideDistance", -1f), F("scaleGI", 100f), F("softness", 2f), F("roughnessBias"));
 	}
 
 	private static readonly ConcurrentDictionary<ulong, bool> Requested = new();
@@ -317,7 +317,7 @@ public static class LightNodeFeed
 						Vector3.Normalize(Coordinates.GameToView(Vector3.Transform(Vector3.UnitX, l.Rotation == default ? System.Numerics.Quaternion.Identity : System.Numerics.Quaternion.Normalize(l.Rotation)))), n.ShadowSoftnessMode.ToString(), n.AreaTwoSided,
 						n.Flicker?.FlickerStrength ?? 0f, n.Flicker?.FlickerPeriod ?? 0f, n.InnerAngle, n.OuterAngle,
 						Vector3.Normalize(Coordinates.GameToView(Vector3.Transform(Vector3.UnitY, l.Rotation == default ? System.Numerics.Quaternion.Identity : System.Numerics.Quaternion.Normalize(l.Rotation)))),
-						n.ClampAttenuation, n.SpotCapsule, n.AutoHideDistance, (byte)n.ScaleGI);
+						n.ClampAttenuation, n.SpotCapsule, n.AutoHideDistance, (byte)n.ScaleGI, n.Softness, (sbyte)n.RoughnessBias);
 					LightNodeState.Lights[LightNodeState.Key(l.Position)] = node;
 					Interlocked.Increment(ref LightNodeState._version);
 					return node;

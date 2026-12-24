@@ -5,21 +5,20 @@
 // Studio draws forward, with no G-buffer, so the reflection is traced in the material pixel shader itself, where the
 // normal, the roughness and F0 are known (ScreenReflection):
 // - At the end of each drawn frame (before the exposure and the bloom), CaptureKeptFrame keeps that frame for the next:
-//   CaptureColour copies the resolved scene into a mip-mapped texture (t110), CaptureDepth copies the scene depth (sample
+//   CaptureColour draws the resolved scene's light into a mip-mapped texture (t110), CaptureDepth copies the scene depth (sample
 //   0 when multisampled) into an R32 texture (t111) whose next mips hold the nearest depth of each 2 x 2 block, and keeps
 //   the frame's camera (view-projection, origin, projection terms). The depth and the camera are shared: they are kept
 //   while the screen reflections or the ambient occlusion (AmbientOcclusion.cs) are on, the colour only for the
 //   screen reflections. The ambient occlusion pass then runs on the kept depth.
-// - The next frame's material shader marches the reflection vector from the pixel in world space, projects each step
-//   into the kept frame, and compares its depth with the kept depth. A hit within a thickness reads the kept colour at
-//   a mip set by the roughness.
-// - Cost: Studio has no depth pre-pass, so hidden pixels are shaded too, and the trace was
-//   their main cost. A pixel behind the kept depth at its own position skips the trace. The coarse march reads the
-//   half-resolution depth, four steps per round; the crossing is found again at full resolution and refined. On Low the
-//   four pixels of a 2 x 2 quad march interleaved steps and share the first crossing (a half-resolution trace), each
-//   pixel then finding it on its own ray. The kept colour is display-referred (after the tone curve or the game's LUT): it is
-//   brought back to linear light with a 2.2 power and the exposure, an approximation that underestimates the brightest
-//   lamps. Edge, roughness and distance fades give the hit's weight; the probe or sky reflection fills the rest.
+// - The next frame's material shader traces as the game does (m_postfxSSR_LOW to ULTRA in the engine's static shader
+//   cache): rays spread over the lobe by the roughness, even steps over the screen in the kept depth, the kept colour read at
+//   the mip the lobe covers there. Its fades: the last twentieth of the screen, rays back to the eye, the roughness.
+//   The probe or sky reflection fills the rest.
+// - The game averages its noisy rays over frames and neighbours. Here each 2 x 2 quad shares its pixels' rays.
+// - Cost: Studio has no depth pre-pass, so hidden pixels are shaded too: a pixel behind the kept depth at its own position
+//   skips the trace. The march reads the half-resolution depth. The frame is display-referred (after the tone curve or the
+//   game's LUT): the kept colour is brought back to light through that same curve (LightBehind), from which a clipped lamp comes
+//   back too dark.
 // - A still scene is not redrawn (StillFrames.cs): the kept frame then is the frame on screen. The first capture
 //   after the switch asks for one redraw, nothing else marks the scene dirty.
 // Quality mirrors the game's ScreenSpaceReflectionsQuality (r6/config/settings/platform/pc/options.json: Off, Low,
@@ -42,15 +41,15 @@ public sealed partial class D3DRenderer
 {
 	public static readonly string[] ScreenReflectionNames = { "off", "low", "medium", "high", "ultra" };
 
-	// Per level: march steps, the roughest surface traced, the longest ray in metres, binary refinement steps, the depth
-	// mip of the coarse march (0 full, 1 half resolution), the march shared by the 2 x 2 pixel quad.
-	private static readonly (int Steps, float Roughness, float Distance, int Refine, int Mip, bool Quad)[] ScreenReflectionLevels =
+	// Per level, the game's: steps, rays, the roughness reflected in full and the one no longer reflected (Cyberpunk2077.exe,
+	// the settings by quality).
+	private static readonly (int Steps, int Rays, float Full, float Gone)[] ScreenReflectionLevels =
 	{
-		(0, 0f, 0f, 0, 0, false),
-		(12, 0.3f, 25f, 0, 1, true),
-		(16, 0.4f, 35f, 2, 1, false),
-		(24, 0.5f, 50f, 4, 1, false),
-		(32, 0.6f, 70f, 6, 1, false),
+		(0, 0, 0f, 0f),
+		(24, 1, 0.3f, 0.5f),
+		(32, 2, 0.4f, 0.6f),
+		(32, 3, 0.5f, 0.7f),
+		(32, 4, 0.6f, 0.8f),
 	};
 
 	// The kept depth's mips: full resolution, then the nearest of each 2 x 2 block of the mip above. The screen reflections read
@@ -63,6 +62,10 @@ public sealed partial class D3DRenderer
 	private ID3D11Texture2D? _ssrColor;
 
 	private ID3D11ShaderResourceView? _ssrColorView;
+
+	private ID3D11RenderTargetView? _ssrColorTarget;
+
+	private ID3D11PixelShader? _ssrLight;
 
 	private ID3D11Texture2D? _ssrDepth;
 
@@ -106,6 +109,19 @@ public sealed partial class D3DRenderer
 
 	public static int ScreenReflectionCaptures { get; private set; }
 
+	// The kept colour as light: the screen's curve and the vignette taken off, so that a hit is as bright as what it shows and
+	// its mips average light.
+	private const string LightShader = @"
+cbuffer MaterialFrame : register(b4) { float4 TimeExposure; float4 SunColor; };
+Texture2D<float4> Shown : register(t0);
+StructuredBuffer<float4> StudioParams : register(t126);
+" + GradeFunction + @"
+float4 LightPS(float4 position : SV_POSITION) : SV_TARGET {
+  uint w, h; Shown.GetDimensions(w, h);
+  return float4(LightBehind(Shown.Load(int3(position.xy, 0)))/max(Vignette(position.xy/float2(w, h)*2 - 1), .05), 1);
+}
+";
+
 	private const string ResolveShader = @"
 #ifdef DEPTH_MSAA
 Texture2DMS<float> Depth : register(t0);
@@ -132,14 +148,14 @@ float NearestPS(V v) : SV_TARGET {
 	// The depth and the camera are kept for whichever reads them.
 	private bool KeptDepthWanted => !_ssrBroken && (ScreenReflectionsOn || AmbientOcclusionOn || GlobalIlluminationOn);
 
-	// StudioParams[20..27] (StudioParams.cs): [20] (steps, roughest, longest ray, 1), [21] the kept frame's origin,
-	// w = 1 while the reflections are valid, [22..25] its view-projection rows, [26] (P33, P43, P34, refinement steps), [27]
-	// (width, height, flags: 4 the quad-shared march, the coarse march's depth mip). [21..27] also serve the ambient occlusion.
+	// StudioParams[20..27] (StudioParams.cs): [20] (steps, roughness in full, roughness gone, rays), [21] the kept frame's origin,
+	// w = 1 while the reflections are valid, [22..25] its view-projection rows, [26] (P33, P43, P34, 0), [27]
+	// (width, height, 0, the march's depth mip). [21..27] also serve the ambient occlusion.
 	private void ScreenReflectionValues(Vector4[] values)
 	{
 		var level = ScreenReflectionLevels[Math.Clamp(ScreenReflectionQuality, 0, ScreenReflectionLevels.Length - 1)];
 		bool on = ScreenReflectionsOn && _depthKept && _colourKept && level.Steps > 0;
-		values[20] = on ? new Vector4(level.Steps, level.Roughness, level.Distance, 1f) : Vector4.Zero;
+		values[20] = on ? new Vector4(level.Steps, level.Full, level.Gone, level.Rays) : Vector4.Zero;
 		Matrix4x4 m = _ssrFrameKept.ViewProjection;
 		Matrix4x4 p = _ssrFrameKept.Projection;
 		values[21] = new Vector4(_ssrFrameKept.Origin, on ? 1f : 0f);
@@ -147,8 +163,8 @@ float NearestPS(V v) : SV_TARGET {
 		values[23] = new Vector4(m.M21, m.M22, m.M23, m.M24);
 		values[24] = new Vector4(m.M31, m.M32, m.M33, m.M34);
 		values[25] = new Vector4(m.M41, m.M42, m.M43, m.M44);
-		values[26] = new Vector4(p.M33, p.M43, p.M34, level.Refine);
-		values[27] = new Vector4(_ssrSize.W, _ssrSize.H, level.Quad ? 4f : 0f, Math.Clamp(level.Mip, 0, DepthMips - 1));
+		values[26] = new Vector4(p.M33, p.M43, p.M34, 0f);
+		values[27] = new Vector4(_ssrSize.W, _ssrSize.H, 0f, 1f);
 	}
 
 	// End of a drawn frame, before the exposure and the bloom: keep its depth and camera, its colour while the
@@ -215,7 +231,21 @@ float NearestPS(V v) : SV_TARGET {
 	private void CaptureColour()
 	{
 		Context.PSSetShaderResource(110u, null!);
-		Context.CopySubresourceRegion(_ssrColor!, 0u, 0u, 0u, 0u, _scene, 0u);
+		Texture2DDescription d = _ssrColor!.Description;
+		Context.OMSetRenderTargets(_ssrColorTarget!);
+		Context.RSSetViewport(0f, 0f, d.Width, d.Height);
+		Context.RSSetState(null);
+		Context.OMSetBlendState(null);
+		Context.OMSetDepthStencilState(null);
+		Context.IASetInputLayout(null);
+		Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+		Context.VSSetShader(_ssrVs);
+		Context.PSSetShader(_ssrLight);
+		Context.PSSetConstantBuffer(4u, _materialFrame);
+		Context.PSSetShaderResource(0u, SceneTexture);
+		Context.Draw(3u, 0u);
+		Context.PSSetShaderResource(0u, null!);
+		Context.OMSetRenderTargets(_sceneView!);
 		Context.GenerateMips(_ssrColorView!);
 	}
 
@@ -305,15 +335,22 @@ float NearestPS(V v) : SV_TARGET {
 			Height = height,
 			MipLevels = 0u,
 			ArraySize = 1u,
-			Format = Format.B8G8R8A8_UNorm,
+			Format = Format.R16G16B16A16_Float,
 			SampleDescription = new SampleDescription(1u, 0u),
 			Usage = ResourceUsage.Default,
 			BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
 			MiscFlags = ResourceOptionFlags.GenerateMips,
 		});
 		_ssrColorView = Device.CreateShaderResourceView(_ssrColor);
+		_ssrColorTarget = Device.CreateRenderTargetView(_ssrColor, new RenderTargetViewDescription
+		{
+			Format = Format.R16G16B16A16_Float,
+			ViewDimension = RenderTargetViewDimension.Texture2D,
+			Texture2D = new Texture2DRenderTargetView { MipSlice = 0u },
+		});
+		_ssrLight ??= Device.CreatePixelShader(ShaderCache.Compile(LightShader, "LightPS", "NCWE.ReflectLight", "ps_5_0").Span);
 		_ssrColorSize = (width, height);
-		StudioLog.Info("reflections", $"screen reflection colour made for {width} x {height} ({width * height * 4 * 4 / 3 / 1048576.0:F1} MB)");
+		StudioLog.Info("reflections", $"screen reflection colour made for {width} x {height} ({width * height * 8 * 4 / 3 / 1048576.0:F1} MB)");
 	}
 
 	private void EnsureReflectSampler()
@@ -330,6 +367,8 @@ float NearestPS(V v) : SV_TARGET {
 
 	private void ReleaseKeptColour()
 	{
+		_ssrColorTarget?.Dispose();
+		_ssrColorTarget = null;
 		_ssrColorView?.Dispose();
 		_ssrColor?.Dispose();
 		_ssrColorView = null;

@@ -86,12 +86,12 @@ public sealed partial class D3DRenderer
         public long Touched = -1;
     }
     private readonly Dictionary<string, GpuMaterial> _gpuMaterials = new(StringComparer.Ordinal);
-    private readonly float[] _materialScratch = new float[(8 + MaxLayers * 5) * 4];
+    private readonly float[] _materialScratch = new float[(8 + MaxLayers * 6) * 4];
 
     private ID3D11VertexShader _materialVs = null!;
     private ID3D11PixelShader _standardPs = null!, _multilayerPs = null!, _glassPs = null!, _waterPs = null!, _decalPs = null!, _windowPs = null!, _flatLitPs = null!, _surfaceLitPs = null!;
     private ID3D11SamplerState _materialSampler = null!;
-    private ID3D11BlendState _premultiplied = null!;
+    private ID3D11BlendState _premultiplied = null!, _paneBlend = null!;
     private ID3D11DepthStencilState _transparentDepth = null!;
     private ID3D11RasterizerState _decalRasterizer = null!, _decalCullBack = null!, _decalCullMirrored = null!;
     private ID3D11Buffer _materialFrame = null!;
@@ -102,6 +102,7 @@ public sealed partial class D3DRenderer
 
     private void CreateMaterialPipeline()
     {
+        ShaderCache.Warm(MaterialShader, "NCWE.Material", "ps_5_0", "StandardPS", "GlassPS", "WindowPS", "MultilayerPS", "WaterPS", "DecalPS", "FlatPS", "BakedPS", "HologramPS", "ScreenTransparentPS");
         var vs = ShaderCache.Compile(MaterialShader, "VS", "NCWE.Material", "vs_5_0");
         _materialVs = Device.CreateVertexShader(vs.Span);
         ID3D11PixelShader Ps(string entry) => Device.CreatePixelShader(ShaderCache.Compile(MaterialShader, entry, "NCWE.Material", "ps_5_0").Span);
@@ -120,6 +121,9 @@ public sealed partial class D3DRenderer
             SourceBlendAlpha = Blend.One, DestinationBlendAlpha = Blend.InverseSourceAlpha, BlendOperationAlpha = BlendOperation.Add, RenderTargetWriteMask = ColorWriteEnable.All
         };
         _premultiplied = Device.CreateBlendState(blend);
+        // Glass: the frame multiplied by a color of its own (the stage's second output), its light added.
+        blend.RenderTarget[0].DestinationBlend = Blend.Source1Color; blend.RenderTarget[0].DestinationBlendAlpha = Blend.One; blend.RenderTarget[0].SourceBlendAlpha = Blend.Zero;
+        _paneBlend = Device.CreateBlendState(blend);
         _transparentDepth = Device.CreateDepthStencilState(new DepthStencilDescription { DepthEnable = true, DepthWriteMask = DepthWriteMask.Zero, DepthFunc = ComparisonFunction.GreaterEqual });
         _decalRasterizer = Device.CreateRasterizerState(new RasterizerDescription { FillMode = FillMode.Solid, CullMode = CullMode.None, DepthClipEnable = true, MultisampleEnable = SampleCount > 1, DepthBias = 48, SlopeScaledDepthBias = 1.5f });
         _decalCullBack = Device.CreateRasterizerState(new RasterizerDescription { FillMode = FillMode.Solid, CullMode = CullMode.Back, FrontCounterClockwise = FrontCounterClockwise, DepthClipEnable = true, MultisampleEnable = SampleCount > 1, DepthBias = 48, SlopeScaledDepthBias = 1.5f });
@@ -454,6 +458,7 @@ public sealed partial class D3DRenderer
         else
         {
             Touch(s.BaseColor, false); Touch(s.Normal, false); Touch(s.Roughness, false); Touch(s.Metalness, false); Touch(s.Emissive, false); Touch(Holograms.Get(s)?.Diffuse ?? 0, false); Touch(s.Clouds, false);
+            if (s.Decal is { } d) { Touch(d.Second, false); Touch(d.ReliefMask, false); Touch(d.Gradient, false); Touch(d.Mask, false); }
             if (s.DetailSize > 0 && s.Layers.Length > 0) { Touch(s.Layers[0].Color, false); Touch(s.Layers[0].Normal, false); Touch(s.Layers[0].Roughness, false); }
         }
         void Touch(ulong hash, bool mask) { if (hash != 0 && _textures.TryGetValue((hash, mask), out var e)) e.LastUsed = _frameNumber; }
@@ -503,7 +508,7 @@ public sealed partial class D3DRenderer
                 m.Views[64 + i] = View(l.Metalness, false, 8, ref layerFlags);
                 int b = 8 + i * 5;
                 Set(b, new(l.ColorScale, l.Opacity)); Set(b + 1, new(l.Tile, l.Offset.X, l.Offset.Y, l.NormalStrength));
-                Set(b + 2, l.RoughLevels); Set(b + 3, l.MetalLevels);
+                Set(b + 2, l.RoughLevels); Set(b + 3, l.MetalLevels); Set(8 + MaxLayers * 5 + i, l.TintLevels);
                 if (LayerMicroblends.Get(l) is { } microblend)
                 {
                     m.Views[84 + i] = View(microblend.Texture, false, 16, ref layerFlags);
@@ -520,13 +525,24 @@ public sealed partial class D3DRenderer
         else
         {
             bool detail = s.DetailSize > 0 && s.Layers.Length > 0;
-            if (m.Views.Length != (detail ? 8 : 5)) m.Views = new ID3D11ShaderResourceView?[detail ? 8 : 5];
+            int views = detail || s.Decal is not null ? 8 : 5;
+            if (m.Views.Length != views) m.Views = new ID3D11ShaderResourceView?[views];
             m.Views[0] = View(s.BaseColor, false, 1, ref flags, 256);
             m.Views[1] = View(s.Normal, false, 2, ref flags);
             m.Views[2] = View(s.Roughness, false, 4, ref flags);
             m.Views[3] = View(s.Metalness, false, 8, ref flags);
             // The Earth's cloud cover takes the emissive map's place (32768): it has none.
-            m.Views[4] = s.Clouds != 0 ? View(s.Clouds, false, 32768, ref flags) : View(s.Emissive, false, 16, ref flags);
+            // A pane's tint takes the same place.
+            m.Views[4] = s.Clouds != 0 ? View(s.Clouds, false, 32768, ref flags) : View(s.Pane?.TintTexture ?? s.Emissive, false, 16, ref flags);
+            // Decals on a mesh (DecalBlend): their masks and gradient in the detail layer's places, bits 65536 to 524288.
+            if (s.Decal is { } decal)
+            {
+                m.Views[5] = View(decal.Second, false, 65536, ref flags);
+                m.Views[6] = View(decal.Gradient != 0 ? decal.Mask : decal.ReliefMask, false, decal.Gradient != 0 ? 262144u : 131072u, ref flags);
+                m.Views[7] = View(decal.Gradient, false, 524288, ref flags);
+                Set(8, new(decal.Colour, decal.Relief, decal.Gloss, decal.Gradient != 0 ? 2 : 1));
+                Set(9, new(decal.Steep, decal.SecondTile, decal.SecondShare, (decal.OwnReliefMask ? 1 : 0) + (decal.Leaning ? 2 : 0)));
+            }
             // Sky objects: no haze, no draw distance (16384).
             if (s.Backdrop) flags |= 16384;
             if (detail)
@@ -537,7 +553,7 @@ public sealed partial class D3DRenderer
                 m.Views[6] = View(l.Normal, false, 1024, ref flags);
                 m.Views[7] = View(l.Roughness, false, 2048, ref flags);
                 Set(8, new(l.ColorScale, l.Opacity)); Set(9, new(l.Tile, l.Offset.X, l.Offset.Y, l.NormalStrength));
-                Set(10, l.RoughLevels); Set(11, l.MetalLevels); Set(13, new(s.DetailBase, s.DetailSize));
+                Set(10, l.RoughLevels); Set(11, l.MetalLevels); Set(8 + MaxLayers * 5, l.TintLevels); Set(13, new(s.DetailBase, s.DetailSize));
             }
             Set(0, s.BaseColorScale); Set(1, s.UvTransform);
             Set(2, new(s.RoughnessScale, s.RoughnessBias, s.MetalnessScale, s.MetalnessBias));
@@ -551,6 +567,24 @@ public sealed partial class D3DRenderer
                 Set(10, new(g.Multiplier, g.MinProximityAlpha, g.MaxProximityAlpha, g.DistanceToSurface));
                 Set(11, new(g.GroundPosition, g.TopPosition, g.GradientDirection, g.RoundGradientPosition));
                 Set(13, new(g.RoundGradientScale, 0, 0, 0));
+            }
+            // Panes of glass: theirs, the same way.
+            if (s.Pane is { } p)
+            {
+                Set(8, new(p.Specular, p.MaskOpacity)); Set(9, new(p.FresnelBias, p.Mirror, p.MirrorBack, p.OpacityBack));
+                Set(10, new(p.RoughnessBias, p.MaskRoughnessBias, p.MaskMetalness, p.NormalOnMirror)); Set(11, new(1, 0, 0, 0));
+                Set(13, p.RoughnessTile); Set(14, p.NormalTile); Set(15, p.TintTile);
+            }
+            else if (s.Kind == SurfaceKind.Glass) Set(11, default);
+            // Screens and signs: their picture's colors (Layers[4] to [6]; the last number of the first row says which).
+            if (s.Picture is { } picture)
+            {
+                Set(28, new(picture.Turn, picture.Weights == default ? 1 : 2)); Set(29, new(picture.Weights, picture.Separation)); Set(30, new(picture.Scale, picture.Black, 0, 0));
+            }
+            if (s.Sign is { } sign)
+            {
+                Set(28, new(0, 0, 0, sign.Uniform ? 3 : 4)); Set(33, new(sign.End, sign.GradientScale)); Set(34, new(sign.Two, sign.GradientAcross)); Set(35, new(sign.Three, sign.GradientStart));
+                Set(36, new(sign.Four, 0)); Set(38, new(sign.Five, 0)); Set(39, new(sign.Six, 0));
             }
         }
         // Where a light gradient is drawn as a surface (the material's sphere, a mesh by itself), it is a light of its mean color.
@@ -603,8 +637,8 @@ public sealed partial class D3DRenderer
         _gpuMaterials.Clear();
         while (_surfaceArrivals.TryDequeue(out var a)) foreach (var uv in a.Uvs) uv?.Dispose();
         while (_textureArrivals.TryDequeue(out var t)) t.View?.Dispose();
-        _materialVs?.Dispose(); _standardPs?.Dispose(); _multilayerPs?.Dispose(); _hologramPs?.Dispose(); _screenPs?.Dispose(); _glassPs?.Dispose(); _waterPs?.Dispose(); _decalPs?.Dispose(); _windowPs?.Dispose();
-        _flatLitPs?.Dispose(); _surfaceLitPs?.Dispose(); _materialSampler?.Dispose(); _premultiplied?.Dispose(); _transparentDepth?.Dispose(); _decalRasterizer?.Dispose(); _decalCullBack?.Dispose(); _decalCullMirrored?.Dispose(); _materialFrame?.Dispose();
+        _materialVs?.Dispose(); _standardPs?.Dispose(); _multilayerPs?.Dispose(); _hologramPs?.Dispose(); _screenPs?.Dispose(); _glassPs?.Dispose(); _paneFrameView?.Dispose(); _paneFrame?.Dispose(); _waterPs?.Dispose(); _decalPs?.Dispose(); _windowPs?.Dispose();
+        _flatLitPs?.Dispose(); _surfaceLitPs?.Dispose(); _materialSampler?.Dispose(); _premultiplied?.Dispose(); _paneBlend?.Dispose(); _transparentDepth?.Dispose(); _decalRasterizer?.Dispose(); _decalCullBack?.Dispose(); _decalCullMirrored?.Dispose(); _materialFrame?.Dispose();
     }
 
     // Everything read from the archives is dropped (another game folder, another texture size).
@@ -652,7 +686,7 @@ public sealed partial class D3DRenderer
     struct Layer { float4 color; float4 tile; float4 rough; float4 metal; uint4 flags; };
     // Aux: multilayered, the global normal's UV scale and bias; others, the screen (atlas columns,
     // rows, frames per second, picture read top-down).
-    cbuffer Material : register(b3) { float4 BaseScale; float4 UvXform; float4 RoughMetal; float4 Misc; float4 EmissiveColor; float4 Tint; uint4 Flags; float4 Aux; Layer Layers[20]; };
+    cbuffer Material : register(b3) { float4 BaseScale; float4 UvXform; float4 RoughMetal; float4 Misc; float4 EmissiveColor; float4 Tint; uint4 Flags; float4 Aux; Layer Layers[20]; float4 LayerTints[20]; };
     cbuffer MaterialFrame : register(b4) { float4 TimeExposure; float4 SunColor; };
     struct Instance { float4 r0, r1, r2, t, n0, n1, n2, color; };
     StructuredBuffer<Instance> Instances : register(t0);
@@ -699,27 +733,38 @@ public sealed partial class D3DRenderer
     // Light shapes (Lights/LightShapes.cs): a = capsule half-axis and source radius, b = (linear, specular scale, set, diffuse).
     struct LightShape { float4 a, b, c, d; };
     StructuredBuffer<LightShape> LightShapes : register(t127);
-    float3 ShapeVector(uint li, float3 lp, float3 p) { LightShape s = LightShapes[li]; if (s.b.z < .5) return lp - p; float3 ax = s.a.xyz; float t = clamp(dot(p - lp, ax)/max(dot(ax, ax), 1e-6), -1, 1); return lp + ax*t - p; }
     // Flicker (Lights/LightShapes.cs c.z, c.w): a triangle wave from 1 to 1 - strength, StudioParams[1] the clock.
     float LightFlicker(LightShape s) { if (s.c.z <= 0 || StudioParams[1].y < .5) return 1; float p = max(floor(s.c.w)/1000, .01); float t = frac(StudioParams[1].x/p + frac(s.c.w)); return 1 - s.c.z*(1 - abs(1 - 2*t)); }
-    float Falloff(uint li, float d) { LightShape s = LightShapes[li]; float f = LightFlicker(s); if (s.b.z < .5) return f/(d*d + 1); return f*(s.b.x > .5 ? 1 : 1/(d*d + max(s.a.w*s.a.w, .0025))); }
     float ShapeDiffuse(uint li) { LightShape s = LightShapes[li]; return s.b.z < .5 ? 1 : s.b.w; }
-    float ShapeSpecular(uint li) { LightShape s = LightShapes[li]; return s.b.z < .5 ? 1 : s.b.y; }
-    // A one-sided area light (c.y): cosine emission about its forward axis; L points to the light, unit length.
-    float Emission(uint li, PreviewLight l, float3 L) { LightShape s = LightShapes[li]; return (s.b.z > .5 && s.c.y > .5) ? saturate(dot(-L, l.direction)) : 1; }
-    // B4: the shadow averaged over 8 taps on a ring of c.x shadow texels around the pixel (512 px faces).
+    """ + LampFunctions + """
+    // B4: the shadow averaged over 8 taps on a ring of c.x shadow texels around the pixel (512 px faces). Each tap is taken on the
+    // surface's own plane (ShadowPlane, set by the pixel shader): beside the pixel but off that plane, half the ring lies under a
+    // floor lit at an angle, and the floor shades itself.
+    static float3 ShadowPlane = 0;
     float LightShadowSoft(uint li, PreviewLight l, float3 p) {
       if (l.pad.z < .5) return 1;
       float k = LightShapes[li].b.z < .5 ? 1.5 : LightShapes[li].c.x;
       if (k <= 0) return LightShadow(l, p);
       float3 v = p - l.position; float len = length(v); float3 n = v/max(len, 1e-4);
       float3 t1 = normalize(cross(n, abs(n.y) < .99 ? float3(0, 1, 0) : float3(1, 0, 0))); float3 t2 = cross(n, t1);
-      float r = len*k*(2.0/512); float s = 0;
-      [unroll] for (uint i = 0; i < 8; i++) { float a = i*.7853982; s += LightShadow(l, p + (t1*cos(a) + t2*sin(a))*r*((i & 1) ? 1 : .5)); }
+      float r = len*k*(2.0/512), facing = dot(v, ShadowPlane); float s = 0;
+      [unroll] for (uint i = 0; i < 8; i++) { float a = i*.7853982; float3 q = v + (t1*cos(a) + t2*sin(a))*r*((i & 1) ? 1 : .5); float d = dot(q, ShadowPlane); s += LightShadow(l, l.position + q*(abs(d) > 1e-12 ? clamp(facing/d, .5, 2) : 1)); }
       return s/8;
     }
     float SelectionTint() { float4 p = StudioParams[0]; return p.y > .5 ? p.x : 1; }
     float HologramStrength() { float4 p = StudioParams[0]; return p.y > .5 ? p.z : 1; }
+    // By day the lamps, and all that shines by itself, count this much against the sun and the sky (GameRender.cs).
+    float LampDay() { return LightInfo.y > .5 ? 1 : 1/max(StudioParams[1].w, 1); }
+    // What shines by itself, as the game writes it (its hologram, particle, beam and gradient shaders): its colour over the exposure
+    // (StudioParams[13].z, 0 without the game's exposure), so that it reads the same by day and by night. old: Studio's own gain.
+    float Shine(float old) { return StudioParams[13].z > 0 ? StudioParams[13].z : old*LampDay(); }
+    // The game's emissive surfaces (m_shaderLightIntegrate): 2^(.8 EmissiveEV) over the exposure, the EV taken back from Studio's
+    // level (GameArchiveIndex.Intensity) and dimmed by log2 of the mask. Below EV 0 Studio keeps its faint level.
+    float ShineEv(float level, float mask) {
+      if (level < .25) return level*mask*StudioParams[13].z;
+      float ev = clamp((level - .25)/.15 + log2(max(mask, 1e-7)), 0, 10);
+      return exp2(.8*ev)*saturate(3.2*ev)*StudioParams[13].z;
+    }
     float3 AmbientOr(float3 old) { return StudioParams[13].x > .5 ? StudioParams[12].xyz*StudioParams[12].w : old; }
     uint2 LightCell(float3 p, uint count) {
       float4 g0 = LightGrid[0], g1 = LightGrid[1];
@@ -791,10 +836,12 @@ public sealed partial class D3DRenderer
     // The linear colour that Display() turns into the sky as SkyShader draws it in a direction
     // (the tone curve run backwards): what a surface nearing the draw distance goes to, so that
     // nothing shows where it stops.
+    float3 SkySeen(float3 sky, float s) { return Lin(sky)*2 + (pow(s, 1800)*40 + pow(s, 180)*.9 + pow(s, 12)*.12)*float3(1,.92,.78); }
     float3 BackdropLinear(float3 dir) {
       float up = dir.y;
       float3 sky = up >= 0 ? lerp(Horizon.rgb, Zenith.rgb, pow(saturate(up), .55)) : lerp(Horizon.rgb, Ground.rgb*1.2, saturate(-up*3));
       float s = saturate(dot(dir, Sun.xyz));
+      if (StudioParams[13].w > .5) return SkySeen(sky, s);
       sky += (pow(s, 180)*.9 + pow(s, 12)*.12)*float3(1,.92,.78);
       float3 y = pow(clamp(sky, 0, .995), 2.2);
       float3 p = .59*y - .03, q = 2.43*y - 2.51;
@@ -812,6 +859,45 @@ public sealed partial class D3DRenderer
     }
     // The air between the eye and a see-through surface (holograms, screens): the game fog when on, else Studio's.
     float AirFade(float3 w) { float d = length(w - EyeFog.xyz); return StudioParams[3].y > .5 ? 1 - GameFogAmount(w, d) : (EyeFog.w > 0 ? exp(-d*EyeFog.w) : 1); }
+    // The reflection probes' ambient light (ProbeAmbient, below).
+    // t115: 32 probes of 18 values (AmbientProbeGpu), the view's clip x, y and w and one spare, then a mask of probes for each tile of
+    // the view (NCWE.Core ProbeTiles).
+    StructuredBuffer<uint4> AmbientProbes : register(t115);
+    float4 AmbientOf(uint k, uint value) { return asfloat(AmbientProbes[k*18 + value]); }
+    // The probes that can reach the way from the eye to world: a bit for each. All of them for a point off the view.
+    uint AmbientMask(float3 world) {
+      uint count = min((uint)AmbientOf(0, 4).y, 32u);
+      if (count == 0) return 0;
+      uint all = count == 32 ? 0xffffffff : (1u << count) - 1;
+      float4 p = float4(world, 1); float w = dot(p, asfloat(AmbientProbes[578]));
+      if (w <= 1e-3) return all;
+      float2 uv = float2(dot(p, asfloat(AmbientProbes[576])), -dot(p, asfloat(AmbientProbes[577])))/w*.5 + .5;
+      if (any(abs(uv - .5) > .501)) return all;
+      uint2 tile = (uint2)clamp(uv*float2(64, 36), 0, float2(63, 35));
+      uint at = tile.y*64 + tile.x;
+      return AmbientProbes[580 + at/4][at%4] & all;
+    }
+    // The air's own light where probes stand (Probes/ProbeAmbient.cs): the fog of a room takes the light of its probe, not the open
+    // sky's. rgb: the light, a: how much of the way from the eye to world the probes cover, by the share of it inside each box.
+    float4 ProbeAir(float3 world) {
+      float3 light = 0, eye = EyeFog.xyz; float cover = 0, previous = -1;
+      [loop] for (uint left = AmbientMask(world); left != 0; left &= left - 1) {
+        uint k = firstbitlow(left);
+        float4 i0 = AmbientOf(k, 0), i1 = AmbientOf(k, 1), i2 = AmbientOf(k, 2), falloff = AmbientOf(k, 3);
+        float3 q = .95*float3(dot(eye, i0.xyz) + i0.w, dot(eye, i1.xyz) + i1.w, dot(eye, i2.xyz) + i2.w);
+        float3 s = .95*float3(dot(world, i0.xyz) + i0.w, dot(world, i1.xyz) + i1.w, dot(world, i2.xyz) + i2.w) - q;
+        s = s < 0 ? min(s, -1e-6) : max(s, 1e-6);
+        float3 t0 = (-1 - q)/s, t1 = (1 - q)/s, enter = min(t0, t1), leave = max(t0, t1);
+        float from = max(max(enter.x, enter.y), max(enter.z, 0)), to = min(min(leave.x, leave.y), min(leave.z, 1));
+        if (to <= from || AmbientOf(k, 4).x < .5) continue;
+        float3 d = (1 - abs(q + s*((from + to)*.5)))*falloff.xyz;
+        float w = (to - from)*saturate(min(d.x, min(d.y, d.z)));
+        float keep = 1 - saturate(falloff.w - previous)*w, under = previous > 0 ? previous : falloff.w; previous = under + (falloff.w - under)*w;
+        cover = cover*keep + w;
+        light = light*keep + w*AmbientOf(k, 17).rgb;
+      }
+      return float4(light/max(cover, 1), min(cover, 1));
+    }
     // Every pixel stage ends here: the draw distance cuts first, then the distance fog; a
     // surface nearing the draw distance goes to the backdrop's colour whatever the fog.
     float3 Fog(float3 c, float3 world) {
@@ -822,7 +908,11 @@ public sealed partial class D3DRenderer
       float3 dir = view/max(d,1e-3);
       float fogDisk = SunDisk; SunDisk = 0; float3 fogSky = SkyLinear(dir); SunDisk = fogDisk;
     // The fog takes the sky colour without the sun disc: a disc blended into a wall showed the sun through it.
-    if (StudioParams[3].y > .5) c = lerp(c, fogSky, GameFogAmount(world, d)); else if (EyeFog.w > 0) c = lerp(c, fogSky, saturate(1-exp(-d*EyeFog.w)));
+    if (StudioParams[3].y > .5) {
+      float amount = GameFogAmount(world, d); float3 air = fogSky;
+      [branch] if (StudioParams[13].y > .5 && amount > .0005) { float4 p = ProbeAir(world); air = fogSky*(1 - p.a) + p.rgb; }
+      c = lerp(c, air, amount);
+    } else if (EyeFog.w > 0) c = lerp(c, fogSky, saturate(1-exp(-d*EyeFog.w)));
       return gone > 0 ? lerp(c, BackdropLinear(dir), gone) : c;
     }
     // Sun and sky by day; by night, a faint sky and the placed and game lights.
@@ -882,29 +972,6 @@ public sealed partial class D3DRenderer
       }
       return c;
     }
-    float AreaSpec(uint li, PreviewLight l, float3 world, float3 n, float3 V, float3 R, float a, float3 L, float power, float norm) {
-      float plain = pow(saturate(dot(n, normalize(V + L))), power)*norm;
-      if (StudioParams[18].x < .5) return plain;
-      LightShape s = LightShapes[li];
-      if (s.b.z < .5) return plain;
-      float3 c = l.position - world;
-      float3 ax = s.a.xyz;
-      bool segment = dot(ax, ax) > 1e-6;
-      if (segment) {
-        float3 l0 = c - ax, ld = ax*2;
-        float rl = dot(R, ld), den = dot(ld, ld) - rl*rl;
-        float t = den > 1e-6 ? (dot(R, l0)*rl - dot(l0, ld))/den : .5;
-        c = l0 + ld*saturate(t);
-      }
-      float r = s.d.x;
-      float3 off = dot(c, R)*R - c;
-      c += off*saturate(r/max(length(off), 1e-4));
-      float dl = max(length(c), 1e-3);
-      float a2 = saturate(a + r/(2*dl));
-      float pw = clamp(2/(a2*a2) - 2, 1, 2048);
-      float k = a/a2;
-      return pow(saturate(dot(n, normalize(V + c/dl))), pw)*((pw + 8)/(8*PI))*(segment ? k : k*k);
-    }
     // Reflections (Probes/ReflectionProbes.cs, GameRender/ScreenReflections.cs): Refl = (radiance, coverage), set by Light().
     struct ReflectionProbe { float4 i0, i1, i2, centre, params, amb0, amb1, sky0, sky1, c0, c1, c2, c3, c4, c5; };
     TextureCubeArray<float4> ProbeCubes : register(t108);
@@ -913,6 +980,8 @@ public sealed partial class D3DRenderer
     Texture2D<float> ReflectDepth : register(t111);
     SamplerState ReflectSampler : register(s9);
     static float4 Refl = 0;
+    // The reflectance of what is not metal, for Light(): .04 but for glass.
+    static float Dielectric = .04;
     static float4 ReflSsr = 0;
     // A pixel in a probe's box (unit box from -1 to 1): its cube, box-projected when asked, faded by the edge scale, highest priority first.
     // Mip 5 r (2 - r) of the GGX-prefiltered chain, r clamped to 0.04 .. 1, as the game's lighting pass reads its probes.
@@ -973,120 +1042,78 @@ public sealed partial class D3DRenderer
     // The kept depth at a screen position, at a mip (0 full resolution; the next ones the nearest of each 2 x 2), and as a distance.
     float KeptDepth(float2 uv, float2 size, float mip) { float2 s = max(floor(size/exp2(mip)), 1); return ReflectDepth.Load(int3(min(uv*s, s - 1), mip)); }
     float KeptDistance(float d, float4 pj) { return abs(pj.y/(d*pj.z - pj.x)); }
-    // The smallest value over the 2 x 2 pixel quad (fine derivatives: every lane of the quad must run it).
-    float QuadMin(float v, uint2 q) {
-      float x = ddx_fine(v); v = min(v, q.x ? v - x : v + x);
-      float y = ddy_fine(v); return min(v, q.y ? v - y : v + y);
-    }
-    // A pixel hidden in the kept frame skips the trace (Studio draws without a depth pre-pass, so hidden pixels are shaded
-    // too). The coarse march reads the depth mip StudioParams[27].w, four steps per round. Flag 4 of StudioParams[27].z: the
-    // four pixels of a 2 x 2 quad march interleaved steps of one step sequence and share the first crossing. A shared or
-    // coarse crossing is found again on the pixel's own ray at full resolution, then refined between two steps.
-    float4 ScreenReflection(float3 world, float3 R, float rough) {
+    // The mean over the 2 x 2 pixel quad (fine derivatives: every lane of the quad must run it).
+    float4 QuadMean(float4 v, uint2 q) { v += (.5 - q.x)*ddx_fine(v); return v + (.5 - q.y)*ddy_fine(v); }
+    // The game's trace (m_postfxSSR, GameRender/ScreenReflections.cs): rays over the GGX lobe the eye sees, each in even steps over the
+    // screen, a hit as thick as what the ray crosses in four steps. The game turns the rays by a noise, then filters over frames and
+    // neighbours; a still view here has one frame, so the pixels of a quad take different rays and share their mean.
+    float4 ScreenReflection(float3 world, float3 n, float rough) {
       float4 s = StudioParams[20], o = StudioParams[21], pj = StudioParams[26], sz = StudioParams[27];
       if (s.x < .5 || o.w < .5) return 0;
-      bool quad = ((uint)sz.z & 4u) != 0;
       float4x4 m = float4x4(StudioParams[22], StudioParams[23], StudioParams[24], StudioParams[25]);
       float3 base = world + Origin.xyz - o.xyz;
-      bool active = rough <= s.y;
-      if (active) {
-        float4 c0 = mul(float4(base, 1), m);
-        float d0 = KeptDepth(saturate(c0.xy/c0.w*float2(.5, -.5) + .5), sz.xy, 0);
-        if (c0.w > .01 && d0 > 0 && c0.w > KeptDistance(d0, pj)*1.03 + .15) active = false;
-      }
-      float n = s.x;
-      float jitter = .5;
-      uint2 q = 0; float lane = 0, stride = 1;
-      if (quad) {
-        float4 cs = mul(float4(world, 1), VP);
-        q = (uint2)floor((cs.xy/cs.w*float2(.5, -.5) + .5)*sz.xy) & 1u;
-        lane = q.x + q.y*2; stride = 4;
-        // One step sequence for the quad, so a step index means the same distance on its four rays.
-        jitter = QuadMin(jitter, q);
-      }
-      float mip = sz.w, hit = 1e4, before = -1;
-      // Far away the kept depth is coarse: a ray must leave its own surface by a margin that grows with distance, or it
-      // hits that surface and draws bands.
-      float dist0 = max(mul(float4(base, 1), m).w, 0), eps0 = dist0*.004;
-      float last = active ? n : 0;
-      [loop] for (float i = lane + 1; i <= last; i += stride*4) {
-        float4 c[4]; float d[4]; float t[4]; float w[4];
-        [unroll] for (uint k = 0; k < 4; k++) {
-          float f = (i + k*stride - 1 + jitter)/n; t[k] = s.z*f*f + .05;
-          float g = max(f - stride/n, 0); w[k] = s.z*(f*f - g*g);
-          c[k] = mul(float4(base + R*t[k], 1), m);
-          d[k] = KeptDepth(saturate(c[k].xy/c[k].w*float2(.5, -.5) + .5), sz.xy, mip);
-        }
-        bool done = false;
-        [unroll] for (uint k2 = 0; k2 < 4; k2++) {
-          if (!done) {
-            float2 uv = c[k2].xy/c[k2].w*float2(.5, -.5) + .5;
-            if (i + k2*stride > last || c[k2].w <= .01 || any(uv < 0) || any(uv > 1)) done = true;
-            else {
-              // A hit: this step behind the kept surface within a thickness, the last one in front of it, not the start surface.
-              float behind = c[k2].w - KeptDistance(d[k2], pj);
-              if (d[k2] > 0 && behind > eps0 && before <= eps0 && behind < max(max(.3, t[k2]*.06), w[k2]*1.5) && t[k2] > max(.12, dist0*.03)) { hit = i + k2*stride; done = true; }
-              else before = d[k2] > 0 ? behind : -1;
+      float4 c0 = mul(float4(base, 1), m), cs = mul(float4(world, 1), VP), sum = 0;
+      uint2 q = (uint2)floor((cs.xy/cs.w*float2(.5, -.5) + .5)*sz.xy) & 1u;
+      float share = saturate((s.z - rough)/(s.z - s.y));
+      [branch] if (share > 0 && c0.w > .01) {
+        float3 p0 = float3(c0.xy/c0.w*float2(.5, -.5) + .5, c0.z/c0.w);
+        float d0 = KeptDepth(saturate(p0.xy), sz.xy, 0);
+        // Behind what the kept frame showed there: a hidden pixel, not traced.
+        [branch] if (d0 <= 0 || c0.w <= KeptDistance(d0, pj)*1.03 + .15) {
+          float3 V = normalize(EyeFog.xyz - world), T = normalize(cross(abs(n.y) < .99 ? float3(0, 1, 0) : float3(1, 0, 0), n)), B = cross(n, T);
+          float a = rough*.75; a *= a;
+          float3 v = normalize(float3(a*dot(V, T), a*dot(V, B), max(dot(V, n), 1e-3)));
+          float3 t1 = v.z < .999 ? normalize(float3(-v.y, v.x, 0)) : float3(1, 0, 0), t2 = cross(v, t1);
+          float wide = saturate(rough*10.714 - .57143); wide *= wide*(3 - 2*wide)*.8;
+          float split = 1/(1 + v.z), r4 = max(rough*rough, 1e-4); r4 *= r4;
+          float cone = 2*tan(min(2*sqrt(.5*r4/max(1 - r4, 1e-4)), 1.3963));
+          uint rays = (uint)s.w, first = q.x + q.y*2;
+          [loop] for (uint k = 0; k < rays; k++) {
+            uint i = first + 4*k; float at = (i + .5)/(4*rays), turn = reversebits(i)*2.3283e-10 + .5/(4*rays);
+            float r = sqrt(max(wide*at, .001)), phi = turn < split ? turn/split*3.14159 : 3.14159 + (turn - split)/(1 - split)*3.14159;
+            float x = r*cos(phi), y = r*sin(phi)*(turn < split ? 1 : v.z);
+            float3 h = x*t1 + y*t2 + sqrt(max(1 - x*x - y*y, 0))*v; h = normalize(float3(a*h.xy, max(h.z, 0)));
+            float3 R = reflect(-V, h.x*T + h.y*B + h.z*n);
+            // Rays back to the eye fade from .4 and end at .8 (the cosine to the view's axis).
+            float ahead = mul(float4(R, 0), m).w; float4 c1 = mul(float4(base + R*.1, 1), m);
+            if (ahead < -.8 || c1.w <= .01) continue;
+            float3 step = float3(c1.xy/c1.w*float2(.5, -.5) + .5, c1.z/c1.w) - p0; float far = dot(step.xy, step.xy);
+            if (far < 1e-12) continue;
+            step *= rsqrt(far)/(s.x + 1);
+            float3 p = p0 + step*(frac(i*.618034 + .5) + .25); float thick = max(abs(step.z)*4, 2e-8), before = 0, hit = -1;
+            [loop] for (float j = 0; j < s.x && hit < 0; j += 4) {
+              if (any(abs(p.xy - .5) >= .5)) break;
+              float4 d; [unroll] for (uint g = 0; g < 4; g++) { float2 w = p.xy + step.xy*g; d[g] = any(abs(w - .5) >= .5) ? 0 : KeptDepth(w, sz.xy, sz.w); }
+              float4 z = p.z + step.z*float4(0, 1, 2, 3), over = d - z;
+              [unroll] for (uint g2 = 0; g2 < 4; g2++) {
+                // Past the surface by its rounding (.4 % of the distance), within the thickness: the crossing is between the two steps.
+                if (hit < 0 && d[g2] > 0 && over[g2] > z[g2]*.004 && over[g2] < thick) hit = g2 - (before < 0 ? saturate(over[g2]/(over[g2] - before)) : 0);
+                before = over[g2];
+              }
+              if (hit < 0) p += step*4;
             }
+            if (hit < 0) continue;
+            float2 uv = p.xy + step.xy*hit, back = p0.xy - uv; float size = length(back)*cone;
+            float3 col = ReflectColour.SampleLevel(ReflectSampler, uv, max(log2(max(size*sz.x, 1e-3)) - 1, 0)).rgb;
+            if (size > .05) {
+              float mip = max(log2(size*.4641*sz.x) - 1, 0);
+              col = (col + ReflectColour.SampleLevel(ReflectSampler, uv + back*.2, mip).rgb + ReflectColour.SampleLevel(ReflectSampler, uv + back*.4, mip).rgb)/3;
+            }
+            float2 edge = saturate(10 - 20*abs(uv - .5)); float f = min(edge.x, edge.y)*saturate(1 + (.4 + ahead)*2.5);
+            sum += float4(max(col, 0)*f, f);
           }
+          sum *= share/rays;
         }
-        if (done) break;
       }
-      if (quad) hit = QuadMin(hit, q);
-      if (!active || hit > 1e3) return 0;
-      if (quad || mip > 0) {
-        // Steps hit - 1 to hit + 2 on this pixel's own ray, at full resolution, in one round.
-        float4 c[4]; float d[4]; float t[4]; float w[4];
-        [unroll] for (uint k = 0; k < 4; k++) {
-          float f = (max(hit - 1 + k, 1) - 1 + jitter)/n; t[k] = s.z*f*f + .05;
-          float g = max(f - 1/n, 0); w[k] = s.z*(f*f - g*g);
-          c[k] = mul(float4(base + R*t[k], 1), m);
-          d[k] = KeptDepth(saturate(c[k].xy/c[k].w*float2(.5, -.5) + .5), sz.xy, 0);
-        }
-        float found = 1e4; before = -1;
-        [unroll] for (uint k2 = 0; k2 < 4; k2++) {
-          float behind = c[k2].w - KeptDistance(d[k2], pj);
-          if (found > 1e3 && hit - 1 + k2 <= n && c[k2].w > .01) {
-            if (d[k2] > 0 && behind > eps0 && before <= eps0 && behind < max(max(.3, t[k2]*.06), w[k2]*1.5) && t[k2] > max(.12, dist0*.03)) found = max(hit - 1 + k2, 1);
-            else before = d[k2] > 0 ? behind : -1;
-          }
-        }
-        if (found > 1e3) return 0;
-        hit = found;
-      }
-      // Refine between the last step in front and the crossing.
-      float fa = (hit - 2 + jitter)/n, fb = (hit - 1 + jitter)/n;
-      float a = hit < 2 ? 0 : s.z*fa*fa + .05, b = s.z*fb*fb + .05;
-      for (uint r = 0; r < (uint)pj.w; r++) {
-        float mid = (a + b)*.5; float4 c = mul(float4(base + R*mid, 1), m);
-        float dm = KeptDepth(saturate(c.xy/c.w*float2(.5, -.5) + .5), sz.xy, 0);
-        if (dm > 0 && c.w - KeptDistance(dm, pj) > 0) b = mid; else a = mid;
-      }
-      // The crossing between a (in front) and b (behind), by the depth error at both ends: a hit that only snapped to
-      // b moved in steps along the reflected surface and drew stair bands.
-      float4 ca = mul(float4(base + R*a, 1), m), cb = mul(float4(base + R*b, 1), m);
-      float da = KeptDepth(saturate(ca.xy/ca.w*float2(.5, -.5) + .5), sz.xy, 0), db = KeptDepth(saturate(cb.xy/cb.w*float2(.5, -.5) + .5), sz.xy, 0);
-      float ea = da > 0 ? ca.w - KeptDistance(da, pj) : -1, eb = db > 0 ? cb.w - KeptDistance(db, pj) : 0;
-      if (ea < 0 && eb > ea) b = a + (b - a)*saturate(-ea/(eb - ea));
-      float4 h = mul(float4(base + R*b, 1), m);
-      float2 uv = h.xy/h.w*float2(.5, -.5) + .5;
-      // The kept colour's mip covers the GGX lobe's footprint at the hit: the reflected lobe's half width at half
-      // maximum, 2 atan(0.644 alpha), alpha = r^2, as a cone along the ray, its diameter in kept-frame pixels.
-      float ra = clamp(rough, .04, 1); ra *= ra;
-      float3 side = normalize(cross(R, abs(R.y) < .99 ? float3(0, 1, 0) : float3(1, 0, 0)));
-      float4 h2 = mul(float4(base + R*b + side*(b*tan(2*atan(.644*ra))), 1), m);
-      float spread = length((h2.xy/h2.w*float2(.5, -.5) + .5 - uv)*sz.xy)*2;
-      float3 col = ReflectColour.SampleLevel(ReflectSampler, uv, log2(max(spread, 1))).rgb;
-      float2 e = min(uv, 1 - uv);
-      float fade = saturate(min(e.x, e.y)*12)*saturate((s.y - rough)/(s.y*.35))*saturate(1 - (b/s.z)*(b/s.z));
-      return float4(pow(max(col, 0), 2.2)/max(TimeExposure.y, 1e-4), fade);
+      sum = max(QuadMean(sum, q), 0);
+      return sum.a > 1e-4 ? float4(sum.rgb/sum.a, saturate(sum.a)) : 0;
     }
     // The probes are read along the game's dominant direction, R bent toward the normal by 0.75 r^2.
     float4 Reflections(float3 world, float3 R, float rough, float3 n) {
       if (StudioParams[14].w > .5) return 0;
       float rr = clamp(rough, .04, 1);
       float4 p = StudioParams[19].x > .5 ? ProbeReflection(world, normalize(lerp(R, n, .75*rr*rr)), rough, n) : 0;
-      float4 s = ScreenReflection(world, R, rough);
+      float4 s = ScreenReflection(world, n, rough);
       ReflSsr = s;
       float cover = s.a + (1 - s.a)*p.a;
       return cover > 0 ? float4((s.rgb*s.a + p.rgb*p.a*(1 - s.a))/cover, cover) : 0;
@@ -1161,34 +1188,94 @@ public sealed partial class D3DRenderer
       float open = AmbientCube(n, b.sky0, b.sky1.xy), v = SkyVisibility(world, n);
       [branch] if (StudioParams[30].x > .5) {
         float4 gi; float cover = GiAt(world, gi);
-        float up = n.y*.5 + .5, sky = dot(Lin(Zenith.rgb)*1.6 + Lin(Horizon.rgb)*.6, Y)*up, ground = dot(Lin(Ground.rgb)*.8, Y)*(1 - up);
+        float up = n.y*.5 + .5, sky = dot(Lin(Zenith.rgb)*1.57 + Lin(Horizon.rgb)*.43, Y)*up, ground = dot(Lin(Ground.rgb)*.8, Y)*(1 - up);
         return open*lerp(v, min(v, gi.a), cover)*(1 - cover*ground/max(sky + ground, 1e-6)) + dot(gi.rgb, Y)*StudioParams[30].y*cover;
       }
       return open*v;
     }
+    // The reflection probes' ambient light (Probes/ProbeAmbient.cs), mixed as the game mixes its probes (NCWE.Core ProbeMix.At and
+    // ProbeAmbient.At: lowest priority first, one of a higher priority wipes what is below it by its weight, equal ones add up).
+    // extra = volume channels, the number of probes, the ambient mode (2 in full, 1 as far as the baked GI does not cover, 0 none),
+    // 1 when a probe has mode 1. a: the light on a surface facing +X, -X, +Y, -Y, +Z, -Z; m: what is seen looking there.
+    // Returns the light of a white surface and how much of it the probes cover; ProbeSeen: what they show along R, and how much of
+    // the pixel they cover for that: a probe mirrors with its whole weight whatever it gives as ambient.
+    static float4 ProbeSeen = 0;
+    // What dims a mirrored probe or sky, as in the game's lighting pass: the luma of the baked light a white surface gets here,
+    // over the luma of the probe's (or the open sky's) own ambient at the normal, plus the ambient's reflectionCompensation (.3)
+    // for the sky, whose node has no dimming of its own. Past the baked light, or without it, nothing.
+    static float LocalLuma = 1e3;
+    static float SkyMirror = 1;
+    void MeasureLocal(float3 world, float3 n) {
+      LocalLuma = 1e3; SkyMirror = 1;
+      [branch] if (StudioParams[30].x > .5) {
+        const float3 Y = float3(.299, .587, .114);
+        float4 gi; float cover = GiAt(world, gi); float up = n.y*.5 + .5, open, sky;
+        if (LightInfo.y > .5) { open = dot(AmbientOr(StudioParams[3].z > .5 ? float3(.024,.024,.022) : float3(.02,.024,.035)), Y); sky = open*(1 - StudioParams[30].w*(1 - gi.a)); }
+        else { sky = dot(Lin(Zenith.rgb)*1.57 + Lin(Horizon.rgb)*.43, Y)*up; open = sky + dot(Lin(Ground.rgb), Y)*.8*(1 - up); sky *= gi.a; }
+        LocalLuma = lerp(1e3, sky + dot(gi.rgb, Y)*StudioParams[30].y, cover);
+        SkyMirror = clamp(LocalLuma/max(open, 1e-6) + .3, .01, 1);
+      }
+    }
+    // The pixel's light channels once asked for here, 0 before.
+    static uint ProbeChannels = 0;
+    float4 ProbeAmbient(float3 world, float3 n, float3 R) {
+      ProbeSeen = 0;
+      uint left = AmbientMask(world);
+      if (left == 0) return 0;
+      float4 head = AmbientOf(0, 4); float baked = 0;
+      uint channels = ProbeChannels = PixelChannels(world);
+      [branch] if (head.w > .5 && StudioParams[30].x > .5) { float4 gi; baked = GiAt(world, gi); }
+      float3 nn = n*n, rr = R*R; uint3 ni = uint3(n.x < 0 ? 1 : 0, n.y < 0 ? 3 : 2, n.z < 0 ? 5 : 4), ri = uint3(R.x < 0 ? 1 : 0, R.y < 0 ? 3 : 2, R.z < 0 ? 5 : 4);
+      float3 light = 0, seen = 0; float cover = 0, shown = 0, previous = -1;
+      [loop] for (; left != 0; left &= left - 1) {
+        uint k = firstbitlow(left);
+        float4 i0 = AmbientOf(k, 0), i1 = AmbientOf(k, 1), i2 = AmbientOf(k, 2), falloff = AmbientOf(k, 3), extra = AmbientOf(k, 4);
+        float3 d = (1 - abs(float3(dot(world, i0.xyz) + i0.w, dot(world, i1.xyz) + i1.w, dot(world, i2.xyz) + i2.w)))*falloff.xyz;
+        float w = saturate(min(d.x, min(d.y, d.z)));
+        if (((uint)extra.x & channels) == 0 || w <= .0001) continue;
+        float add = w*(extra.z > 1.5 ? 1 : extra.z > .5 ? 1 - baked : 0), over = saturate(falloff.w - previous), keep = 1 - over*add;
+        float under = previous > 0 ? previous : falloff.w; previous = under + (falloff.w - under)*w;
+        cover = cover*keep + add;
+        float4 own = AmbientOf(k, 5); float3 ambient = nn.x*AmbientOf(k, 5 + ni.x).rgb + nn.y*AmbientOf(k, 5 + ni.y).rgb + nn.z*AmbientOf(k, 5 + ni.z).rgb;
+        light = light*keep + add*ambient;
+        shown = shown*(1 - over*w) + w;
+        seen = seen*(1 - over*w) + w*saturate(LocalLuma/max(dot(ambient, float3(.299, .587, .114)), 1e-8) + own.w)*(rr.x*AmbientOf(k, 11 + ri.x).rgb + rr.y*AmbientOf(k, 11 + ri.y).rgb + rr.z*AmbientOf(k, 11 + ri.z).rgb);
+      }
+      float whole = max(cover, 1); ProbeSeen = float4(seen/max(shown, 1e-4), min(shown, 1));
+      return float4(light/whole, min(cover, 1));
+    }
     float3 SunSky(float3 n, float3 V, float NoV, float a, float rough, float3 diffuse, float3 f0, float3 R, float3 world) {
       float3 L = Sun.xyz; float NoL = saturate(dot(n,L)); float3 H = normalize(V+L);
       float3 spec = D_GGX(saturate(dot(n,H)),a)*V_Smith(NoV,NoL,a)*F_Schlick(f0,saturate(dot(V,H)));
-      float3 skyIrradiance = lerp(Lin(Ground.rgb)*.8, Lin(Zenith.rgb)*1.6 + Lin(Horizon.rgb)*.6, n.y*.5+.5);
+      float3 skyIrradiance = lerp(Lin(Ground.rgb)*.8, Lin(Zenith.rgb)*1.57 + Lin(Horizon.rgb)*.43, n.y*.5+.5);
       float aa = a; float3 rig = 0;
       if (StudioParams[14].w > .5) {
         aa = max(a, .035);
         spec = D_GGX(saturate(dot(n,H)), aa)*V_Smith(NoV, NoL, aa)*F_Schlick(f0, saturate(dot(V,H)));
         rig = PreviewRig(n, V, NoV, aa, diffuse, f0);
       }
-      return (diffuse/PI + spec)*SunColor.rgb*NoL*(NoL > 0 ? SunShadow(world + n*(.04 + .12*(1 - NoL))) : 1) + rig + AoKeepSky(diffuse*skyIrradiance, SkyVisibility(world, n)) + AoKeepFall(lerp(SkyLinear(R)*(1-rough*.5), Refl.rgb, Refl.a), EnvBRDF(f0, rough, NoV));
+      return (diffuse/PI + spec)*SunColor.rgb*NoL*(NoL > 0 ? SunShadow(world + n*(.04 + .12*(1 - NoL))) : 1) + rig + AoKeepSky(diffuse*skyIrradiance, SkyVisibility(world, n)) + AoKeepFall(lerp(SkyLinear(R)*(SkyMirror*(1-rough*.5)), Refl.rgb, Refl.a), EnvBRDF(f0, rough, NoV));
     }
     float3 Light(float3 albedo, float3 n, float rough, float metal, float3 world) {
+      ShadowPlane = cross(ddx(world), ddy(world));
       float3 V = normalize(EyeFog.xyz - world); float NoV = saturate(dot(n,V)) + 1e-4;
-      float3 diffuse = albedo*(1-metal); float3 f0 = lerp(.04, albedo, metal);
+      float3 diffuse = albedo*(1-metal); float3 f0 = lerp(Dielectric, albedo, metal);
       float a = max(rough*rough, .003);
       float3 R = reflect(-V, n);
       float3 c = 0;
       Refl = Reflections(world, R, rough, n);
+      MeasureLocal(world, n);
+      // The probes' ambient light: along R it stands in for the sky's reflection, under what is already there.
+      float4 probe = 0;
+      [branch] if (StudioParams[13].y > .5) {
+        probe = ProbeAmbient(world, n, R);
+        float under = (1 - Refl.a)*ProbeSeen.a;
+        if (under > 0) Refl = float4((Refl.rgb*Refl.a + ProbeSeen.rgb*under)/(Refl.a + under), Refl.a + under);
+      }
       if (StudioParams[19].w > 1.5) return ProbeDimShow(world, n);
       if (StudioParams[19].w > .5) return ProbeDebug(world);
       if (LightInfo.y > .5 || StudioParams[1].z > .5) {
-        c = LightInfo.y > .5 ? diffuse*AmbientOr(StudioParams[3].z > .5 ? float3(.024,.024,.022) : float3(.02,.024,.035)) + lerp(SkyLinear(R)*.5*(StudioParams[3].z > .5 ? StudioParams[4].z : 1)*(StudioParams[18].y > .5 ? StudioParams[18].z : 1), Refl.rgb, Refl.a)*EnvBRDF(f0, rough, NoV) : SunSky(n, V, NoV, a, rough, diffuse, f0, R, world)*max(StudioParams[1].w, 1);
+        c = LightInfo.y > .5 ? diffuse*AmbientOr(StudioParams[3].z > .5 ? float3(.024,.024,.022) : float3(.02,.024,.035)) + lerp(SkyLinear(R)*SkyMirror*.5*(StudioParams[3].z > .5 ? StudioParams[4].z : 1)*(StudioParams[18].y > .5 ? StudioParams[18].z : 1), Refl.rgb, Refl.a)*EnvBRDF(f0, rough, NoV) : SunSky(n, V, NoV, a, rough, diffuse, f0, R, world)*max(StudioParams[1].w, 1);
         // Global illumination (GlobalIllumination/GlobalIllumination.cs): off, this branch is all that runs.
         [branch] if (StudioParams[30].x > .5) {
           float4 gi; float cover = GiAt(world, gi);
@@ -1202,13 +1289,25 @@ public sealed partial class D3DRenderer
           } else {
             // The sky term's two halves (SunSky): the ground half gives way to the bounce, the sky half takes the probes' sky visibility.
             float up = n.y*.5 + .5;
-            float3 ground = diffuse*Lin(Ground.rgb)*.8*(1 - up), sky = diffuse*(Lin(Zenith.rgb)*1.6 + Lin(Horizon.rgb)*.6)*up;
+            float3 ground = diffuse*Lin(Ground.rgb)*.8*(1 - up), sky = diffuse*(Lin(Zenith.rgb)*1.57 + Lin(Horizon.rgb)*.43)*up;
             float3 before = AoSkyD*AoSkyV;
             AoSkyV = lerp(AoSkyV, min(AoSkyV, gi.a), cover);
             AoSkyD = sky + ground*(1 - cover);
             AoGi = diffuse*gi.rgb*(StudioParams[30].y*cover);
             c += (AoSkyD*AoSkyV + AoGi - before)*max(StudioParams[1].w, 1);
           }
+        }
+        // The probes' ambient in place of the sky, the night ambient and the GI, as far as they cover the pixel; the occlusion then
+        // cuts it with the GI's part.
+        [branch] if (probe.a > 0) {
+          if (LightInfo.y > .5) {
+            c += diffuse*(probe.rgb - AmbientOr(StudioParams[3].z > .5 ? float3(.024,.024,.022) : float3(.02,.024,.035))*(AoGiNight*probe.a)) - AoGi*probe.a;
+            AoGiNight *= 1 - probe.a;
+          } else {
+            c += (diffuse*probe.rgb - (AoSkyD*AoSkyV + AoGi)*probe.a)*max(StudioParams[1].w, 1);
+            AoSkyD *= 1 - probe.a;
+          }
+          AoGi = AoGi*(1 - probe.a) + diffuse*probe.rgb;
         }
         // The lights-only terms are taken again inside the branch: off, nothing of the occlusion runs.
         float3 f0L = f0;
@@ -1217,30 +1316,24 @@ public sealed partial class D3DRenderer
           AoSo = AoSpecular(ao, NoV, rough);
           f0L *= lerp(1, ao, StudioParams[29].w);
           if (LightInfo.y > .5) { AoSkyD = 0; AoEnv = EnvBRDF(f0, rough, NoV); AoAmb = diffuse*AmbientOr(StudioParams[3].z > .5 ? float3(.024,.024,.022) : float3(.02,.024,.035))*AoGiNight;
-            AoFall = lerp(SkyLinear(R)*.5*(StudioParams[3].z > .5 ? StudioParams[4].z : 1)*(StudioParams[18].y > .5 ? StudioParams[18].z : 1), Refl.rgb, Refl.a)*AoEnv; }
+            AoFall = lerp(SkyLinear(R)*SkyMirror*.5*(StudioParams[3].z > .5 ? StudioParams[4].z : 1)*(StudioParams[18].y > .5 ? StudioParams[18].z : 1), Refl.rgb, Refl.a)*AoEnv; }
           else AoAmb = 0;
           c -= AoCut(ao)*(LightInfo.y > .5 ? 1 : max(StudioParams[1].w, 1));
         }
-        // The nearest 160 lights (sorted by the host), with a light Blinn-Phong highlight:
-        // every textured pixel runs this loop.
+        // The nearest 160 lights (sorted by the host): every textured pixel runs this loop.
         uint count=min((uint)LightInfo.x, 160u);
-        float power = clamp(2/(a*a) - 2, 1, 2048), norm = (power + 8)/(8*PI);
         bool roomOn = LightInfo.y > .5 && StudioParams[18].y > .5; float3 envAcc = 0;
-        uint pc=PixelChannels(world);
+        uint pc=ProbeChannels; [branch] if (pc == 0) pc=PixelChannels(world);
         if(LightInfo.w<0) { float s=2; for(uint k=0;k<count;k++){ PreviewLight q=PreviewLights[k]; if(q.pad.z>.5 && length(q.position-world)<q.radius) s=min(s,LightShadow(q,world)); } return s>1.5?float3(.3,.3,.3):float3(1-s,s,0); }
         uint2 lc=LightCell(world,count);
         for (uint j=0;j<lc.y;j++) {
           uint li=LightIndex[lc.x+j]; PreviewLight l=PreviewLights[li];
           if((LightChannelOf(l)&pc)==0) continue;
-          float3 L=ShapeVector(li,l.position,world); float d2=dot(L,L);
-          if (d2>=l.radius*l.radius) continue;
-          float d=sqrt(d2); L/=max(d,1e-3);
-          float w=saturate(1-d2*d2/(l.radius*l.radius*l.radius*l.radius)); w*=w; w*=LightShadowSoft(li,l,world);
-          float cone=Emission(li,l,L); if (l.spot>.5) cone=saturate((dot(-L,l.direction)-l.cosOuter)/max(l.cosInner-l.cosOuter,1e-3));
-          float NoL=saturate(dot(n,L));
-          float spec=AreaSpec(li, l, world, n, V, R, a, L, power, norm);
-          if (roomOn) envAcc += l.color*(w*Falloff(li,max(d,1.)))*cone*(dot(n,L)*.5+.5);
-          c += (diffuse/PI*ShapeDiffuse(li) + f0L*spec*ShapeSpecular(li))*l.color*(w*Falloff(li,d))*NoL*cone*PI;
+          LampAt at=LampTo(li,l,world); if (at.light<=0) continue;
+          float NoL=LampCos(li,at,n); if (NoL<=0 && !roomOn) continue;
+          float w=at.light*LightShadowSoft(li,l,world), lampRough=clamp(rough + LightShapes[li].d.z, .04, 1);
+          if (roomOn) envAcc += l.color*(w*min(1, at.d2))*(dot(n,at.to)/max(length(at.to),1e-4)*.5+.5);
+          c += (diffuse/PI*(NoL*ShapeDiffuse(li)*LampDiffuse(li, at, V, NoL, NoV, lampRough)) + LampSpecular(li, at, n, V, NoL, NoV, rough, f0L))*l.color*(w*PI);
         }
         if (roomOn) { float3 room = EnvBRDF(f0, rough, NoV)*envAcc*StudioParams[18].w*(1 - Refl.a); c += room; [branch] if (StudioParams[28].x > .5) c -= room*(1 - AoSo); }
         return LightInfo.y > .5 ? c : c/max(StudioParams[1].w, 1);
@@ -1248,22 +1341,16 @@ public sealed partial class D3DRenderer
       float3 L = Sun.xyz; float NoL = saturate(dot(n,L)); float3 H = normalize(V+L);
       float3 spec = D_GGX(saturate(dot(n,H)),a)*V_Smith(NoV,NoL,a)*F_Schlick(f0,saturate(dot(V,H)));
       c = (diffuse/PI + spec)*SunColor.rgb*NoL;
-      float3 skyIrradiance = lerp(Lin(Ground.rgb)*.8, Lin(Zenith.rgb)*1.6 + Lin(Horizon.rgb)*.6, n.y*.5+.5);
-      c += AoKeepAmb(diffuse*skyIrradiance) + AoKeepFall(lerp(SkyLinear(R)*(1-rough*.5), Refl.rgb, Refl.a), EnvBRDF(f0, rough, NoV));
+      float3 skyIrradiance = lerp(Lin(Ground.rgb)*.8, Lin(Zenith.rgb)*1.57 + Lin(Horizon.rgb)*.43, n.y*.5+.5);
+      c += AoKeepAmb(diffuse*(skyIrradiance*(1 - probe.a) + probe.rgb)) + AoKeepFall(lerp(SkyLinear(R)*(SkyMirror*(1-rough*.5)), Refl.rgb, Refl.a), EnvBRDF(f0, rough, NoV));
       [branch] if (StudioParams[28].x > .5) { float ao = AoAt(world); if (StudioParams[28].w > .5) return AoShow(ao); AoSo = AoSpecular(ao, NoV, rough); c -= AoCut(ao); }
       return c;
     }
-    float3 Aces(float3 x) { return saturate((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14)); }
-    Texture3D<float4> GradeLut : register(t125);
-    SamplerState GradeSampler : register(s6);
-    float3 GameGrade(float3 x) {
-      float3 s = saturate(x);
-      float3 l = StudioParams[5].x > 1.5 ? (x > .010591 ? .247190*log10(5.555556*x + .052272) + .385537 : 5.367655*x + .092809)
-        : StudioParams[5].x > .5 ? (s <= .0031308 ? 12.92*s : 1.055*pow(s, 1/2.4) - .055) : s;
-      float3 o = saturate(GradeLut.SampleLevel(GradeSampler, l*(31./32) + .5/32, 0).rgb);
-      return StudioParams[5].y > .5 ? o : (o <= .0031308 ? 12.92*o : 1.055*pow(o, 1/2.4) - .055);
-    }
-    float3 Display(float3 c) { return StudioParams[4].x > .5 ? GameGrade(max(c*TimeExposure.y, 0)) : pow(Aces(c*TimeExposure.y), 1/2.2); }
+    """ + GradeFunction + """
+    // A pixel of the frame: the game's vignette, then the tone curve.
+    // An opaque pixel of the frame: the shown colour, and in alpha its light past white.
+    float4 FrameAt(float2 pixel, float3 c) { if (Eye.w > 0) c *= Vignette(pixel*float2(Eye.w, Origin.w)*2 - 1); return float4(HueIn(c, Display(c)), Beyond(c)); }
+    float3 DisplayAt(float2 pixel, float3 c) { return Display(Eye.w > 0 ? c*Vignette(pixel*float2(Eye.w, Origin.w)*2 - 1) : c); }
     float3 Selected(float3 c, float4 color) { float t = SelectionTint(); return color.w > 1.5 ? c*lerp(1, color.rgb*1.5, t) + color.rgb*(t*.04) : c; }
 
     // Tangent frame from screen-space derivatives (no tangents in the vertex data).
@@ -1273,6 +1360,31 @@ public sealed partial class D3DRenderer
       float3 T = dp2perp*duv1.x + dp1perp*duv2.x; float3 B = dp2perp*duv1.y + dp1perp*duv2.y;
       float invmax = rsqrt(max(max(dot(T,T), dot(B,B)), 1e-20));
       return normalize(T*invmax*tn.x - B*invmax*tn.y + N*tn.z);
+    }
+    // Bevels thinner than a pixel: the game sums many frames, each a little aside, and their glints blur into a faint line; here one
+    // frame has it all, so the roughness widens by how much the mesh's normal turns within the pixel (Tokuyoshi and Kaplanyan 2019).
+    float Settled(float rough, float3 normal) {
+      if (StudioParams[13].z <= 0) return rough;
+      float3 n = normalize(normal), x = ddx(n), y = ddy(n);
+      return sqrt(sqrt(saturate(rough*rough*rough*rough + min(.5*(dot(x, x) + dot(y, y)), .18))));
+    }
+    // ScreenPicture.Shown: the hue turned, the saturation and the value scaled.
+    float3 Turned(float3 c, float3 turn) {
+      float top = max(c.r, max(c.g, c.b)), range = top - min(c.r, min(c.g, c.b));
+      if (range <= 0) return c*turn.z;
+      float hue = c.r >= top ? (c.g - c.b)/range : c.g >= top ? (c.b - c.r)/range + 2 : (c.r - c.g)/range + 4;
+      hue = frac(hue/6 + turn.x)*6;
+      return ((saturate(float3(abs(hue - 3) - 1, 2 - abs(hue - 2), 2 - abs(hue - 4))) - 1)*(turn.y*range/top) + 1)*top*turn.z;
+    }
+    // How far the picture moves per unit of depth: the view along the directions in which its coordinates grow.
+    float2 DepthShift(float3 N, float3 p, float2 uv) {
+      float3 dp1 = ddx(p), dp2 = ddy(p); float2 duv1 = ddx(uv), duv2 = ddy(uv);
+      float3 a = cross(dp2, N), b = cross(N, dp1), T = a*duv1.x + b*duv2.x, B = a*duv1.y + b*duv2.y, along = normalize(p - EyeFog.xyz);
+      return float2(dot(along, T*rsqrt(max(dot(T, T), 1e-20))), dot(along, B*rsqrt(max(dot(B, B), 1e-20))));
+    }
+    // MaterialLayer.TintAt, with the game's exposure; Studio's own light was set with the tint as written.
+    float3 LayerTint(Layer l, float4 levels, float roughness) {
+      return StudioParams[13].z > 0 ? lerp(1, l.color.rgb*2, saturate(saturate(roughness*levels.x + levels.y)*levels.z + levels.w)) : l.color.rgb;
     }
     float3 TangentNormal(float4 s, float strength) { float2 xy = (s.xy*2-1)*strength; return normalize(float3(xy, sqrt(saturate(1-dot(xy,xy))) + 1e-3)); }
 
@@ -1295,6 +1407,19 @@ public sealed partial class D3DRenderer
       return uv;
     }
 
+    // parallaxscreen.mt: the picture and two softer copies of it behind, then its colors.
+    float3 ScreenStack(float2 uv, float3 n, float3 world) {
+      float4 depth = Layers[4].tile; float2 shift = DepthShift(n, world, uv)*depth.w, p = (uv - .5)*Layers[4].rough.x + .5; const float2 lo = .002, hi = .998;
+      float3 c = 1 - (1 - depth.x*BaseTex.Sample(S, ScreenUv(clamp(p, lo, hi))).rgb)*(1 - depth.y*BaseTex.SampleLevel(S, ScreenUv(clamp(p + shift, lo, hi)), 2).rgb)*(1 - depth.z*BaseTex.SampleLevel(S, ScreenUv(clamp(p + shift*2, lo, hi)), 3).rgb);
+      return Turned(c*EmissiveColor.rgb, Layers[4].color.xyz);
+    }
+    // signages.mt: the picture's red picks the color; the brightest band runs from the material's own to its end.
+    float3 SignColor(float2 uv) {
+      if (Layers[4].color.w < 3.5) return EmissiveColor.rgb;
+      float band = floor(((Flags.x & 1) ? BaseTex.Sample(S, uv).r : 1)*5.406);
+      if (band > 4.5) return lerp(EmissiveColor.rgb, Layers[5].color.rgb, saturate((lerp(uv.y, uv.x, Layers[5].tile.w) - Layers[5].rough.w)*Layers[5].color.w));
+      return band > 3.5 ? Layers[5].tile.rgb : band > 2.5 ? Layers[5].rough.rgb : band > 1.5 ? Layers[5].metal.rgb : band > .5 ? Layers[6].color.rgb : Layers[6].tile.rgb;
+    }
     // Multilayer levels: (In.x, In.y, Out.x, Out.y).
     float Level(float x, float4 l) { return saturate(saturate(x*l.x + l.y)*l.z + l.w); }
 
@@ -1332,7 +1457,7 @@ public sealed partial class D3DRenderer
           ratio = lerp(bright, ratio, .7);
           // Far from asphalt (curbs, sidewalks, paint): the bake's own color, with the asphalt's grain.
           float away = saturate((bright - 1.5)/1.5);
-          float3 asphalt = tex*l.color.rgb*min(ratio, 2.5), own = s.albedo*lerp(1, tex/max(mean, .02), .5);
+          float3 asphalt = tex*LayerTint(l, LayerTints[0], (f & 2048) ? DetailRoughTex.Sample(S, duv).r : .5)*min(ratio, 2.5), own = s.albedo*lerp(1, tex/max(mean, .02), .5);
           s.albedo = lerp(s.albedo, lerp(asphalt, own, away), flat);
         }
         if (f & 1024) s.n = normalize(lerp(s.n, Perturb(s.n, v.world, duv, TangentNormal(DetailNormalTex.Sample(S, duv), l.tile.w)), flat));
@@ -1341,10 +1466,29 @@ public sealed partial class D3DRenderer
       }
       s.emissive = 0;
       if (Misc.z > 0) {
-        float3 e = EmissiveColor.rgb*Misc.z;
-        if (Flags.z == 4) { e *= (f & 1) ? base.rgb : 1; s.albedo *= .15; }   // emissive kinds: the texture is the light
+        float3 e = EmissiveColor.rgb*Misc.z; float mode = Layers[4].color.w;
+        [branch] if (Flags.z == 4 && mode > 1.5) {
+          // Screens and signs: their own colors; how bright the color is lowers the strength with it.
+          float3 shown = mode < 2.5 ? ScreenStack(v.uv*UvXform.xy + UvXform.zw, n, v.world) : SignColor(uv);
+          float top = max(max(shown.r, shown.g), shown.b), ev = (Misc.z - .25)/.15;
+          if (StudioParams[13].z > 0) {
+            if (mode < 2.5) { float lit = saturate(top*.75); shown += (1 - lit)*.03*Layers[4].rough.y; ev *= lit; }
+            else { shown *= clamp(top, .035, .93)/max(top, 1e-5); ev += log2(max(top, 1e-7)); }
+            ev = clamp(ev, 0, 10); s.albedo = shown; s.emissive = shown*exp2(.8*ev)*saturate(3.2*ev)*StudioParams[13].z*AnimBlink();
+            return s;
+          }
+          s.albedo = shown*.15; e = shown*Misc.z;
+        }
+        else if (Flags.z == 4) { e *= (f & 1) ? base.rgb : 1; s.albedo *= .15; }   // emissive kinds: the texture is the light
         else if (f & 16) e *= EmissiveTex.Sample(S, uv).rgb;
-        s.emissive = e*(LightInfo.y > .5 && StudioParams[3].z < .5 ? 1.6 : 1)*AnimBlink()*(StudioParams[4].x > .5 ? StudioParams[4].y : 1);
+        if (StudioParams[13].z > 0) {
+          // The mask swaps the base colour for the emissive one, over the same picture.
+          float mask = Flags.z != 4 && (f & 16) ? saturate(EmissiveTex.Sample(S, uv).r) : 1;
+          float3 shown = saturate(EmissiveColor.rgb*((f & 1) ? base.rgb : 1));
+          if (Flags.z != 4) s.albedo = shown = lerp(saturate(s.albedo), shown, mask);
+          s.emissive = shown*ShineEv(Misc.z, mask)*AnimBlink();
+        }
+        else s.emissive = e*(LightInfo.y > .5 && StudioParams[3].z < .5 ? 1.6 : 1)*AnimBlink()*(StudioParams[4].x > .5 ? StudioParams[4].y : 1)*LampDay();
       }
       return s;
     }
@@ -1359,31 +1503,56 @@ public sealed partial class D3DRenderer
         float along = v.uv.y*UvXform.y + UvXform.w;
         float band = UvXform.y > 1.001 ? saturate(min(along, 1 - along)*12) : 1;
         float3 sky = Flags.z == 4 ? ((Flags.x & 1) ? s.emissive*band : 0) : Light(s.albedo, s.n, s.rough, s.metal, v.world) + s.emissive;
-        return float4(Display(Selected(sky, v.color)), 1);
+        return FrameAt(v.position.xy, Selected(sky, v.color));
       }
-      float3 c = Light(s.albedo, s.n, s.rough, s.metal, v.world) + s.emissive;
-      return float4(Display(Selected(Fog(c, v.world), v.color)), 1);
+      float3 c = Light(s.albedo, s.n, Settled(s.rough, v.normal), s.metal, v.world) + s.emissive;
+      return FrameAt(v.position.xy, Selected(Fog(c, v.world), v.color));
     }
 
     // Decals: the surface's color over what is below, by its alpha.
-    float4 DecalPS(MOut v, bool front:SV_IsFrontFace):SV_TARGET {
+    // What a decal adds, premultiplied, and the share of the frame behind that stays (_paneBlend).
+    struct DecalOut { float4 light:SV_TARGET0; float4 behind:SV_TARGET1; };
+    DecalOut DecalPS(MOut v, bool front:SV_IsFrontFace) {
       Surface s = Standard(v, front);
-      float a = saturate(s.alpha*Misc.w);
-      if (a < .01) discard;
+      float a = saturate(s.alpha*Misc.w); float3 stays = 1;
+      // DecalBlend: Layers[0].color = the strengths of colour, relief and gloss, 1 or 2 (recolored); .tile = the mask's slope, the
+      // second mask's tiling and share, 1: relief by its own mask, 2: relief where it leans.
+      [branch] if (Layers[0].color.w > .5) {
+        float4 how = Layers[0].color, cut = Layers[0].tile; uint f = Flags.x; float2 uv = ScreenUv(v.uv*UvXform.xy + UvXform.zw + frac(TimeExposure.x*Layers[2].color.xy));
+        float second = (f & 65536) ? DetailColorTex.Sample(S, uv*cut.y).r : 1, mask = s.alpha, m;
+        if (how.w > 1.5) {
+          float4 g = (f & 524288) ? DetailRoughTex.SampleLevel(S, float2(clamp(s.albedo.r/max(BaseScale.r, 1e-4), .002, .998), .5), 0) : 1;
+          mask = how.x*g.a*((f & 262144) ? DetailNormalTex.Sample(S, uv).r : 1); s.albedo = g.rgb*BaseScale.rgb;
+          a = m = saturate(cut.x*(mask - .5 + (second - 1)*mask*cut.z) + .5);
+        } else {
+          m = saturate(cut.x*(mask - .5) + .5); m *= m*(1 - cut.z*second); a = saturate(how.x*m);
+        }
+        // Its relief bends the surface's own: how much more or less light a grey one takes there.
+        float3 flat = normalize(v.normal); if (!front) flat = -flat;
+        float lean = (f & 2) ? TangentNormal(NormalTex.Sample(S, uv), 1).z : 1;
+        float bent = (f & 2) ? saturate(how.y*(((uint)cut.w & 1) ? (f & 131072) ? DetailNormalTex.Sample(S, uv).r : 1 : mask)*(((uint)cut.w & 2) ? saturate(50 - 50*lean) : 1)) : 0;
+        s.n = normalize(lerp(flat, s.n, bent) + flat*1e-4);
+        float gloss = saturate(how.z*m); s.rough = lerp(.55, s.rough, gloss); s.metal *= gloss;
+        if (a < .004 && bent < .01) discard;
+        stays = 1 - a;
+        if (bent > .01) stays *= pow(clamp(Light(.5, s.n, .8, 0, v.world)/max(Light(.5, flat, .8, 0, v.world), 1e-6), .05, 4), 1/2.2);
+      }
+      else { if (a < .01) discard; stays = 1 - a; }
       float3 c = Light(s.albedo, s.n, s.rough, s.metal, v.world) + s.emissive;
-      return float4(Display(Selected(Fog(c, v.world), v.color))*a, a);
+      DecalOut o; o.light = float4(DisplayAt(v.position.xy, Selected(Fog(c, v.world), v.color))*a, a); o.behind = float4(stays, 1); return o;
     }
 
-    // Multilayered: per layer, its mask weight (layer 0 covers all) blends its tiled, recolored
-    // surface over the layers below. Explicit gradients: sampling happens in dynamic branches.
+    // Multilayered, as the game's own: from the top layer down, each takes what its mask asks of the
+    // cover still left (layer 0 asks for all), and the layers add up by those shares. Explicit gradients: sampling happens in dynamic branches.
     struct LayerSample { float3 c; float2 n; float r; float m; };
-    LayerSample SampleLayer(Layer l, Texture2D color, Texture2D normal, Texture2D roughness, Texture2D metalness, float2 p, float2 pdx, float2 pdy) {
+    LayerSample SampleLayer(Layer l, float4 tint, Texture2D color, Texture2D normal, Texture2D roughness, Texture2D metalness, float2 p, float2 pdx, float2 pdy) {
       LayerSample s;
       float2 luv = p*l.tile.x + l.tile.yz; float2 ldx = pdx*l.tile.x, ldy = pdy*l.tile.x;
       uint lf = l.flags.x;
-      s.c = ((lf & 1) ? color.SampleGrad(S, luv, ldx, ldy).rgb : .5)*l.color.rgb;
       s.n = (lf & 2) ? (normal.SampleGrad(S, luv, ldx, ldy).xy*2-1)*l.tile.w : 0;
-      s.r = Level((lf & 4) ? roughness.SampleGrad(S, luv, ldx, ldy).r : .5, l.rough);
+      float r = (lf & 4) ? roughness.SampleGrad(S, luv, ldx, ldy).r : .5;
+      s.c = ((lf & 1) ? color.SampleGrad(S, luv, ldx, ldy).rgb : .5)*LayerTint(l, tint, r);
+      s.r = Level(r, l.rough);
       s.m = Level((lf & 8) ? metalness.SampleGrad(S, luv, ldx, ldy).r : 0, l.metal);
       return s;
     }
@@ -1391,7 +1560,8 @@ public sealed partial class D3DRenderer
 
     float4 MultilayerPS(MOut v, bool front:SV_IsFrontFace):SV_TARGET {
       float2 uv = v.uv; float2 dx = ddx(uv), dy = ddy(uv);
-      float3 albedo = .5; float2 nxy = 0; float2 mbAcc = 0; float rough = .5, metal = 0;
+      float3 albedo = 0; float2 nxy = 0; float2 mbn = 0; float rough = 0, metal = 0;
+      float rest = 1, mbHeld = 0, mbShown = 0;
       // Terrain (UVs from the position, scale in UvXform.x): the layers seen from above, and from
       // the sides where the ground is steep; UVs from above alone stretch them into streaks down
       // slopes. Its detail normals are then bent in world space (dN), not by a UV tangent frame.
@@ -1401,45 +1571,48 @@ public sealed partial class D3DRenderer
       float2 sx = float2(uv.y, -h), sz = float2(uv.x, -h);
       float2 sxdx = ddx(sx), sxdy = ddy(sx), szdx = ddx(sz), szdy = ddy(sz);
       if (terrain) { tw = max(abs(normalize(v.normal)) - .45, 0); tw /= tw.x + tw.y + tw.z; }      uint count = Flags.y;
-      [unroll] for (int i = 0; i < 20; i++) {
-        [branch] if ((uint)i < count) {
+      // A setup may hold more layers than the mesh's mask: the game has nothing to draw the others with.
+      if (Flags.x & 32) { uint wide, high, slices; MaskArray.GetDimensions(wide, high, slices); count = min(count, slices); }
+      [unroll] for (int i = 19; i >= 0; i--) {
+        [branch] if ((uint)i < count && rest > .002) {
           Layer l = Layers[i];
           float w = i == 0 ? 1 : ((Flags.x & 32) ? MaskArray.SampleGrad(S, float3(uv, i), dx, dy) : 0);
-          float2 mbn = 0;
-          [branch] if (i > 0 && (l.flags.x & 16)) {
+          [branch] if (i > 0 && w > .001 && (l.flags.x & 16)) {
             float mbTile = asfloat(l.flags.y); float2 cn = f16tof32(uint2(l.flags.z, l.flags.z >> 16)); float2 mbo = f16tof32(uint2(l.flags.w, l.flags.w >> 16));
             float4 mb = LayerMicro[i].SampleGrad(S, uv*mbTile + mbo, dx*mbTile, dy*mbTile);
-            float c = max(cn.x, 1e-5);
-            w = saturate(((1 - c)*(mb.a + w - 1) + c*w)/c);
-            mbn = w < 1 ? (mb.xy*2 - 1)*cn.y : 0;
+            w = saturate((w + mb.a - 1)/max(cn.x, 1e-5) + 1 - mb.a);
+            // The microblend's own relief shows along the mask's edge, where no layer above holds it.
+            float edge = saturate(sqrt(saturate(1 - abs(w - .5)*2))*l.color.w - mbHeld);
+            mbn = lerp(mbn, (mb.xy*2 - 1)*cn.y, edge); mbShown = max(mbShown, abs(cn.y)*edge);
           }
-          w *= l.color.w;
+          w *= l.color.w; mbHeld += w; w = min(rest, w);
           [branch] if (w > .002) {
             LayerSample s = (LayerSample)0, t; float3 d = 0;
-            [branch] if (tw.y > 0) { t = SampleLayer(l, LayerColor[i], LayerNormal[i], LayerRough[i], LayerMetal[i], uv, dx, dy); AddLayerSample(s, t, tw.y); d += float3(t.n.x, 0, -t.n.y)*tw.y; }
-            [branch] if (tw.x > 0) { t = SampleLayer(l, LayerColor[i], LayerNormal[i], LayerRough[i], LayerMetal[i], sx, sxdx, sxdy); AddLayerSample(s, t, tw.x); d += float3(0, t.n.y, t.n.x)*tw.x; }
-            [branch] if (tw.z > 0) { t = SampleLayer(l, LayerColor[i], LayerNormal[i], LayerRough[i], LayerMetal[i], sz, szdx, szdy); AddLayerSample(s, t, tw.z); d += float3(t.n.x, t.n.y, 0)*tw.z; }
-            w = saturate(w);
-            albedo = lerp(albedo, s.c, w); nxy = lerp(nxy, s.n, w); mbAcc = lerp(mbAcc, mbn, w); dN = lerp(dN, d, w); rough = lerp(rough, s.r, w); metal = lerp(metal, s.m, w);
+            [branch] if (tw.y > 0) { t = SampleLayer(l, LayerTints[i], LayerColor[i], LayerNormal[i], LayerRough[i], LayerMetal[i], uv, dx, dy); AddLayerSample(s, t, tw.y); d += float3(t.n.x, 0, -t.n.y)*tw.y; }
+            [branch] if (tw.x > 0) { t = SampleLayer(l, LayerTints[i], LayerColor[i], LayerNormal[i], LayerRough[i], LayerMetal[i], sx, sxdx, sxdy); AddLayerSample(s, t, tw.x); d += float3(0, t.n.y, t.n.x)*tw.x; }
+            [branch] if (tw.z > 0) { t = SampleLayer(l, LayerTints[i], LayerColor[i], LayerNormal[i], LayerRough[i], LayerMetal[i], sz, szdx, szdy); AddLayerSample(s, t, tw.z); d += float3(t.n.x, t.n.y, 0)*tw.z; }
+            albedo += s.c*w; nxy += s.n*w; dN += d*w; rough += s.r*w; metal += s.m*w; rest -= w;
           }
         }
       }
-      nxy += mbAcc;
+      float3 tn = lerp(float3(nxy, sqrt(saturate(1 - dot(nxy, nxy)))), float3(mbn, sqrt(saturate(1 - dot(mbn, mbn)))), saturate(mbShown));
+      float3 over = float3(0, 0, 2);
       if (Flags.x & 4096) albedo *= TerrainTint.SampleGrad(S, uv, dx, dy).rgb*2;
       float3 N = normalize(v.normal); if (!front) N = -N;
       if (Flags.x & 64) {
         float2 g = GlobalNormalTex.SampleGrad(S, uv*Aux.xy + Aux.zw, dx*Aux.x, dy*Aux.y).xy*2-1;
         // Terrain: the ground's own world normal (game x, y), not a detail over the mesh's slope.
         if (Flags.x & 128) N = normalize(float3(g.x, sqrt(saturate(1 - dot(g, g))), -g.y));
-        else nxy += g*Misc.x;
+        else { over = normalize(float3(g*Misc.x, (sqrt(saturate(1 - dot(g, g))) - 1)*Misc.x + 1)); over.z += 1; }
       }
       // Ground is not metal, nor glossy: the terrain setup's metalness (0.3 to 0.5) and roughness
       // levels (0.3 at places) gave it a silver, wet sheen the game does not show.
       if (terrain) { N = normalize(N + dN - N*dot(dN, N)); metal = 0; rough = max(rough, .7); SunDisk = 0; }
-      else N = Perturb(N, v.world, uv, normalize(float3(nxy, 1)));
-      float3 c = Light(albedo, N, saturate(rough), saturate(metal), v.world);
+      // The layers' relief turned to stand on the global normal's.
+      else { float3 bent = tn*float3(-1, -1, 1); N = Perturb(N, v.world, uv, normalize(over*dot(over, bent) - bent*over.z + float3(0, 0, 1e-4))); }
+      float3 c = Light(albedo, N, Settled(saturate(rough), v.normal), saturate(metal), v.world);
       SunDisk = 1;
-      return float4(Display(Selected(Fog(c, v.world), v.color)), 1);
+      return FrameAt(v.position.xy, Selected(Fog(c, v.world), v.color));
     }
 
     // The game's holograms (hologram.mt, particles_hologram.mt on a mesh), approximated.
@@ -1459,9 +1632,9 @@ public sealed partial class D3DRenderer
         float shape = t.a;
         float2 gd = frac(uv*max(dots.w, 1)) - .5;
         float3 cc = surf.rgb*max(shad.w, 1)*.12*lerp(.5, 1, smoothstep(.45, .2, length(gd)));
-        cc *= lerp(.6, 1, step(frac(h*12 - TimeExposure.x*.35), .6));
+        cc *= lerp(.6, 1, step(frac(h*12 - TimeExposure.x*.35), .6))*Shine(1);
         float cover = saturate(shape*surf.w)*fade*HologramStrength();
-        return float4(Display(Selected(cc, v.color))*cover, cover*saturate(1 - flick.z));
+        return float4(DisplayAt(v.position.xy, Selected(cc, v.color))*cover, cover*saturate(1 - flick.z));
       }
       float lit = LightInfo.y > .5 ? .7 : saturate(dot(n, Sun.xyz))*.5 + .5;
       float3 c;
@@ -1480,12 +1653,12 @@ public sealed partial class D3DRenderer
       float2 g = frac(uv*max(dots.w, 1)/4) - .5;
       c += dots.rgb*smoothstep(.3, .15, length(g))*saturate(scan.w*(.3 + rim))*.5;
       if (HoloHash(floor(TimeExposure.x*14) + dots.w) < flick.x) c *= max(flick.y, .15);
-      c *= (1 + scan.z)*1.6;
+      c *= (1 + scan.z)*Shine(1.6);
       // Under the game's LUT the emissive gain applies, as on emissive surfaces and screens:
       // the LUT keeps the range Studio's ACES curve flattened, and the surface burned white.
-      if (StudioParams[4].x > .5) c *= StudioParams[4].y;
+      if (StudioParams[4].x > .5 && StudioParams[13].z <= 0) c *= StudioParams[4].y;
       float cover = saturate(surf.w)*fade*HologramStrength();
-      return float4(Display(Selected(c, v.color))*cover, cover*.6*saturate(1 - flick.z));
+      return float4(DisplayAt(v.position.xy, Selected(c, v.color))*cover, cover*.6*saturate(1 - flick.z));
     }
 
     // The game's transparent screens (parallaxscreen_transparent.mt), approximated.
@@ -1497,37 +1670,82 @@ public sealed partial class D3DRenderer
       float2 uv = v.uv*UvXform.xy + UvXform.zw + frac(TimeExposure.x*Layers[2].color.xy);
       float3 n = normalize(v.normal); if (!front) n = -n;
       float3 V = normalize(EyeFog.xyz - v.world);
-      float3 tv = float3(dot(-V, normalize(ddx(v.world))), dot(-V, normalize(ddy(v.world))), dot(-V, n));
-      float2 shift = tv.xy/max(abs(tv.z), .25)*Layers[3].tile.x;
-      float4 w = Layers[3].color; float3 c = 0; float a = 0;
+      float2 shift = DepthShift(n, v.world, uv)*Layers[3].tile.x;
+      float4 w = Layers[3].color; float3 c = 1; float a = 1;
       [unroll] for (int i = 0; i < 4; i++) {
-        [branch] if (w[i] > 0) { float4 t = (Flags.x & 1) ? BaseTex.Sample(S, ScreenUv(uv + shift*i)) : 1; c += t.rgb*w[i]; a += t.a*w[i]; }
+        [branch] if (w[i] > 0) { float4 t = (Flags.x & 1) ? BaseTex.Sample(S, ScreenUv(uv + shift*i)) : 1; c *= 1 - t.rgb*w[i]; a *= 1 - t.a*w[i]; }
       }
-      c *= EmissiveColor.rgb*Misc.z*(LightInfo.y > .5 ? 1.6 : 1)*AnimBlink();
+      c = 1 - c; a = 1 - a; if (Layers[4].color.w > .5) c = Turned(c, Layers[4].color.xyz);
+      c *= EmissiveColor.rgb*(StudioParams[13].z > 0 ? (Misc.z - .25)/.15*StudioParams[13].z : Misc.z*(LightInfo.y > .5 ? 1.6 : 1)*LampDay())*AnimBlink();
       float fade = AirFade(v.world)*HologramStrength();
       a = saturate(a*BaseScale.a)*fade;
       // Alpha blend: the picture shows by its coverage (WolvenKit's port feeds it to the BSDF alpha);
       // additive: the whole light adds, nothing behind darkens.
       bool additive = Layers[3].tile.y > .5;
-      return float4(Display(Selected(c*(StudioParams[4].x > .5 ? StudioParams[4].y : 1), v.color))*(additive ? fade : a), additive ? 0 : a);
+      return float4(DisplayAt(v.position.xy, Selected(c*(StudioParams[4].x > .5 ? StudioParams[4].y : 1), v.color))*(additive ? fade : a), additive ? 0 : a);
     }
 
     // Glass: the sky and the sun reflected (Fresnel), the tint over what is behind.
-    float4 GlassPS(MOut v, bool front:SV_IsFrontFace):SV_TARGET {
+    // Glass writes what it adds and what is left of the frame behind it, apart (_paneBlend). x: light, its alpha for the stages that
+    // blend it premultiplied (the material's sphere).
+    struct PaneOut { float4 light:SV_TARGET0; float4 behind:SV_TARGET1; };
+    // The game's pane (glass.mt, glass_onesided.mt; Layers[0] = GlassPane): the frame behind times lerp(1, tint (1 - mask), opacity), the
+    // tint deepening at a slant, plus its reflections and its dirt.
+    // The frame before anything seen through is drawn; nothing bound where there is none (the material sphere).
+    Texture2D<float4> PaneFrame : register(t107);
+    PaneOut Pane(MOut v, bool front, float2 uv, float3 n, float3 face, float3 V) {
+      float4 spec = Layers[0].color, a = Layers[0].tile, b = Layers[0].rough;
+      float4 dirt = (Flags.x & 1) ? BaseTex.Sample(S, uv) : 1; float m = spec.w*dirt.a;
+      float opacity = front ? saturate(Misc.w) : saturate(a.w), roughMap = (Flags.x & 4) ? RoughTex.Sample(S, v.uv*Layers[1].color.xy + Layers[1].color.zw).r : 1;
+      float3 T = Tint.rgb*((Flags.x & 16) ? EmissiveTex.Sample(S, uv*Layers[1].rough.xy + Layers[1].rough.zw).rgb : 1);
+      float slant = pow(max(saturate((1 - saturate(dot(n, V)))*1.25), 1e-5), saturate(a.x) + .5 + saturate(a.x - 1)*(3.5 - saturate(a.x)));
+      T = lerp(T, .75*pow(saturate(T), 1.5), slant);
+      float3 behind = lerp(1, T*(1 - m), opacity);
+      float rough = clamp(lerp(saturate(b.x + roughMap), saturate(b.y + roughMap), m), .04, 1), bias = -.17*saturate(a.x);
+      Dielectric = lerp(.25 + bias + (-.21 - bias)*saturate(a.x - 1), .04, m);
+      float3 albedo = lerp(1, dirt.rgb, m)*m*m; n = normalize(lerp(face, n, b.w));
+      float3 c = Light(albedo, n, rough, b.z*m, v.world)*lerp(front ? a.y : a.z, 1, m)*lerp(spec.rgb, 1, m)*lerp(opacity, 1, m);
+      PaneOut o; uint2 size; PaneFrame.GetDimensions(size.x, size.y);
+      [branch] if (size.x > 1) {
+        // The sum in light, as the game's blend makes it: the frame's own light through the pane plus the pane's, then the curve. Where
+        // another pane was drawn since, the frame moves the result by the curve's slope there.
+        c = Fog(c, v.world); if (Eye.w > 0) c *= Vignette(v.position.xy*float2(Eye.w, Origin.w)*2 - 1);
+        float4 frame = PaneFrame.Load(int3(v.position.xy, 0)); float3 shown = frame.rgb, B = LightBehind(frame), was = Display(B), sum = Display(B*behind + c);
+        float3 result = saturate(shown + sum - was);
+        // No steeper than leaves nothing to take away: the blend cannot subtract.
+        float3 slope = min(saturate((Display(B*behind*1.1 + c) - sum)/max(Display(B*1.1) - was, 1e-3)), result/max(shown, 1e-3));
+        o.behind = float4(slope, 1); o.light = float4(result - slope*shown, 1 - dot(slope, 1./3)); return o;
+      }
+      float3 light = DisplayAt(v.position.xy, Fog(c, v.world));
+      // The frame holds screen values: a share of the light behind is that share to the power the curve has at middle grey.
+      float3 low = Display(.12/max(TimeExposure.y, 1e-6)), high = Display(.24/max(TimeExposure.y, 1e-6));
+      float power = clamp(log2(max(dot(high, 1), 1e-4)/max(dot(low, 1), 1e-4)), .2, 1.5);
+      o.behind = float4(pow(saturate(behind), power)*(1 - light), 1);
+      o.light = float4(light, 1 - dot(o.behind.rgb, 1./3)); return o;
+    }
+
+    PaneOut GlassPS(MOut v, bool front:SV_IsFrontFace) {
       float2 uv = v.uv*UvXform.xy + UvXform.zw;
       float3 n = normalize(v.normal); if (!front) n = -n;
       if (Flags.x & 2) n = Perturb(n, v.world, uv, TangentNormal(NormalTex.Sample(S, uv), Misc.x*.5));
       float3 V = normalize(EyeFog.xyz - v.world); float NoV = saturate(abs(dot(n,V)));
+      [branch] if (Layers[0].metal.x > .5) {
+        float3 face = normalize(v.normal)*(front ? 1 : -1);
+        return Pane(v, front, uv, (Flags.x & 2) ? Perturb(face, v.world, v.uv, TangentNormal(NormalTex.Sample(S, v.uv*Layers[1].tile.xy + Layers[1].tile.zw), Misc.x)) : face, face, V);
+      }
       float F = .04 + .96*pow(1-NoV, 5);
       float rough = (Flags.x & 4) ? saturate(RoughTex.Sample(S, uv).r*.5) : .05;
-      float3 refl = SkyLinear(reflect(-V, n));
-      if (LightInfo.y < .5) { float3 H = normalize(V + Sun.xyz); refl += D_GGX(saturate(dot(n,H)), max(rough*rough,.002))*.25*SunColor.rgb*saturate(dot(n,Sun.xyz)); }
-      else refl *= .35;
       float opacity = saturate(Misc.w);
       float3 body = Light(Tint.rgb*.2, n, .2, 0, v.world);
+      // Light leaves in Refl what is seen along the reflection (the frame, the probes): the sky only fills the rest, so that a pane
+      // seen from a room mirrors the room.
+      float3 refl = SkyLinear(reflect(-V, n))*SkyMirror;
+      if (LightInfo.y > .5) refl *= .35;
+      refl = lerp(refl, Refl.rgb, Refl.a);
+      if (LightInfo.y < .5) { float3 H = normalize(V + Sun.xyz); float NoL = saturate(dot(n,Sun.xyz)); if (NoL > 0) refl += D_GGX(saturate(dot(n,H)), max(rough*rough,.002))*.25*SunColor.rgb*NoL*SunShadow(v.world); }
       float a = saturate(opacity + F*(1-opacity));
       float3 c = (refl*F + body*opacity*(1-F))/max(a, 1e-3);
-      return float4(Display(Fog(c, v.world))*a, a);
+      PaneOut o; o.light = float4(DisplayAt(v.position.xy, Fog(c, v.world))*a, a); o.behind = 1 - a; return o;
     }
 
     // Water: rolling waves (a few directional ripples), the sky reflected, a deep tint.
@@ -1551,7 +1769,7 @@ public sealed partial class D3DRenderer
       float opacity = saturate(Misc.w);
       float a = saturate(opacity + F*(1-opacity));
       float3 c = (refl*F + deep*opacity*(1-F))/max(a, 1e-3);
-      return float4(Display(Fog(c, v.world))*a, a);
+      return float4(DisplayAt(v.position.xy, Fog(c, v.world))*a, a);
     }
 
     // Windows: reflective glass over a dim room; at night some rooms are lit (per window).
@@ -1579,7 +1797,7 @@ public sealed partial class D3DRenderer
         c = lerp(Light(room, N, .3, 0, v.world) + room*.5, refl, saturate(F + .18));
       }
       if (Flags.x & 1) { float4 w = BaseTex.Sample(S, uv); c = lerp(c, Light(w.rgb, n, .6, 0, v.world), w.a*.6); }
-      return float4(Display(Selected(Fog(c, v.world), v.color)), 1);
+      return FrameAt(v.position.xy, Selected(Fog(c, v.world), v.color));
     }
 
     // Parts without a game material in Material shading: their flat color, lit the same way.
@@ -1588,7 +1806,7 @@ public sealed partial class D3DRenderer
       float3 n = normalize(v.normal); if (!front) n = -n;
       float3 albedo = Lin(v.color.rgb);
       float3 c = Light(albedo, n, .65, 0, v.world);
-      return float4(Display(Fog(c, v.world)), 1);
+      return FrameAt(v.position.xy, Fog(c, v.world));
     }
     struct BakedIn { float4 position:SV_POSITION; float3 normal:NORMAL; float4 color:COLOR; float3 world:TEXCOORD0; float2 uv:TEXCOORD1; };
     float4 BakedPS(BakedIn v, bool front:SV_IsFrontFace):SV_TARGET {
@@ -1599,7 +1817,7 @@ public sealed partial class D3DRenderer
       float3 albedo = Lin(texel.rgb);
       if (v.color.w > 1.5) albedo = lerp(albedo, Lin(v.color.rgb), .55);
       float3 c = Light(albedo, n, .6, 0, v.world);
-      return float4(Display(Fog(c, v.world)), 1);
+      return FrameAt(v.position.xy, Fog(c, v.world));
     }
     """;
 }

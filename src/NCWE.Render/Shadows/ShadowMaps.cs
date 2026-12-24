@@ -45,7 +45,7 @@ public sealed partial class D3DRenderer
 	// beam stops where the light is blocked. view_settings effects.fog_shadows, default on.
 	public static bool FogShadows { get; set; }
 
-	public const int MaximumShadowLights = 8;
+	public const int MaximumShadowLights = 24;
 
 	public const float ShadowNear = 0.05f;
 
@@ -137,7 +137,7 @@ public sealed partial class D3DRenderer
 	private readonly List<string> _casters = new();
 
 	// Called for each preview light by UploadPreviewLights, nearest first (absolute view space).
-	private float ShadowSlotFor(Vector3 light, float radius, Vector3 origin)
+	private float ShadowSlotFor(Vector3 light, float radius, Vector3 origin, in ViewFrustum view)
 	{
 		if (!Shadows || _shadowBroken || _shadowClaimed >= MaximumShadowLights)
 		{
@@ -156,6 +156,11 @@ public sealed partial class D3DRenderer
 			_casters.Add($"{Vector3.Distance(light, origin):F1} m (fade {fade:F0}, radius {radius:F1})");
 		}
 		if (Vector3.Distance(light, origin) > fade + radius * 0.5f)
+		{
+			return 0f;
+		}
+		// One that reaches nothing in view leaves its slot to those that do; its cube stays for when it is seen again.
+		if (!stage && !view.Intersects(new InstanceBounds(light, new Vector3(radius)), origin))
 		{
 			return 0f;
 		}
@@ -246,7 +251,7 @@ public sealed partial class D3DRenderer
 		BeginCasterCount();
 		// The placements whose bounds meet the light's sphere, by (mesh, level of detail, appearance).
 		var batches = _worldGroups
-			.Where(g => g.Items.Length > 0 && !g.Released && g.Mesh != 0L && Meets(g.Bounds, light, radius))
+			.Where(g => g.Items.Length > 0 && !g.Released && Meets(g.Bounds, light, radius))
 			.SelectMany(g => g.Items)
 			.Where(p => p.Slot >= 0 && !p.Source.Proxy && Meets(p.Bounds, light, radius) && _worldLods.ContainsKey(p.Source.MeshHash) && CastsLocal(p.Source))
 			.GroupBy(p => (Mesh: p.Source.MeshHash, Lod: ShadowLod(_worldLods[p.Source.MeshHash]), Appearance: p.Source.Appearance))

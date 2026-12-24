@@ -313,7 +313,8 @@ public sealed partial class D3DRenderer
         public PreparedPlacement[] Items { get; } = items;
         // The publish that last included this group (a group listed twice draws once).
         public int Generation;
-        // Uniform groups (one mesh) are culled as a whole and resolve LOD tables once.
+        // Uniform groups (one mesh) are culled as a whole and resolve LOD tables once. 0: a group of several meshes, as the project's
+        // objects are kept.
         public ulong Mesh { get; } = mesh;
         public InstanceBounds Bounds { get; } = Union(items);
         public int SlotStart = -1;
@@ -1088,14 +1089,17 @@ public sealed partial class D3DRenderer
         if (current != ps) { Context.PSSetShader(ps); current = ps; }
     }
 
-    // Glass, water and decals: after the opaque world, far to near, blended (premultiplied).
+    // Decals, then glass and water: after the opaque world, far to near, blended (premultiplied).
     private readonly List<(Batch Batch, GpuPart Part, ID3D11Buffer Uv, GpuMaterial Material, Vector4 Color)> _transparentDraws = [];
     private void DrawTransparent(ref Pipe pipe, ref ID3D11PixelShader current, ref Vector4 lastColor)
     {
         if (_transparentDraws.Count == 0) return;
-        _transparentDraws.Sort((a, b) => b.Batch.Distance.CompareTo(a.Batch.Distance));
+        // Decals first: the game mixes them into the surface before anything seen through is drawn.
+        _transparentDraws.Sort((a, b) => (a.Material.Source.Kind != SurfaceKind.Decal).CompareTo(b.Material.Source.Kind != SurfaceKind.Decal) is not 0 and var order ? order
+            : b.Batch.Distance.CompareTo(a.Batch.Distance));
         Context.OMSetBlendState(_premultiplied); Context.OMSetDepthStencilState(_transparentDepth);
-        var raster = Wireframe ? _wireframe : _rasterizer; bool sides = GameFaces && !Wireframe;
+        var raster = Wireframe ? _wireframe : _rasterizer; bool sides = GameFaces && !Wireframe, pane = false;
+        bool framed = false;
         foreach (var (batch, part, uv, material, color) in _transparentDraws)
         {
             // Mesh decals lie on their surface: drawn with a depth bias. One-sided parts show their front only.
@@ -1104,15 +1108,37 @@ public sealed partial class D3DRenderer
                 : !culled ? _rasterizer : batch.Mirrored ? _cullMirrored : _cullBack;
             if (wanted != raster) { Context.RSSetState(wanted); raster = wanted; }
             if (color != lastColor) { Context.UpdateSubresource(color, _partColor!); lastColor = color; }
-            Use(ref pipe, ref current, Pipe.Material, Holograms.Get(material.Source) is not null ? _hologramPs!
-                : TransparentScreens.Get(material.Source) is not null ? _screenPs! : PixelShaderFor(material.Source.Kind));
+            var stage = Holograms.Get(material.Source) is not null ? _hologramPs!
+                : TransparentScreens.Get(material.Source) is not null ? _screenPs! : PixelShaderFor(material.Source.Kind);
+            Use(ref pipe, ref current, Pipe.Material, stage);
+            if (pane != (stage == _glassPs || stage == _decalPs)) { pane = !pane; Context.OMSetBlendState(pane ? _paneBlend : _premultiplied); }
+            if (stage == _glassPs && !framed) { framed = true; KeepPaneFrame(); }
             BindMaterial(material);
             Context.IASetVertexBuffer(2, uv, 8);
             Context.IASetVertexBuffer(0, part.Vertices, 24); Context.IASetIndexBuffer(part.Indices, Format.R32_UInt, 0);
             Context.DrawIndexedInstanced(part.Count, (uint)batch.Count, 0, 0, (uint)batch.Start);
             DrawCalls++; MaterialDraws++; DrawnTriangles += (long)part.Count / 3 * batch.Count;
         }
+        if (framed) Context.PSSetShaderResource(107u, null!);
         Context.OMSetBlendState(null); Context.OMSetDepthStencilState(_depthState); Context.RSSetState(Wireframe ? _wireframe : _rasterizer);
+    }
+
+    private ID3D11Texture2D? _paneFrame; private ID3D11ShaderResourceView? _paneFrameView;
+
+    // The frame so far, for the panes to read what is behind them (Pane in the material shader).
+    private void KeepPaneFrame()
+    {
+        if (_scene is null) return;
+        var d = _scene.Description;
+        if (_paneFrame is null || _paneFrame.Description.Width != d.Width || _paneFrame.Description.Height != d.Height)
+        {
+            _paneFrameView?.Dispose(); _paneFrame?.Dispose();
+            _paneFrame = Device.CreateTexture2D(Format.B8G8R8A8_UNorm, d.Width, d.Height, mipLevels: 1, bindFlags: BindFlags.ShaderResource);
+            _paneFrameView = Device.CreateShaderResourceView(_paneFrame);
+        }
+        if (_multisampled is not null) Context.ResolveSubresource(_paneFrame, 0, _multisampled, 0, Format.B8G8R8A8_UNorm);
+        else Context.CopyResource(_paneFrame, _scene);
+        Context.PSSetShaderResource(107u, _paneFrameView);
     }
 
     private void CreateWorldPipeline()

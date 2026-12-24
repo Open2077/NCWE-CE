@@ -56,7 +56,7 @@ public sealed class TextureDiskCache
     public static string Key(ulong texture, string entrySha1, int maximumSize, bool mask)
     {
         if (entrySha1 is not { Length: 40 }) throw new InvalidDataException("A cache key requires an archive-entry fingerprint.");
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{Conversion}|{(mask ? "mask" : "texture")}|{texture:x16}|{entrySha1.ToUpperInvariant()}|{maximumSize}")));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{Conversion}|{(mask ? "mask2" : "texture")}|{texture:x16}|{entrySha1.ToUpperInvariant()}|{maximumSize}")));
     }
 
     public TextureData? ReadTexture(string key) => Read(key, mask: false) as TextureData;

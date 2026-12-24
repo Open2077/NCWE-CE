@@ -109,6 +109,7 @@ public static class InteriorFeed
 			{
 				try
 				{
+					GiVolumeFeed.Update(resident, edits, index, eye);
 					// Published only when it differs from the last one: a new version forces a full pass.
 					Result test = Test(resident, edits, index, eye);
 					if (_published == null || test.Inside != _published.Inside || test.Holder != _published.Holder || !test.Near.AsSpan().SequenceEqual(_published.Near))

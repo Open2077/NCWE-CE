@@ -105,7 +105,7 @@ public sealed partial class D3DRenderer
 		Vector3 min = new(float.MaxValue), max = new(float.MinValue);
 		foreach (var g in _worldGroups)
 		{
-			if (g.Items.Length > 0 && !g.Released && g.Mesh != 0L)
+			if (g.Items.Length > 0 && !g.Released)
 			{
 				min = Vector3.Min(min, g.Bounds.Center - g.Bounds.Extents);
 				max = Vector3.Max(max, g.Bounds.Center + g.Bounds.Extents);
@@ -280,7 +280,7 @@ public sealed partial class D3DRenderer
 		BeginCasterCount();
 		// The cube pass's batching, around the map's centre.
 		var batches = _worldGroups
-			.Where(g => g.Items.Length > 0 && !g.Released && g.Mesh != 0L && Meets(g.Bounds, centre, SunReach))
+			.Where(g => g.Items.Length > 0 && !g.Released && Meets(g.Bounds, centre, SunReach))
 			.SelectMany(g => g.Items)
 			.Where(p => p.Slot >= 0 && !p.Source.Proxy && Meets(p.Bounds, centre, SunReach) && _worldLods.ContainsKey(p.Source.MeshHash) && CastsSun(p.Source)
 				// Small parts (under 2 m) cast only near the camera: farther, their shadow is a few texels.

@@ -413,9 +413,9 @@ public sealed partial class D3DRenderer
       if (a < .004) discard;
       albedo *= v.color.rgb;
       float3 c = Light(albedo, n, .8, 0, p);
-      if (v.extra.x > 0) c += albedo*v.extra.x*(LightInfo.y > .5 ? 1.6 : 1);
+      if (v.extra.x > 0) c += albedo*(StudioParams[13].z > 0 ? ShineEv(v.extra.x, saturate(a)) : v.extra.x*(LightInfo.y > .5 ? 1.6 : 1)*LampDay());
       if (flags & 16) c = lerp(c, Lin(float3(1, .78, .18))*1.4, .4);
-      return float4(Display(Fog(c, p))*a, a);
+      return float4(DisplayAt(v.position.xy, Fog(c, p))*a, a);
     }
     """;
 }
