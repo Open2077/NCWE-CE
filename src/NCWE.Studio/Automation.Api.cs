@@ -48,6 +48,81 @@ internal sealed partial class Automation
                 bool idle = await WaitIdle(v, Int(c, "timeout_ms", 20000));
                 return new { ok = true, idle, streaming = Streaming(s, v) };
             }
+            case "api.pull_wall":
+            {
+                string pulled = Str(c, "wall") ?? throw new ArgumentException("wall: the id of a wall made of a building kit's pieces");
+                float want = OptFloat(c, "distance") ?? throw new ArgumentException("distance: metres along the wall's face, negative the other way");
+                if (OptV3(c, "towards") is { } towards && s.Document.TryGetObject(pulled) is { } facing)
+                    want = MathF.Abs(want) * (Vector3.Dot(Vector3.Transform(Vector3.UnitY, facing.Transform.Rotation), towards - facing.Transform.Position) < 0 ? -1 : 1);
+                float moved = await s.PullWall(pulled, want) ?? throw new ArgumentException($"wall: {pulled} is not a straight, upright wall piece of a kit (…wall…_lNNN…) placed in the project.");
+                return new { ok = s.Error.Length == 0 && moved != 0, error = s.Error, distance = MathF.Round(moved, 3), status = s.Status, note = moved == 0 ? "Nothing moved: a door, another wall or a missing size of the kit holds it." : null };
+            }
+            // Rooms and walls as one thing: taken by a point, a wall or a pixel; then what is done to them.
+            case "api.structure":
+            {
+                string act = Str(c, "action") ?? "info"; bool ok = true;
+                if (!s.Constructing) s.EnterConstruction(OptV3(c, "at")?.Z);
+                // Just undone or placed: the walls are read once their meshes are there.
+                async Task<bool> Taken(Func<bool> take) { for (int i = 0; i < 25; i++) { if (take()) return true; await Task.Delay(120); } return false; }
+                if (c.TryGetProperty("pixel", out var pixel)) ok = s.ClickStructure(new(pixel[0].GetSingle(), pixel[1].GetSingle()), _window.Controller!.ViewportPixels);
+                else if (OptV3(c, "at") is { } at) { if (!await Taken(() => s.SelectRoom(at with { Z = at.Z + .5f }, at.Z))) throw new ArgumentException("No room there. " + s.WhyNoRoom(at with { Z = at.Z + .5f }, at.Z)); }
+                else if (Str(c, "wall") is { } side) ok = await Taken(() => s.SelectWall(side));
+                else if (Str(c, "opening") is { } hole) ok = s.SelectOpening(hole);
+                if (!ok) throw new ArgumentException("No room or wall there: the walls around the point must close (their loose ends within 0.2 m) and be pieces of a building kit, placed in the project; the meshes must be loaded (wait_for_streaming).");
+                if (act != "info" && s.Picked is null) throw new ArgumentException("Give at (a point on the room's floor), wall or opening first.");
+                MeshReference Look(string key) { string path = Str(c, key) ?? throw new ArgumentException($"{key}: the path of a mesh of the look (build_catalog lists them)"); return s.Resource(path) is { } mesh ? new(mesh.Hash, mesh.Path, Str(c, "colour") ?? "default") : throw new ArgumentException($"{key}: not in the game's archives."); }
+                // What stays where it is when the room goes is told of the room as it was.
+                var before = act is "move" or "turn" or "duplicate" or "delete" ? s.Picked?.Left : null;
+                switch (act)
+                {
+                    case "info": break;
+                    case "room": ok = s.RoomOf(s.Picked!); break;
+                    case "split":
+                        if (s.Picked is not { Kind: StructureKind.Room } whole) throw new ArgumentException("split: take a room first (at)");
+                        if (OptV3(c, "from") is { } from && OptV3(c, "to") is { } to) { ok = s.SplitRoom(new(from.X, from.Y), new(to.X, to.Y)); break; }
+                        var lines = s.SplitsOf(whole); int line = (int)(OptFloat(c, "line") ?? 0);
+                        if (line < 0 || line >= lines.Count) throw new ArgumentException(lines.Count == 0 ? "This room has no inner corner to part it at: give from and to, two points from wall to wall." : $"line: 0 to {lines.Count - 1}, of the splits returned by info");
+                        ok = s.SplitRoom(lines[line].A, lines[line].B); break;
+                    case "join": ok = s.JoinRoom(); break;
+                    case "turn": s.TurnStructure(OptFloat(c, "degrees") ?? 90); break;
+                    case "duplicate": ok = s.DuplicateStructure(); break;
+                    case "delete": s.DeleteStructure(); break;
+                    case "move":
+                        var by = OptV3(c, "by") ?? throw new ArgumentException("by: [x, y, z] metres"); var lead = s.Selected!.Transform;
+                        s.SetTransform(lead with { Position = lead.Position + by }); break;
+                    case "height": ok = await s.SetStructureHeight(OptFloat(c, "height") ?? throw new ArgumentException("height: metres")); break;
+                    case "look":
+                        ok = await s.Restyle(Enum.TryParse<BuildCatalog.Kind>(Str(c, "part") ?? "Wall", true, out var part) ? part : throw new ArgumentException("part: wall, floor or ceiling"), Look("mesh")); break;
+                    case "colour": ok = s.Recolour(Str(c, "part") is { } of ? Enum.Parse<BuildCatalog.Kind>(of, true) : null, Str(c, "colour") ?? throw new ArgumentException("colour: the name of an appearance")); break;
+                    case "copy_finish": s.CopyFinish(); break;
+                    case "paste_finish": ok = await s.PasteFinish(); break;
+                    case "exchange":
+                        string opened = s.Picked is { Kind: StructureKind.Opening } door ? door.Ids[0] : throw new ArgumentException("opening: the id of a door or window in a wall");
+                        ok = await _window.Exchange(opened, Str(c, "mesh") ?? throw new ArgumentException("mesh: the path of the new door or window (.mesh or .ent)"), Str(c, "colour") ?? ""); break;
+                    default: throw new ArgumentException("action: info, room, turn, move, duplicate, delete, height, look, colour, copy_finish, paste_finish, exchange, split or join");
+                }
+                await Task.Delay(120);
+                var now = s.Picked; var way = act == "exchange" && now is { Kind: StructureKind.Opening } ? s.ReportOpening(now.Ids[0]) : null;
+                var left = before ?? now?.Left; var kept = act is "look" or "paste_finish" && s.KeptLook.Count > 0 ? s.KeptLook : null;
+                return new { ok = ok && s.Error.Length == 0, error = s.Error, status = s.Status, kept_look = kept?.Select(k => new { id = k.Id, name = k.Name }), along = now?.Along, left_behind = left?.Select(l => new { id = l.Id, name = l.Name, why = l.Why }),
+                    splits = now?.Room is null ? null : s.SplitsOf(now).Select(l => new { from = new[] { l.A.X, l.A.Y }, to = new[] { l.B.X, l.B.Y } }), dividers = now?.Room?.Dividers, still_closed = way is null ? null : StillClosed(way), kind = now?.Kind.ToString().ToLowerInvariant(), ids = now?.Ids, walls = now?.Walls, shared = now?.Room?.Shared, behind = now?.Room?.Behind, left_out = now?.LeftOut.Select(p => new { id = p.Id, name = p.Name, why = p.Why }), tiles = now?.Tiles, sides = now?.Sides.Count,
+                    floor_z = now?.Level, height = now is null ? (float?)null : MathF.Round(now.Top - now.Level, 2), area = now?.Room is { } r ? MathF.Round(r.Area, 1) : (float?)null, inside = now?.Room is { } i ? new[] { i.Inside.X, i.Inside.Y } : null };
+            }
+            case "api.construction":
+            {
+                // on: a floor (floor_z, or the one the view is centred on).
+                if (c.TryGetProperty("on", out var on)) { if (!on.GetBoolean()) s.ExitConstruction(); else if (!s.Constructing || c.TryGetProperty("floor_z", out _)) s.EnterConstruction(OptFloat(c, "floor_z")); }
+                else if (c.TryGetProperty("floor_z", out _)) s.EnterConstruction(OptFloat(c, "floor_z"));
+                if (Str(c, "walls") is { } walls) s.SetWalls(Enum.TryParse<WallView>(walls, true, out var shown) && Enum.IsDefined(shown) ? shown : throw new ArgumentException("walls: full, front or low"));
+                else if (c.TryGetProperty("hide_front_walls", out var fronts)) s.SetWalls(fronts.GetBoolean() ? WallView.Front : WallView.Full);
+                // The mode as the B key enters and leaves it, camera included.
+                if (c.TryGetProperty("mode", out var mode) && mode.GetBoolean() != s.Constructing) s.ToggleConstruction();
+                if (c.TryGetProperty("storey", out _)) throw new ArgumentException("storey is gone: give the height of the floor in floor_z");
+                if (c.TryGetProperty("roof", out var roof)) s.SetRoof(roof.GetBoolean());
+                if (OptFloat(c, "cut_lift") is { } lift) s.LiftCut(lift);
+                await Task.Delay(150);
+                return new { ok = true, on = s.Constructing, floor_z = s.WorkFloor?.Level, cut_z = s.WorkFloor?.Top, roof = s.ShowsRoof, walls = s.Settings.ConstructionWalls.ToString().ToLowerInvariant(), hidden_walls = s.CutWalls.Select(w => w.Id).Distinct().ToArray(), status = s.Status };
+            }
             case "api.screenshot": return await Screenshot(s, v, c);
             case "api.pick":
             {
@@ -175,6 +250,17 @@ internal sealed partial class Automation
 
             // --- Building ------------------------------------------------------------------------------
             case "api.place": return await Place(s, c);
+            case "api.place_in_wall": return await PlaceInWall(s, v, c);
+            case "api.build_catalog":
+                return _window.BuildCatalogApi(s, Str(c, "action") ?? "list", Str(c, "category"), [.. Ids(c, "ids")], Str(c, "asset"), Str(c, "appearance"), Str(c, "name"), Str(c, "query"), Int(c, "limit", 60), Str(c, "room"), Str(c, "kind"));
+            case "api.open_wall":
+            {
+                // As "Open the wall here" on the selection: the pieces stay, the wall they stand in opens.
+                var pieces = Ids(c); s.SelectMany(pieces, recordHistory: false);
+                if (!s.OpenWallForSelection()) return new { ok = false, error = s.Error };
+                var opened = s.Document.OpeningsOf(pieces); var report = opened.Count > 0 ? s.ReportOpening(opened[0].Piece) : new([], [], []);
+                return new { ok = true, openings = opened.Select(o => new { wall = o.Wall, piece = o.Piece }).ToArray(), collisions = report.Collisions, still_closed = StillClosed(report), warning = ClosedWarning(report) };
+            }
             case "api.elements.add": return AddElements(s, c);
             case "api.elements.edit":
             {
@@ -411,6 +497,8 @@ internal sealed partial class Automation
                 if (c.TryGetProperty("decals", out var decals)) v.Renderer.ShowDecals = decals.GetBoolean();
                 if (c.TryGetProperty("distant_city", out var far)) s.DistantCity = far.GetBoolean();
                 if (c.TryGetProperty("icons", out var icons)) s.ShowMarkers = icons.GetBoolean();
+                // How the doors around the camera open.
+                if (c.TryGetProperty("door_openings", out var doorOpenings)) _window.SetDoorOpenings(doorOpenings.GetBoolean());
                 // Quest variants shown beside the game's default state: "default", "all" or names.
                 if (c.TryGetProperty("variants", out var variants))
                     s.SetVariants(variants.ValueKind == JsonValueKind.Array ? VariantSelection.Of(false, variants.EnumerateArray().Select(n => n.GetString()!))
@@ -421,7 +509,7 @@ internal sealed partial class Automation
                             var name => VariantSelection.Of(false, [name])
                         });
                 return new { ok = true, layer = s.Layer.ToString(), shading = v.Renderer.Shading.ToString(), night = v.Renderer.NightPreview, game_faces = v.Renderer.GameFaces, decals = v.Renderer.ShowDecals,
-                    show_collision = s.ShowCollision, show_occluders = s.ShowOccluders, shadings = Enum.GetNames<SceneShading>(),
+                    show_collision = s.ShowCollision, show_occluders = s.ShowOccluders, door_openings = s.ShowDoorOpenings, shadings = Enum.GetNames<SceneShading>(),
                     variants = new { all = s.Variants.All, shown = s.Variants.Names.Order(StringComparer.OrdinalIgnoreCase).ToArray(),
                         hidden_here = s.NearbyVariants().Where(n => !s.Variants.Shows(n.Name)).Take(60).Select(n => new { name = n.Name, objects = n.Objects, distance = R(n.Distance) }).ToArray() } };
             }
@@ -567,6 +655,8 @@ internal sealed partial class Automation
             hide_near = detail && o.Original is { NearHideDistance: > 0 } hiding ? hiding.NearHideDistance : (float?)null,
             properties = detail && element is not null ? ElementJson(element) : null,
             shapes = detail && o.IsCollision ? o.CollisionShapes.Select((x, i) => ShapeJson(x, i, s.Document.Project.Changes.Modified.GetValueOrDefault(o.Id)?.DisabledShapes)).ToArray() : null,
+            // How a door opens, leaf by leaf, as the game moves it.
+            opens = detail && s.DoorOpening(o) is { } opens ? opens.Select(x => new { motion = x.Motion, travel = R(x.Travel), angle = x.Angle >= 5 ? R(x.Angle) : (float?)null, in_wall = x.InWall }).ToArray() : null,
             attached_to = o.AuthoredCollision?.AttachedTo,
             occlusion = detail ? o.Occluder : null,
             // Project meshes: the chosen streaming distance (null: automatic) and the automatic one.
@@ -906,7 +996,7 @@ internal sealed partial class Automation
         for (int i = 0; i < 16; i++)
         {
             // What the pixel shows: with faces as the game draws them, not the culled back of a one-sided part.
-            if (s.RaycastGame(origin, direction, 2000, through, s.PickFronts) is not { } hit) return null;
+            if (s.RaycastGame(origin, direction, 2000, through, s.PickFronts, seen: true) is not { } hit) return null;
             var proxy = s.Document.TryGetObject(hit.Id)?.Original is { NearHideDistance: > 0 } original ? original : null;
             if (proxy is null || hit.Distance > proxy.NearHideDistance) return (hit.Id, origin + Vector3.Normalize(direction) * hit.Distance);
             through.Add(hit.Id);

@@ -16,11 +16,12 @@ internal sealed partial class StudioSession
 
     // Nearest loaded geometry along a game-space ray (only what is streamed around the camera).
     // frontOnly: as the view draws faces (what a pixel shows); otherwise a ray hits a one-sided part from either side.
-    public (float Distance, string Id)? RaycastGame(Vector3 origin, Vector3 direction, float maximum, IReadOnlySet<string>? ignore = null, bool frontOnly = false)
+    // seen: through what the construction view leaves out.
+    public (float Distance, string Id)? RaycastGame(Vector3 origin, Vector3 direction, float maximum, IReadOnlySet<string>? ignore = null, bool frontOnly = false, bool seen = false)
     {
         if (!float.IsFinite(direction.LengthSquared()) || direction.LengthSquared() < 1e-12f) throw new InvalidDataException("A ray needs a direction.");
         var ray = new Ray3(Coordinates.GameToView(origin), Coordinates.GameToView(Vector3.Normalize(direction)));
-        return Grid.RaycastHit(ray, maximum, ignoreIds: ignore, frontOnly: frontOnly);
+        return Grid.RaycastHit(ray, maximum, ignoreIds: ignore, frontOnly: frontOnly, cut: seen ? _cut : null);
     }
 
     // Height of the first surface below a game-space point (probing from `above` metres over it).
@@ -181,7 +182,7 @@ internal sealed partial class StudioSession
     public bool TransformBatch(IReadOnlyDictionary<string, PlacementTransform> transforms)
     {
         _previews = null;
-        return transforms.Count != 0 && !RefuseRemoteLocked(transforms.Keys) && Apply(() => Document.TransformMany(transforms));
+        return transforms.Count != 0 && !RefuseRemoteLocked(transforms.Keys) && Apply(() => CommitTransforms(transforms));
     }
 
     public bool DeleteBatch(IEnumerable<string> ids)
@@ -202,6 +203,8 @@ internal sealed partial class StudioSession
     public bool ApplyDocument(Action action) => Apply(action);
 
     // Collaboration: what someone else is editing (their selection holds it) is refused to scripts too.
+    internal bool RemoteLocked(IEnumerable<string> ids) => RefuseRemoteLocked(ids);
+
     private bool RefuseRemoteLocked(IEnumerable<string> ids)
     {
         if (RemoteLockOwner is not { } owner) return false;
@@ -228,6 +231,8 @@ internal sealed partial class StudioSession
         public ulong CookedSector { get; init; }
         public MeshOccluder? Occluder { get; init; }
         public ImmutableArray<SlotMaterial> Materials { get; init; } = [];
+        // The mesh's edit (its openings, each with the window or door it was cut for).
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public NCWE.Core.MeshEditing.MeshEditDefinition? MeshEdit { get; init; }
     }
 
     public (Prefab Prefab, List<string> Skipped) CapturePrefab(IEnumerable<string> ids, string name, Vector3? pivot)
@@ -262,7 +267,7 @@ internal sealed partial class StudioSession
             else if (o.Original?.Entity is { } entity)
                 result.Add(new("element", o.Name, local) { Element = ElementProperties.Preset(entity.IsDoor ? ElementKind.Door : ElementKind.Entity) with { Resource = entity.Template, Appearance = entity.Appearance, Door = entity.Door } });
             else if (o.Mesh is not null)
-                result.Add(new("mesh", o.Name, local) { Mesh = o.Mesh, Occluder = o.Added?.Occluder, Materials = o.Added?.Materials is { IsDefaultOrEmpty: false } worn ? worn : [] });
+                result.Add(new("mesh", o.Name, local) { Mesh = o.Mesh, Occluder = o.Added?.Occluder, Materials = o.Added?.Materials is { IsDefaultOrEmpty: false } worn ? worn : [], MeshEdit = o.Added?.MeshEdit });
             else skipped.Add(o.Id + " (" + KindOf(o) + ")");
         }
         if (result.Count == 0) throw new InvalidOperationException("Nothing in this selection can be part of a prefab.");
@@ -297,7 +302,7 @@ internal sealed partial class StudioSession
             switch (item.Kind)
             {
                 case "mesh" when item.Mesh is { } mesh:
-                    objects.Add(new AuthoredPlacement(EditorDocument.NewObjectId(), item.Name, mesh, t) { Occluder = item.Occluder, Materials = Worn(item.Materials) }); break;
+                    objects.Add(new AuthoredPlacement(EditorDocument.NewObjectId(), item.Name, mesh, t) { Occluder = item.Occluder, Materials = Worn(item.Materials), MeshEdit = item.MeshEdit }); break;
                 case "element" when item.Element is { } properties:
                     elements.Add(new AuthoredElement(AuthoredElement.NewId(), Unique(item.Name, elementNames), properties, t)); break;
                 case "collision" when !item.Shapes.IsDefaultOrEmpty:

@@ -132,6 +132,17 @@ public sealed class EditableMesh
 
     public EditableMesh Clone() => new() { Parts = Parts.Select(p => p.Clone()).ToList(), ObjectType = ObjectType, Seams = [.. Seams], Pins = [.. Pins] };
     public int VertexCount => Parts.Sum(p => p.VertexCount);
+
+    // One triangle of 2 mm in the middle of this mesh, for a copy with nothing left of it (a mesh
+    // without a face cannot be written). Not flat on any axis: the vertices are packed in the bounds.
+    public EditableMesh Speck()
+    {
+        if (Parts.FirstOrDefault(p => p.TriangleCount > 0) is not { } from) return Clone();
+        var part = from.Clone(); var at = Bounds.Center; int[] v = [part.Indices[0], part.Indices[1], part.Indices[2]];
+        part.Positions[v[0]] = at; part.Positions[v[1]] = at + new Vector3(.002f, .001f, 0); part.Positions[v[2]] = at + new Vector3(0, .002f, .002f);
+        part.Indices = [.. v];
+        return new() { Parts = [part], ObjectType = ObjectType };
+    }
     public int TriangleCount => Parts.Sum(p => p.TriangleCount);
 
     public Bounds3 Bounds

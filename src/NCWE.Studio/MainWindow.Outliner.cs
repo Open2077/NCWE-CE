@@ -482,6 +482,15 @@ public sealed partial class MainWindow
         if (row.IsFolder) s.SetLocked([], [row.Id], !row.Locked); else s.SetLocked([row.Id], [], !row.Locked);
     }
 
+    private void OnPullWalls(object sender, RoutedEventArgs e) => TogglePull();
+    internal void PullWalls() => TogglePull();
+    private void TogglePull()
+    {
+        if (Session is not { } s) return;
+        bool on = !s.PullArmed;
+        if (on) SetTool(NCWE.Studio.Viewport.EditorTool.Select);
+        s.SetPullArmed(on);
+    }
     private void OnExitIsolation(object sender, RoutedEventArgs e) => Session?.ToggleIsolation();
 
     private void Toggle(OutlinerRow row)
@@ -666,6 +675,11 @@ public sealed partial class MainWindow
         else if (row.Kind == Kind.GameDeleted) menu.Items.Add(Item(Loc.T("Restore (undelete)"), "", () => Restore(s, ids)));
         else if (editable) menu.Items.Add(Item(Loc.T("Delete"), "", () => s.DeleteSelected(), Loc.T("Del")));
         if (ids.Any(s.Document.CanRestoreOriginal)) menu.Items.Add(Item(Loc.T("Restore original game objects"), "", () => s.RestoreOriginal(ids)));
+        // A window or a door: the wall opens for it, and the opening follows it.
+        if (editable && ids.Any(id => s.Document.TryGetObject(id) is { Deleted: false, IsCollision: false } o && (o.Mesh is not null || o.Element is not null || o.Original?.Entity is not null)))
+            menu.Items.Add(Item(Loc.T("Open the wall here"), "\uE8A7", () => s.OpenWallForSelection()));
+        if (s.HasOpening(ids)) menu.Items.Add(Item(Loc.T("Detach from its opening"), "\uE7A7", () => s.UnlinkOpenings(ids)));
+        if (!row.IsGroup && s.CatalogPieces(ids).Count > 0) menu.Items.Add(CatalogMenu(s, ids));
         // Save as prefab, and the linked group entries.
         return LinkedGroups.ObjectMenu(menu, s);
     }

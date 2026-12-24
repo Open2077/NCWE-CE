@@ -17,6 +17,9 @@ public sealed partial class GameArchiveIndex
         return names.FirstOrDefault(name => CName.CalculateHash(name) == appearance);
     }
 
+    // The colours and finishes a mesh comes in, as the game names them.
+    public IReadOnlyList<string> MeshAppearances(ulong mesh) => _meshAppearanceNames.GetOrAdd(mesh, ReadAppearanceNames);
+
     private string[] ReadAppearanceNames(ulong mesh)
     {
         try

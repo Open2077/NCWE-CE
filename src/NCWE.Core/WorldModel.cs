@@ -271,6 +271,9 @@ public sealed record ChangeSet(ImmutableDictionary<string, PlacementEdit> Modifi
     // tile key (NavZone, NavTileData; absent in older projects: empty).
     public ImmutableDictionary<string, NCWE.Core.Navigation.NavZone> NavZones { get; init; } = ImmutableDictionary<string, NCWE.Core.Navigation.NavZone>.Empty;
     public ImmutableDictionary<string, NCWE.Core.Navigation.NavTileData> NavTiles { get; init; } = ImmutableDictionary<string, NCWE.Core.Navigation.NavTileData>.Empty;
+    // Lines that part two rooms where no wall stands, by id (RoomDivider; null when there are none: not written).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableDictionary<string, RoomDivider>? RoomDividers { get; init; }
     // Splines drawn in the editor, by id, each as its JSON (null when there are none: not written).
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableDictionary<string, System.Text.Json.JsonElement>? Splines { get; init; }

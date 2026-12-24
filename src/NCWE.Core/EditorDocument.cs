@@ -509,6 +509,7 @@ public sealed partial class EditorDocument
         if (ReadOnly || !_undo.TryPeek(out var last) || !ReferenceEquals(last.After, Project.Changes)
             || last.Before.Added.ContainsKey(id) || !last.After.Added.TryGetValue(id, out var item)) return false;
         var after = last.After with { Added = last.After.Added.SetItem(id, item with { Transform = transform.Validated() }) };
+        after = SettleOpenings(last.After, after);
         var previous = Project;
         _undo.Pop(); _undo.Push(last with { After = after });
         Project = Project with { Changes = after }; Revision++; Sent(previous);
@@ -624,7 +625,8 @@ public sealed partial class EditorDocument
         if (after != Project.Changes) Execute(requested == 1 ? "Transform object" : $"Transform {requested} objects", after);
     }
 
-    public void DeleteMany(IEnumerable<string> ids)
+    // dividers: lines that part rooms, which go too.
+    public void DeleteMany(IEnumerable<string> ids, IReadOnlyCollection<string>? dividers = null)
     {
         var explicitIds = ids.Distinct().ToArray();
         var targets = WithLinked(explicitIds).ToList();
@@ -644,12 +646,14 @@ public sealed partial class EditorDocument
                 changes = changes with { Modified = changes.Modified.SetItem(item.Id, new(item.Original.Source, existing?.Transform, true) { DisabledShapes = existing?.DisabledShapes ?? [] }) };
             }
         }
+        if (dividers is { Count: > 0 }) changes = changes with { RoomDividers = RoomDivider.OrNone(RoomDividers.RemoveRange(dividers)) };
         Execute(explicitIds.Length == 1 ? "Delete object" : $"Delete {explicitIds.Length} objects", changes);
     }
 
     public void RestoreMany(IEnumerable<string> ids) => Undelete(ids);
 
-    public IReadOnlyList<string> DuplicateMany(IEnumerable<string> ids)
+    // place: where each copy stands (as its original without it). dividers: new lines that part the copies' room.
+    public IReadOnlyList<string> DuplicateMany(IEnumerable<string> ids, Func<PlacementTransform, PlacementTransform>? place = null, IReadOnlyCollection<RoomDivider>? dividers = null)
     {
         var items = ids.Distinct().Select(RequireEditable).ToArray();
         var added = Project.Changes.Added; var elements = Project.Changes.Elements; var collisions = Project.Changes.Collisions; var created = new List<string>();
@@ -688,6 +692,14 @@ public sealed partial class EditorDocument
             // The copy sits next to its original: same folder and colour tag.
             if (outliner.Entries.GetValueOrDefault(item.Id) is { } entry) outliner = outliner.Update([created[^1]], _ => entry with { Label = null, Hidden = false, Locked = false });
         }
+        foreach (var item in items)
+            // The collision of an object copied along follows the copy.
+            if (item.AuthoredCollision?.AttachedTo is { } owner && copies.TryGetValue(owner, out var followed)) collisions = collisions.SetItem(copies[item.Id], collisions[copies[item.Id]] with { AttachedTo = followed });
+        if (place is not null)
+            foreach (string id in created)
+                if (added.TryGetValue(id, out var mesh)) added = added.SetItem(id, mesh with { Transform = place(mesh.Transform).Validated() });
+                else if (elements.TryGetValue(id, out var placed)) elements = elements.SetItem(id, placed with { Transform = place(placed.Transform).Validated() });
+                else collisions = collisions.SetItem(id, collisions[id] with { Transform = place(collisions[id].Transform).Validated() });
         var copiedProject = Project with { Changes = Project.Changes with { Elements = elements, Added = added } };
         var copiedReferences = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var item in items)
@@ -704,7 +716,8 @@ public sealed partial class EditorDocument
                     ObjectLinks = nif.ObjectLinks.ToImmutableDictionary(p => p.Key, p => copies.GetValueOrDefault(p.Value, p.Value)) } };
                 elements = elements.SetItem(id, element with { Properties = properties });
             }
-        if (created.Count != 0) Execute(created.Count == 1 ? "Duplicate" : $"Duplicate {created.Count} objects", Project.Changes with { Added = added, Elements = elements, Collisions = collisions, Outliner = outliner });
+        if (created.Count != 0) Execute(created.Count == 1 ? "Duplicate" : $"Duplicate {created.Count} objects", Project.Changes with { Added = added, Elements = elements, Collisions = collisions, Outliner = outliner,
+            RoomDividers = dividers is { Count: > 0 } ? RoomDividers.AddRange(dividers.Select(d => KeyValuePair.Create(d.Id, d.Validated()))) : Project.Changes.RoomDividers });
         return created;
     }
 
@@ -1146,6 +1159,7 @@ public sealed partial class EditorDocument
 
     internal void Execute(string name, ChangeSet after, bool placeNew = true)
     {
+        after = SettleOpenings(Project.Changes, after);
         DocumentEditGuard.Check?.Invoke(this, name, after, placeNew);
         DocumentChangeEvents.RaiseEditing(this);
         ExecuteStep(name, after, placeNew);
@@ -1252,6 +1266,7 @@ public sealed partial class EditorDocument
             catch (Exception ex) when (ex is FormatException or EndOfStreamException or InvalidDataException) { throw new InvalidDataException("A terrain cell's data is unreadable: " + ex.Message, ex); }
             if (edit.Cell.ToString() != key) throw new InvalidDataException("A terrain cell's data belongs to another cell.");
         }
+        ValidateRoomDividers(project);
         ValidateMaterials(project);
         ValidateNavigation(project);
         NodeReferences.ValidateProject(project);

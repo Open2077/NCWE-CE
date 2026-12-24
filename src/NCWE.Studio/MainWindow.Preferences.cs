@@ -15,10 +15,14 @@ public sealed partial class MainWindow
     private void SyncPreferences()
     {
         AlignPlacedMenu.IsChecked = _settings.AlignPlaced;
+        FitWallsMenu.IsChecked = _settings.FitWalls;
+        PlacePreviewMenu.IsChecked = _settings.PlacePreview;
         BlenderKeysMenu.IsChecked = _settings.BlenderKeys == true;
     }
 
     private void OnAlignPlacedMenu(object sender, RoutedEventArgs e) => SetAlignPlaced(AlignPlacedMenu.IsChecked);
+    private void OnFitWallsMenu(object sender, RoutedEventArgs e) => SetFitWalls(FitWallsMenu.IsChecked);
+    private void OnPlacePreviewMenu(object sender, RoutedEventArgs e) => SetPlacePreview(PlacePreviewMenu.IsChecked);
     private void OnBlenderKeysMenu(object sender, RoutedEventArgs e) => SetBlenderKeys(BlenderKeysMenu.IsChecked);
 
     internal void SetAlignPlaced(bool on)
@@ -28,6 +32,24 @@ public sealed partial class MainWindow
         if (Session is { } s)
             s.Status = on ? Loc.T("Placed objects line up with their neighbour: turned parallel to it, edges together (hold Alt to place one freely).")
                 : Loc.T("Placed objects go exactly where you click.");
+    }
+
+    internal void SetPlacePreview(bool on)
+    {
+        _settings.PlacePreview = on; _settings.Save();
+        PlacePreviewMenu.IsChecked = on;
+        if (Session is { } s)
+            s.Status = on ? Loc.T("What you place shows under the cursor before the click, resting on what is there.")
+                : Loc.T("Objects appear once you click.");
+    }
+
+    internal void SetFitWalls(bool on)
+    {
+        _settings.FitWalls = on; _settings.Save();
+        FitWallsMenu.IsChecked = on;
+        if (Session is { } s)
+            s.Status = on ? Loc.T("Windows and doors fit into the wall under the cursor and open it (hold Alt to place one freely).")
+                : Loc.T("Windows and doors are placed like any other object.");
     }
 
     internal void SetBlenderKeys(bool on)

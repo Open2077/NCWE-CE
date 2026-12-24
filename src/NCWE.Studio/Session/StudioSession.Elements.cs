@@ -74,9 +74,7 @@ internal sealed partial class StudioSession
             return created;
         }
         float lift = stamp.Properties.Kind switch { ElementKind.Light => .5f, ElementKind.Decal => .02f, ElementKind.Door or ElementKind.Entity or ElementKind.NativeInteraction or ElementKind.Workspot or ElementKind.NpcSpawner or ElementKind.Community or ElementKind.CrowdExclusion => 0, _ => .2f };
-        // A new door or entity takes its template's default look (and door behaviour) once resolved.
-        if (stamp.Properties.Kind is ElementKind.Door or ElementKind.Entity && stamp.Template is null && DoorVisual(stamp.Properties.Resource, stamp.Properties.Appearance) is { } visual)
-            stamp = stamp with { Properties = stamp.Properties with { Appearance = visual.Appearance, Door = stamp.Properties.Kind == ElementKind.Door ? visual.Door ?? stamp.Properties.Door : null } };
+        stamp = Resolved(stamp);
         bool decal = stamp.Properties.Kind == ElementKind.Decal;
         var transform = PlacementTransform.Identity with
         {
@@ -93,9 +91,14 @@ internal sealed partial class StudioSession
         return id;
     }
 
+    // A new door or entity takes its template's default look (and door behaviour) once resolved.
+    private ElementStamp Resolved(ElementStamp stamp) =>
+        stamp.Properties.Kind is ElementKind.Door or ElementKind.Entity && stamp.Template is null && DoorVisual(stamp.Properties.Resource, stamp.Properties.Appearance) is { } visual
+            ? stamp with { Properties = stamp.Properties with { Appearance = visual.Appearance, Door = stamp.Properties.Kind == ElementKind.Door ? visual.Door ?? stamp.Properties.Door : null } } : stamp;
+
     // The surface under a pixel: its point and the normal facing the camera (game space), from
     // the pixel's ray and two neighbours'. Null on an edge, or where there is nothing.
-    internal (Vector3 Point, Vector3 Normal)? SurfaceUnder(Vector2 pixel, Vector2 viewport)
+    internal (Vector3 Point, Vector3 Normal)? SurfaceUnder(Vector2 pixel, Vector2 viewport, Func<DrawnPlacement, bool>? accept = null)
     {
         if (_renderer.RenderedWorldCamera is not { } frame) return null;
         (Vector3 Point, float Distance)? Cast(Vector2 at)
@@ -104,8 +107,8 @@ internal sealed partial class StudioSession
             var world = new Ray3(ray.Origin + frame.Origin, ray.Direction);
             // What is drawn there first: a decal paints the surface seen, and a distant stand-in of
             // the building (loaded but hidden this close) may stand a metre in front of its real wall.
-            if (NearestDrawn(ray, frame) is { } drawn) return (world.Origin + world.Direction * drawn.Distance, drawn.Distance);
-            return Grid.Raycast(world, 400, frontOnly: PickFronts) is { } hit ? (world.Origin + world.Direction * hit, hit) : null;
+            if (NearestDrawn(ray, frame, accept) is { } drawn) return (world.Origin + world.Direction * drawn.Distance, drawn.Distance);
+            return Grid.Raycast(world, 400, frontOnly: PickFronts, cut: _cut) is { } hit ? (world.Origin + world.Direction * hit, hit) : null;
         }
         if (Cast(pixel) is not { } p || Cast(pixel + new Vector2(3, 0)) is not { } a || Cast(pixel + new Vector2(0, 3)) is not { } b) return null;
         // A neighbour on another surface (across an edge, far behind) says nothing of this one.
@@ -188,6 +191,7 @@ internal sealed partial class StudioSession
             if (element.Properties.Kind == ElementKind.Occluder) continue;   // occluders: wireframes (occlusion layer)
             if (!IsShown(element.Id)) continue;
             bool selected = _selectionSet.Contains(element.Id);
+            if (!selected && CutAway(element.Transform.Position)) continue;
             if (!shown && !selected && !(NifMode && element.Properties.Kind == ElementKind.NativeInteraction)) continue;
             var at = selected && _previews is not null && _previews.TryGetValue(element.Id, out var moved) ? moved : element.Transform;
             // An interior zone shows its icon at the middle of its box, not on its floor.
@@ -404,60 +408,6 @@ internal sealed partial class StudioSession
             changed = true;
         }
         return changed;
-    }
-
-    // How the selected doors open: hinged doors an arc on the floor, sliding doors an arrow,
-    // in the door's local frame (width along X from its meshes).
-    private void BuildDoorOverlay()
-    {
-        if (_selection.Count is 0 or > 32) return;
-        foreach (var item in CachedSelection())
-        {
-            if (item.ElementProperties is not { Kind: ElementKind.Door, Door: { } door } || item.Deleted) continue;
-            var parts = item.Original?.EntityParts ?? (item.Element is { } e ? ElementParts(e) : default);
-            if (parts.IsDefaultOrEmpty) continue;
-            var t = _previews is not null && _previews.TryGetValue(item.Id, out var preview) ? preview : item.Transform;
-            // Local (entity-space) extent of the door meshes.
-            Vector3 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
-            foreach (var part in parts)
-            {
-                if (!_assets.TryGetValue(part.Mesh.Hash, out var mesh)) continue;
-                var b = part.Local.TransformBounds(mesh.Bounds);
-                var a = Coordinates.ViewToGame(b.Min); var z = Coordinates.ViewToGame(b.Max);
-                min = Vector3.Min(min, Vector3.Min(a, z)); max = Vector3.Max(max, Vector3.Max(a, z));
-            }
-            if (!float.IsFinite(min.X)) continue;
-            var color = DoorIconColor(door) with { W = 1 };
-            Vector3 World(Vector3 local) => Coordinates.GameToView(t.Position + Vector3.Transform(local * t.Scale, t.Rotation));
-            void Line(Vector3 a, Vector3 b) => _renderer.OverlayLines.Add(new(World(a), World(b), color));
-            void Arrow(Vector3 from, Vector3 to)
-            {
-                Line(from, to);
-                var d = Vector3.Normalize(to - from); var side = Vector3.Cross(d, Vector3.UnitY).LengthSquared() > .01f ? Vector3.Normalize(Vector3.Cross(d, Vector3.UnitY)) : Vector3.UnitX;
-                Line(to, to - d * .25f + side * .15f); Line(to, to - d * .25f - side * .15f);
-            }
-            void Arc(Vector3 hinge, float radius, float from, float to)
-            {
-                const int steps = 16;
-                for (int i = 0; i < steps; i++)
-                {
-                    float a = from + (to - from) * i / steps, b = from + (to - from) * (i + 1) / steps;
-                    Line(hinge + new Vector3(MathF.Cos(a), MathF.Sin(a), 0) * radius, hinge + new Vector3(MathF.Cos(b), MathF.Sin(b), 0) * radius);
-                }
-            }
-            float width = max.X - min.X, floor = min.Z + .05f, mid = (min.Z + max.Z) / 2;
-            if (door.Decorative) { Line(new(min.X, 0, floor), new(max.X, 0, max.Z)); Line(new(max.X, 0, floor), new(min.X, 0, max.Z)); continue; }
-            switch (door.Opening)
-            {
-                case "SLIDING_HORIZONTALLY": Arrow(new((min.X + max.X) / 2, 0, mid), new(min.X - width * .4f, 0, mid)); break;
-                case "SLIDING_VERTICALLY": Arrow(new((min.X + max.X) / 2, 0, mid), new((min.X + max.X) / 2, 0, max.Z + (max.Z - min.Z) * .4f)); break;
-                case "HINGED_SIDE_ONE": Arc(new(min.X, 0, floor), width, 0, MathF.PI / 2); Line(new(min.X, 0, floor), new(min.X, width, floor)); break;
-                case "HINGED_SIDE_TWO": Arc(new(min.X, 0, floor), width, 0, -MathF.PI / 2); Line(new(min.X, 0, floor), new(min.X, -width, floor)); break;
-                case "GATE":
-                    Arc(new(min.X, 0, floor), width / 2, 0, MathF.PI / 2); Arc(new(max.X, 0, floor), width / 2, MathF.PI, MathF.PI / 2); break;
-                default: Arc(new(min.X, 0, floor), width, -MathF.PI / 2, MathF.PI / 2); break;   // HINGED: both ways
-            }
-        }
     }
 
     // --- Night lighting preview ------------------------------------------------------------------

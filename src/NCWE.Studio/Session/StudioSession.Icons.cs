@@ -36,7 +36,7 @@ internal sealed partial class StudioSession
     public void UpdateIcons(CameraFrame frame, Vector2 viewport)
     {
         _icons.Clear();
-        PollDoorVisuals();
+        PollDoorVisuals(); PollDoorSketches();
         // Collision and occlusion layers: clicks go to wireframes, icons would only hide them.
         if (Layer != EditLayer.Scene) return;
         if (PopulationMode) AddPopulationIcons(frame, viewport);

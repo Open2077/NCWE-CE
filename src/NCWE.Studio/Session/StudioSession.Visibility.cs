@@ -88,9 +88,10 @@ internal sealed partial class StudioSession
     public void RevealAll()
     {
         int count = HiddenIds.Count + Outliner.Folders.Values.Count(f => f.Hidden);
-        if (count == 0 && _isolated is null) { Status = Loc.T("Nothing is hidden."); return; }
+        if (count == 0 && _isolated is null && !Constructing) { Status = Loc.T("Nothing is hidden."); return; }
         if (count != 0) EditVisibility(o => o.Revealed(hidden: true, locked: false), Loc.T("Show everything"));
         if (_isolated is not null) ExitIsolation();
+        ExitConstruction();
         Status = Loc.T("Everything is shown again.");
     }
 

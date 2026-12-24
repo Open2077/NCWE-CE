@@ -259,7 +259,7 @@ internal sealed partial class StudioSession : IDisposable
             var position = Coordinates.ViewToGame(Camera.Eye);
             bool moved = !(Vector3.DistanceSquared(position, _plannedAt) < 36);
             bool authoredChanged = !ReferenceEquals(Document.Project.Changes.Added, _plannedAdded) || !ReferenceEquals(Document.Project.Changes.Elements, _plannedElements) || _doorVisualsVersion != _plannedDoorVisuals
-                || !ReferenceEquals(Document.Project.Changes.Elevators, _plannedElevators);
+                || !ReferenceEquals(Document.Project.Changes.Elevators, _plannedElevators) || _buildWanted;
             // A hold (World ▸ Loading) keeps its sectors wherever the camera goes: only what the
             // project adds is planned again.
             bool held = Hold != LoadingHold.Follow;
@@ -284,7 +284,8 @@ internal sealed partial class StudioSession : IDisposable
                 var added = Document.Project.Changes.Added;
                 // Authored objects remain available even if their source sector is evicted.
                 // Held: meshes keep the order they had from the hold's centre, so none is swapped out as the camera moves.
-                _streamer.SetDesired(desired, held ? HoldCentre : position, added.Values.Select(a => new ScenePlacement(a.Id, a.Name, a.Mesh, a.Transform, null, false, false, null)).Concat(DoorElementMeshes()).Concat(ElevatorMeshes()).ToArray());
+                _streamer.SetDesired(desired, held ? HoldCentre : position, added.Values.Select(a => new ScenePlacement(a.Id, a.Name, a.Mesh, a.Transform, null, false, false, null)).Concat(DoorElementMeshes()).Concat(ElevatorMeshes()).Concat(BuildMeshes()).Concat(PullMeshes()).Concat(RefitMeshes()).ToArray());
+                _buildWanted = false;
                 _plannedAt = position; _plannedAdded = added; _plannedElements = Document.Project.Changes.Elements; _plannedDoorVisuals = _doorVisualsVersion; _plannedElevators = Document.Project.Changes.Elevators;
                 _nextPlan = now + .25;
                 PlanMilliseconds = watch.Elapsed.TotalMilliseconds; FrameProfile.Record("plan", PlanMilliseconds);
@@ -344,7 +345,7 @@ internal sealed partial class StudioSession : IDisposable
                     _meshRevision = _streamer.MeshRevision;
                 }
                 FrameProfile.Record("att.assets", part.Elapsed.TotalMilliseconds); part.Restart();
-                bool bendedChanged = AddBendedAssets() | AddRoadAssets() | AddDoorSurfaceAssets() | AddTerrainAssets() | AddEditedAssets() | AddDressedAssets();
+                bool bendedChanged = AddBendedAssets() | AddRoadAssets() | AddDoorSurfaceAssets() | AddTerrainAssets() | AddEditedAssets() | AddBuildAssets() | AddDressedAssets();
                 FrameProfile.Record("att.bend", part.Elapsed.TotalMilliseconds); part.Restart();
                 // The streamed meshes alone changed, and which ones is known: the renderer is told so.
                 if (_worldDelta && meshesChanged && !wholeTable && !bendedChanged) SetWorldAssetsDelta();
@@ -365,6 +366,8 @@ internal sealed partial class StudioSession : IDisposable
             }
         }
         LineUpPending();
+        UpdateConstruction();
+        UpdateStructure();
         UpdateHold(now);
         AutoPreflight(now);
         UpdateRoadAssets(now);
@@ -372,6 +375,7 @@ internal sealed partial class StudioSession : IDisposable
         UpdateNavigation(now);
         UpdateElevators();
         UpdateMeshEdits();
+        UpdateBuildWall();
         UpdateMaterialDressing();
         EnsurePopulationVisuals();
         UpdatePuppet(now);
@@ -487,7 +491,8 @@ internal sealed partial class StudioSession : IDisposable
 
     private bool PublishInstances()
     {
-        if (!_sceneDirty && _publishedRevision == Document.Revision && _previews is null && !_previewWasActive) return false;
+        if (!_sceneDirty && _publishedRevision == Document.Revision && _previews is null && !_previewWasActive && !_buildMoved) return false;
+        _buildMoved = false;
         _previewWasActive = _previews is not null;
         long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
         bool structural = _sceneDirty || _publishedRevision != Document.Revision;
@@ -564,6 +569,15 @@ internal sealed partial class StudioSession : IDisposable
                 foreach (var id in _publishedHidden) if (!hiddenNow.Contains(id) && SectorOf(id) is { } hash) dirtySectors.Add(hash);
                 _publishedHidden = hiddenNow;
             }
+            // The wall a window is about to open is drawn with its hole instead (StudioSession.Building).
+            string? opening = _buildWall?.Id;
+            if (opening != _publishedOpening)
+            {
+                if (SectorOf(opening) is { } opened) dirtySectors.Add(opened);
+                if (SectorOf(_publishedOpening) is { } closed) dirtySectors.Add(closed);
+                _publishedOpening = opening;
+            }
+            var leftOut = opening is null ? hiddenNow : hiddenNow.Append(opening).ToHashSet(StringComparer.Ordinal);
             if (_publishedPlaceholders != _showPlaceholders) _sectorRender.Clear();
             if (_doorSurfacesBuilt != _doorSurfacesVersion)
             {
@@ -610,7 +624,7 @@ internal sealed partial class StudioSession : IDisposable
             // Sector render data is a pure function of the sector, the edits, the selection and
             // the drawable set (all only read here): build new sectors on every core.
             var built = new SectorRender[toBuild.Count];
-            UiParallel.For(toBuild.Count, i => built[i] = BuildSector(toBuild[i].Sector, edits, hiddenNow, _sectorRender.GetValueOrDefault(toBuild[i].Hash)));
+            UiParallel.For(toBuild.Count, i => built[i] = BuildSector(toBuild[i].Sector, edits, leftOut, _sectorRender.GetValueOrDefault(toBuild[i].Hash)));
             for (int i = 0; i < built.Length; i++) _sectorRender[toBuild[i].Hash] = built[i];
             FrameProfile.Record("pub.build", build.Elapsed.TotalMilliseconds);
             if (toBuild.Count != 0) FrameProfile.Record("pub.n.sectors", toBuild.Count);
@@ -665,15 +679,15 @@ internal sealed partial class StudioSession : IDisposable
                 }
             foreach (var (id, edit) in edits)
             {
-                if (edit.Deleted || _selectionSet.Contains(id) || !IsShown(id) || !Document.ResidentSectors.ContainsKey(edit.Source.Sector.Hash)) continue;
+                if (edit.Deleted || _selectionSet.Contains(id) || id == _buildWall?.Id || PulledAway(id) || !IsShown(id) || !Document.ResidentSectors.ContainsKey(edit.Source.Sector.Hash)) continue;
                 var original = Document.PlacementOf(id);
                 if (original is not null && !original.OccluderNode && (original.Marker is null || !original.EntityParts.IsDefaultOrEmpty)) AddInstance(rest, id, original.Mesh, edit.Transform ?? original.Transform, false, original.InstanceOffsets, original.EntityParts);
             }
             foreach (var added in Document.Project.Changes.Added.Values)
-                if (!_selectionSet.Contains(added.Id) && IsShown(added.Id)) AddInstance(rest, added.Id, added.Mesh, added.Transform, false);
+                if (!_selectionSet.Contains(added.Id) && added.Id != _buildWall?.Id && !PulledAway(added.Id) && IsShown(added.Id)) AddInstance(rest, added.Id, added.Mesh, added.Transform, false);
             // Project doors: the meshes of their template appearance.
             foreach (var element in Document.Project.Changes.Elements.Values)
-                if (element.Properties.Kind is ElementKind.Door or ElementKind.Entity or ElementKind.NpcSpawner && !_selectionSet.Contains(element.Id) && IsShown(element.Id) && ElementParts(element) is { IsDefaultOrEmpty: false } doorParts)
+                if (element.Properties.Kind is ElementKind.Door or ElementKind.Entity or ElementKind.NpcSpawner && !_selectionSet.Contains(element.Id) && !PulledAway(element.Id) && IsShown(element.Id) && ElementParts(element) is { IsDefaultOrEmpty: false } doorParts)
                     AddInstance(rest, element.Id, null, element.Transform, false, parts: doorParts);
             _restGroup = new RenderGroup(rest.ToArray());
             _restSet = new([_restGroup]);
@@ -681,11 +695,12 @@ internal sealed partial class StudioSession : IDisposable
         sets.Add(_restSet!);
         var dynamic = new List<RenderPlacement>();
         foreach (var selected in CachedSelection())
-            if (!selected.Deleted && IsShown(selected.Id) && selected.Original?.OccluderNode != true && (selected.Original is null ? selected.Element is null || ElementParts(selected.Element) is { IsDefaultOrEmpty: false } : selected.Original.Marker is null || !selected.Original.EntityParts.IsDefaultOrEmpty))
+            if (!selected.Deleted && selected.Id != _buildWall?.Id && !PulledAway(selected.Id) && IsShown(selected.Id) && selected.Original?.OccluderNode != true && (selected.Original is null ? selected.Element is null || ElementParts(selected.Element) is { IsDefaultOrEmpty: false } : selected.Original.Marker is null || !selected.Original.EntityParts.IsDefaultOrEmpty))
                 AddInstance(dynamic, selected.Id, selected.Mesh, _previews is not null && _previews.TryGetValue(selected.Id, out var preview) ? preview : selected.Transform, selected.Id != MeshEditId,
                     selected.Original?.InstanceOffsets ?? default, selected.Original?.EntityParts ?? (selected.Element is { } chosen ? ElementParts(chosen) : default));
         AddRoadInstances(dynamic);
         AddElevatorInstances(dynamic);
+        AddBuildInstances(dynamic);
         sets.Add(new([new RenderGroup(dynamic.ToArray())]));
         if (probeRedrawn != 0) FrameProfile.Record("pub.n.redrawn", probeRedrawn);
         if (probeGroups != 0) FrameProfile.Record("pub.n.groups", probeGroups);
@@ -696,7 +711,7 @@ internal sealed partial class StudioSession : IDisposable
         FrameProfile.Record("pub.groups", prepare.Elapsed.TotalMilliseconds);
         FrameProfile.Record("pub.mb", (GC.GetAllocatedBytesForCurrentThread() - allocatedBefore) / 1048576.0);
         _publishSpare = _published; _published = sets;
-        if (structural) _gridDirty = true;
+        if (structural) { _gridDirty = true; if (_gridAtOnce) { _gridAtOnce = false; _gridBuilt = double.NegativeInfinity; } }
         _sceneDirty = false; _publishedRevision = Document.Revision;
         if (structural) { SceneRevision++; SceneChanged?.Invoke(); }
         return true;
@@ -1070,7 +1085,7 @@ internal sealed partial class StudioSession : IDisposable
 
     public void CommitPreview()
     {
-        if (_previews is { Count: > 0 } previews) Apply(() => Document.TransformMany(previews));
+        if (_previews is { Count: > 0 } previews) Apply(() => CommitTransforms(previews));
         _previews = null; _sceneDirty = true;
     }
 
@@ -1080,19 +1095,21 @@ internal sealed partial class StudioSession : IDisposable
     {
         if (SelectedId is null) return;
         _previews = null;
-        try { var all = Propagate(transform.Validated()); Apply(() => Document.TransformMany(all)); }
+        try { var all = Propagate(transform.Validated()); Apply(() => CommitTransforms(all)); }
         catch (InvalidDataException ex) { Error = ex.Message; }
     }
 
     public void DeleteSelected()
     {
         if (SelectedElevator is not null) { DeleteSelectedElevator(); return; }
+        if (Picked is not null) { DeleteStructure(); return; }
         var targets = EditableSelection(Loc.T("removed")).Select(o => o.Id).ToArray();
         if (targets.Length != 0 && Apply(() => Document.DeleteMany(targets))) Select(null, recordHistory: false);
     }
 
     public void DuplicateSelected()
     {
+        if (Picked is { Kind: StructureKind.Room }) { DuplicateStructure(); return; }
         // Ctrl+D repeats the last copy's offset when it can.
         if (DuplicateRepeat.Handle(this)) return;
         if (SelectedElevator is not null) { DuplicateSelectedElevator(); return; }
@@ -1140,7 +1157,7 @@ internal sealed partial class StudioSession : IDisposable
     }
 
     // lineUp: beside another object, it is turned and slid so their edges meet (StudioSession.Placing).
-    public void AddMesh(ArchiveResource resource, Vector3 gamePosition, bool lineUp = false)
+    public void AddMesh(ArchiveResource resource, Vector3 gamePosition, bool lineUp = false, string look = "default")
     {
         var transform = PlacementTransform.Identity with { Position = gamePosition };
         string? beside = null; bool later = false;
@@ -1152,7 +1169,7 @@ internal sealed partial class StudioSession : IDisposable
         }
         string? id = null;
         // Custom meshes are named after their library entry, game ones after their file.
-        if (Apply(() => id = Document.Add(new(resource.Hash, resource.Path), transform, CustomMeshes.ByHash(resource.Hash)?.Name)))
+        if (Apply(() => id = Document.Add(Worn(resource.Hash, resource.Path, look), transform, CustomMeshes.ByHash(resource.Hash)?.Name)))
         {
             Select(id, recordHistory: false); _nextPlan = 0;
             Status = beside is { Length: > 0 } ? Loc.F("Added {0}, lined up with {1} (hold Alt to place freely).", Path.GetFileName(resource.Path), beside)
@@ -1271,7 +1288,9 @@ internal sealed partial class StudioSession : IDisposable
             if (through && LightGradient.IsMesh(item.MeshHash)) return null;
             if (!_assets.TryGetValue(item.MeshHash, out var mesh) || mesh.SourceHash != item.MeshFingerprint) return null;
             exact++;
-            return ScenePicking.Intersect(ray, mesh, item.RelativeModel, item.LodMask, fronts);
+            var stub = _cut?.Stub(item.Id, item.Bounds);
+            return _cut is { } storey ? storey.Through(ray, frame.Origin, r => ScenePicking.Intersect(r, mesh, item.RelativeModel, item.LodMask, fronts && stub is null), stub)
+                : ScenePicking.Intersect(ray, mesh, item.RelativeModel, item.LodMask, fronts);
         });
         FrameProfile.Record("pick.exact", watch.Elapsed.TotalMilliseconds); FrameProfile.Record("pick.tests", exact);
         // What the draw distance cuts away is not under the pointer either.
@@ -1288,7 +1307,7 @@ internal sealed partial class StudioSession : IDisposable
             var world = new Ray3(ray.Origin + frame.Origin, ray.Direction);
             // Not onto what the draw distance hides.
             float reach = _renderer.DrawDistance > 0 ? MathF.Min(400, _renderer.DrawDistance) : 400;
-            if (Grid.Raycast(world, reach, frontOnly: PickFronts) is { } hit) return Coordinates.ViewToGame(world.Origin + world.Direction * hit);
+            if (Grid.Raycast(world, reach, frontOnly: PickFronts, cut: _cut) is { } hit) return Coordinates.ViewToGame(world.Origin + world.Direction * hit);
         }
         return Coordinates.ViewToGame(Camera.Eye + Camera.Forward * 8);
     }

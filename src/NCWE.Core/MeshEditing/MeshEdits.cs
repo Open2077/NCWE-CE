@@ -29,6 +29,8 @@ public static class MeshEdits
                     if (!Finite(cut.Center) || !Finite(cut.HalfSize) || !float.IsFinite(cut.Rotation.X + cut.Rotation.Y + cut.Rotation.Z + cut.Rotation.W)
                         || cut.HalfSize.X <= 0 || cut.HalfSize.Y <= 0 || cut.HalfSize.Z <= 0 || cut.HalfSize.Length() > 10_000)
                         throw new InvalidDataException("An opening needs a finite box with a size.");
+                    if (cut.Link is { } link && (string.IsNullOrEmpty(link.Piece) || !Finite(link.Center) || !Finite(link.HalfSize) || !float.IsFinite(link.Rotation.LengthSquared()) || link.Rotation.LengthSquared() < 1e-6f))
+                        throw new InvalidDataException("An opening's link needs its piece and a finite box.");
                     break;
                 case TransformVerticesOp t:
                     indices += Count(t.Vertices);
@@ -94,9 +96,13 @@ public static class MeshEdits
     // A short digest of the operations (names the cooked mesh; the same edit cooks to the same file).
     public static string Signature(MeshEditDefinition edit)
     {
-        var json = JsonSerializer.SerializeToUtf8Bytes(edit.Ops.IsDefault ? [] : edit.Ops, ProjectStorage.JsonOptions);
+        var json = JsonSerializer.SerializeToUtf8Bytes(Geometry(edit), ProjectStorage.JsonOptions);
         return Convert.ToHexString(SHA256.HashData(json))[..16].ToLowerInvariant();
     }
+
+    // The operations without what does not change the mesh (whose window an opening is).
+    private static System.Collections.Immutable.ImmutableArray<MeshEditOp> Geometry(MeshEditDefinition edit) =>
+        edit.Ops.IsDefault ? [] : [.. edit.Ops.Select(op => op is CutBoxOp { Link: not null } cut ? cut with { Link = null } : op)];
 
     // Where an edited mesh goes in a mod: ncwe\meshedit\<project>\<mesh name>_<signature>.mesh.
     public static string ExportPath(Guid project, MeshEditDefinition edit, string sourcePath)

@@ -645,9 +645,9 @@ public sealed partial class D3DRenderer
     }
 
     // --- Shaders -----------------------------------------------------------------------------------------
-    private const string MaterialShader = """
+    private const string MaterialShader = LowerFunction + """
     cbuffer Frame : register(b0) { row_major float4x4 VP; float4 Eye; float4 Origin; };
-    cbuffer Lighting : register(b1) { row_major float4x4 InverseVP; float4 EyeFog; float4 Sun; float4 Horizon; float4 Zenith; float4 Ground; float4 LightInfo; };
+    cbuffer Lighting : register(b1) { row_major float4x4 InverseVP; float4 EyeFog; float4 Sun; float4 Horizon; float4 Zenith; float4 Ground; float4 LightInfo; float4 StoreyCut; };
     cbuffer Part : register(b2) { float4 PartColor; };
     struct Layer { float4 color; float4 tile; float4 rough; float4 metal; uint4 flags; };
     // Aux: multilayered, the global normal's UV scale and bias; others, the screen (atlas columns,
@@ -750,6 +750,7 @@ public sealed partial class D3DRenderer
     MOut VS(VSIn v) {
       Instance i = Instances[v.slot];
       float3 world = v.position.x*i.r0.xyz + v.position.y*i.r1.xyz + v.position.z*i.r2.xyz + (i.t.xyz - Origin.xyz);
+      world = Lower(world, i.r1, i.r2, Origin.y);
       if (i.r0.w > .5) { float3 d=world-Eye.xyz; float dist=max(length(d),1e-3); world+=d/dist*(.35+dist*.004); }
       MOut o; o.position=mul(float4(world,1),VP); o.world=world; o.uv=v.uv;
       o.normal = v.normal.x*i.n0.xyz + v.normal.y*i.n1.xyz + v.normal.z*i.n2.xyz;

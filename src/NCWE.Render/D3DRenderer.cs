@@ -90,7 +90,7 @@ public sealed partial class D3DRenderer : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     private struct Constants { public Matrix4x4 Model, ViewProjection, Normal; public Vector4 Color; }
     [StructLayout(LayoutKind.Sequential)]
-    private struct Lighting { public Matrix4x4 InverseViewProjection; public Vector4 EyeFog, Sun, Horizon, Zenith, Ground, LightInfo; }
+    private struct Lighting { public Matrix4x4 InverseViewProjection; public Vector4 EyeFog, Sun, Horizon, Zenith, Ground, LightInfo, StoreyCut; }
 
     public D3DRenderer(nint window, int width, int height) : this(window, width, height, 1) { }
     // NCWE_MSAA overrides the antialiasing samples (1: none), to tell a multisampling problem from another.
@@ -316,7 +316,9 @@ public sealed partial class D3DRenderer : IDisposable
             Horizon = SkyHorizon(new(.62f, .66f, .72f, 1)), Zenith = SkyZenith(new(.20f, .31f, .47f, 1)), Ground = SkyGround(new(.20f, .19f, .19f, 1)),
             // z: the draw distance (0: none), which the pixel stages cut at (ClipFarFunction).
             LightInfo = new(_previewCount, LightsOnly && _worldInstances is not null ? 1 : 0, Math.Max(0, DrawDistance),
-                ChannelDebug ? -(float)Math.Max(ChannelVolumeCount, 1) : ChannelVolumeCount)
+                ChannelDebug ? -(float)Math.Max(ChannelVolumeCount, 1) : ChannelVolumeCount),
+            // The construction view: the middle (x, z) and radius of what is cut, and the height it is cut at.
+            StoreyCut = Cut is { } cut ? new(cut.Focus.X - frame.Origin.X, cut.Focus.Z - frame.Origin.Z, cut.Radius, cut.Top + .02f - frame.Origin.Y) : default
         };
         // Night preview: a dark sky, so placed lights read as they do after dusk.
         if (lighting.LightInfo.Y > .5f) { lighting.Horizon = new(.035f, .04f, .06f, 1); lighting.Zenith = new(.01f, .013f, .025f, 1); lighting.Ground = new(.02f, .02f, .025f, 1); }
@@ -398,6 +400,8 @@ public sealed partial class D3DRenderer : IDisposable
     internal const string ClipFarFunction = """
     float ClipGone(float reach) { return LightInfo.z > 0 ? smoothstep(LightInfo.z*.6, LightInfo.z*.93, reach) : 0; }
     void ClipFar(float3 worldPosition) {
+      // Over the storey of the construction view.
+      if (StoreyCut.z > 0 && worldPosition.y > StoreyCut.w) { float2 off = worldPosition.xz - StoreyCut.xy; clip(dot(off, off) - StoreyCut.z*StoreyCut.z); }
       if (LightInfo.z <= 0) return;
       float3 away = worldPosition - EyeFog.xyz; float reach = length(away);
       float gone = smoothstep(LightInfo.z*.88, LightInfo.z, reach);
@@ -411,7 +415,7 @@ public sealed partial class D3DRenderer : IDisposable
     // Shared pixel stage: Lambert sun + hemisphere ambient, optional per-instance tint
     // and exponential distance fog towards the horizon color. View space is Y up.
     private const string ShadeFunction = """
-    cbuffer Lighting : register(b1) { row_major float4x4 InverseVP; float4 EyeFog; float4 Sun; float4 Horizon; float4 Zenith; float4 Ground; float4 LightInfo; };
+    cbuffer Lighting : register(b1) { row_major float4x4 InverseVP; float4 EyeFog; float4 Sun; float4 Horizon; float4 Zenith; float4 Ground; float4 LightInfo; float4 StoreyCut; };
     struct PreviewLight { float3 position; float radius; float3 color; float spot; float3 direction; float cosOuter; float cosInner; float3 pad; };
     StructuredBuffer<PreviewLight> PreviewLights : register(t3);
     // Light channels (Lights/LightChannels.cs): the volumes near the camera, LightInfo.w of them.

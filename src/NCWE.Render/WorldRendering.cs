@@ -82,6 +82,7 @@ public sealed partial class D3DRenderer
         public bool Detailed;  // within MaterialRange this frame (game materials)
         public float Distance; // eye to bounds this frame (when Detailed)
         public int Slot;       // index in the GPU instance buffer
+        public float? Stub;    // the height the construction view lowers it to
         // A transform that mirrors (negative scale on one axis) winds the triangles the other way.
         public bool Mirrored { get; } = source.Transform.GetDeterminant() < 0;
         // The batch this instance went to last, and for which LOD and mode (bit 0 material
@@ -90,7 +91,8 @@ public sealed partial class D3DRenderer
         public uint BatchLod;
         public int BatchMode = -1;
     }
-    // 128 bytes, matching the HLSL Instance struct. Row0.w = 1 marks ground (terrain).
+    // 128 bytes, matching the HLSL Instance struct. Row0.w = 1 marks ground (terrain); Row2.w = 1 a
+    // wall the construction view lowers to the height Row1.w (LowerFunction).
     [StructLayout(LayoutKind.Sequential)]
     private struct InstanceGpu { public Vector4 Row0, Row1, Row2, Translation, N0, N1, N2, Color; }
     private const int InstanceStride = 128;
@@ -105,7 +107,8 @@ public sealed partial class D3DRenderer
         // One constant buffer per part color, found once (see PartColorBuffer).
         public ID3D11Buffer?[]? ColorBuffers;
         // Ground: its instances are drawn pushed away from the camera (marked in the stencil).
-        public bool Detailed, Mirrored, Ground;
+        // Stub: lowered walls, drawn from both sides (a kit's wall often has a face on one only).
+        public bool Detailed, Mirrored, Ground, Stub;
         public string? Appearance;
         public float Distance;
         public ulong Mesh;
@@ -119,7 +122,7 @@ public sealed partial class D3DRenderer
     private ID3D11VertexShader _instanceVs = null!;
     private ID3D11InputLayout _instanceLayout = null!;
     private ID3D11Buffer _instanceFrame = null!;
-    private readonly Dictionary<(ulong Hash, uint Lod, int Appearance, bool Detailed, bool Mirrored, bool Ground), Batch> _batches = [];
+    private readonly Dictionary<(ulong Hash, uint Lod, int Appearance, bool Detailed, bool Mirrored, bool Ground, bool Stub), Batch> _batches = [];
     private readonly List<Batch> _activeBatches = [];
     private IReadOnlyList<PreparedPlacement>? _worldInstances;
     private readonly List<DrawnPlacement> _drawnPlacements = [];
@@ -165,6 +168,8 @@ public sealed partial class D3DRenderer
     // boxes; the pixel stages cut what reaches beyond the limit and thin out what nears it
     // (ClipFarFunction; the Lighting constants carry the distance).
     public float DrawDistance { get; set; }
+    // The construction view: what it leaves out is culled, the rest is cut at its height (ClipFar); null: off.
+    public ConstructionCut? Cut { get; set; }
     public int VisiblePlacements { get; private set; }
     public int CulledPlacements { get; private set; }
     public int UnbatchedDrawCalls { get; private set; }
@@ -352,7 +357,7 @@ public sealed partial class D3DRenderer
     private CameraFrame _cullFrame;
     private int _cullGeneration;
     private long _cullWorldVersion, _worldVersion;
-    private (int Height, bool Culling, bool Lod, bool Proxies, bool Materials, float Range, SceneShading Shading, float Far, bool EditProxies) _cullOptions;
+    private (int Height, bool Culling, bool Lod, bool Proxies, bool Materials, float Range, SceneShading Shading, float Far, bool EditProxies, ConstructionCut? Cut) _cullOptions;
     private int _cullCulled, _cullUnbatched;
     private readonly List<(ulong Mesh, float Distance)> _cullWanted = [];
 
@@ -542,7 +547,7 @@ public sealed partial class D3DRenderer
         if (start < 0) { start = _slotTop; _slotTop += count; }
         if (_slotTop > _slots.Length) Array.Resize(ref _slots, Math.Max(_slotTop, Math.Max(4096, _slots.Length * 2)));
         group.SlotStart = start;
-        for (int i = 0; i < count; i++) { group.Items[i].Slot = start + i; _slots[start + i] = InstanceRecord(group.Items[i]); }
+        for (int i = 0; i < count; i++) { group.Items[i].Slot = start + i; group.Items[i].Stub = StubOf(group.Items[i]); _slots[start + i] = InstanceRecord(group.Items[i]); }
         _dirtySlots.Add((start, count));
     }
 
@@ -584,6 +589,24 @@ public sealed partial class D3DRenderer
         _dirtySlots.Clear(); _allSlotsDirty = true;
     }
 
+    // The walls the construction view lowers: their instances carry the height they end at, which the
+    // vertex stages press everything over it down to. Only written when the set of walls changes.
+    private IReadOnlyList<ConstructionCut.Wall>? _stubsOf;
+    private void RefreshStubs()
+    {
+        if (ReferenceEquals(_stubsOf, Cut?.Hidden)) return;
+        _stubsOf = Cut?.Hidden;
+        foreach (var group in _worldGroups)
+            foreach (var item in group.Items)
+            {
+                var stub = StubOf(item);
+                if (stub == item.Stub) continue;
+                item.Stub = stub;
+                if (group.SlotStart >= 0) { _slots[item.Slot] = InstanceRecord(item); _dirtySlots.Add((item.Slot, 1)); }
+            }
+    }
+    private float? StubOf(PreparedPlacement item) => Cut is { Hidden.Count: > 0 } cut && !item.Source.Ground ? cut.Stub(item.Source.Id, item.Bounds) : null;
+
     private InstanceGpu InstanceRecord(PreparedPlacement instance)
     {
         var s = instance.Source; var m = s.Transform; var n = instance.Normal;
@@ -597,7 +620,7 @@ public sealed partial class D3DRenderer
             };
         return new()
         {
-            Row0 = new(m.M11, m.M12, m.M13, s.Ground ? 1 : 0), Row1 = new(m.M21, m.M22, m.M23, 0), Row2 = new(m.M31, m.M32, m.M33, 0),
+            Row0 = new(m.M11, m.M12, m.M13, s.Ground ? 1 : 0), Row1 = new(m.M21, m.M22, m.M23, instance.Stub ?? 0), Row2 = new(m.M31, m.M32, m.M33, instance.Stub is null ? 0 : 1),
             Translation = new(m.M41, m.M42, m.M43, 1),
             N0 = new(n.M11, n.M12, n.M13, 0), N1 = new(n.M21, n.M22, n.M23, 0), N2 = new(n.M31, n.M32, n.M33, 0), Color = color
         };
@@ -693,11 +716,12 @@ public sealed partial class D3DRenderer
         DrawCalls = 0; DrawnTriangles = 0; VisiblePlacements = CulledPlacements = UnbatchedDrawCalls = InstanceUploads = 0;
         RenderedWorldCamera = frame; _frameNumber++;
         RefreshInstanceColors();
+        RefreshStubs();
         FlushInstanceSlots();
         Matrix4x4.Invert(frame.View, out var inverseView);
         var eyeRelative = inverseView.Translation;
         bool materials = GameMaterials;
-        var options = (SceneHeight, FrustumCulling, AutomaticWorldLod, ShowDistantProxies, materials, MaterialRange, Shading, DrawDistance, EditDistantProxies);
+        var options = (SceneHeight, FrustumCulling, AutomaticWorldLod, ShowDistantProxies, materials, MaterialRange, Shading, DrawDistance, EditDistantProxies, Cut);
         if (_cullValid && frame == _cullFrame && _cullGeneration == _groupGeneration && _cullWorldVersion == _worldVersion && options == _cullOptions)
         {
             // Nothing moved: last frame's batches are drawn again. Surfaces still missing are
@@ -725,7 +749,7 @@ public sealed partial class D3DRenderer
         bool material = Shading == SceneShading.Material;
         var context = new CullContext(new ViewFrustum(frame.ViewProjection), frame, eyeRelative + frame.Origin, SceneHeight,
             FrustumCulling, AutomaticWorldLod, ShowDistantProxies, materials ? MaterialRange * MaterialRange : 0, material ? 1 : 0,
-            DrawDistance > 0 ? DrawDistance * DrawDistance : float.PositiveInfinity, EditDistantProxies);
+            DrawDistance > 0 ? DrawDistance * DrawDistance : float.PositiveInfinity, EditDistantProxies, Cut);
         // Parallel pass: per instance, choose the LOD to draw (0 = culled).
         var chunks = _cullChunks; var groups = _worldGroups;
         var culled = new int[chunks.Length];
@@ -753,13 +777,13 @@ public sealed partial class D3DRenderer
                 if (batch is null)
                 {
                     var instance = entry.Instance;
-                    var key = (instance.Source.MeshHash, lod, material ? instance.Appearance : -1, entry.Detailed, instance.Mirrored, instance.Source.Ground);
+                    var key = (instance.Source.MeshHash, lod, material ? instance.Appearance : -1, entry.Detailed, instance.Mirrored, instance.Source.Ground, instance.Stub is not null);
                     if (!_batches.TryGetValue(key, out batch))
                     {
-                        _batches.Add(key, batch = new() { Detailed = entry.Detailed, Mirrored = instance.Mirrored, Ground = instance.Source.Ground, Mesh = key.MeshHash, Appearance = instance.Source.Appearance });
+                        _batches.Add(key, batch = new() { Detailed = entry.Detailed, Mirrored = instance.Mirrored, Ground = instance.Source.Ground, Stub = instance.Stub is not null, Mesh = key.MeshHash, Appearance = instance.Source.Appearance });
                         batch.Colors = key.Item3 >= 0 && _appearances.TryGetValue(key.MeshHash, out var table) ? table.Colors[key.Item3] : null;
                     }
-                    instance.Batch = batch; instance.BatchLod = lod; instance.BatchMode = context.Mode | (entry.Detailed ? 2 : 0);
+                    instance.Batch = batch; instance.BatchLod = lod; instance.BatchMode = context.Mode | (entry.Detailed ? 2 : 0) | (instance.Stub is null ? 0 : 4);
                 }
                 if (batch.Count == 0)
                 {
@@ -787,7 +811,7 @@ public sealed partial class D3DRenderer
     // Mode: 1 when batches split by material appearance (Material shading).
     // Far2: the square of the draw distance (infinite without one).
     private readonly record struct CullContext(ViewFrustum Frustum, CameraFrame Frame, Vector3 Eye, int Height,
-        bool Culling, bool AutomaticLod, bool DistantProxies, float DetailRange2, int Mode, float Far2, bool EditProxies);
+        bool Culling, bool AutomaticLod, bool DistantProxies, float DetailRange2, int Mode, float Far2, bool EditProxies, ConstructionCut? Cut);
 
     // Square of the distance from a point to a box (0 inside it).
     private static float DistanceSquared(Vector3 point, in InstanceBounds box) => Vector3.Max(Vector3.Abs(point - box.Center) - box.Extents, Vector3.Zero).LengthSquared();
@@ -837,6 +861,7 @@ public sealed partial class D3DRenderer
                 }
                 if (c.Culling && !c.Frustum.Intersects(instance.Bounds, c.Frame.Origin)) { culled++; continue; }
                 if (DistanceSquared(c.Eye, instance.Bounds) > c.Far2) { culled++; continue; }
+                if (c.Cut is { } cut && !source.Selected && !source.Ground && instance.Stub is null && cut.Hides(instance.Bounds) && !cut.Keeps(source.Id)) { culled++; continue; }
                 uint lod = c.AutomaticLod ? MeshLodPolicy.Choose(masks!, instance.Bounds.ProjectedDiameter(c.Frame, c.Height), source.Selected, instance.Lod) : masks![0];
                 instance.Lod = lod; instance.DrawLod = lod; any = true;
                 if (c.DetailRange2 > 0)
@@ -849,7 +874,7 @@ public sealed partial class D3DRenderer
                 else instance.Detailed = false;
                 // The batch from the instance's cache when it still fits; otherwise the sequential
                 // pass looks it up (the batch table is not shared with the workers).
-                int mode = c.Mode | (instance.Detailed ? 2 : 0);
+                int mode = c.Mode | (instance.Detailed ? 2 : 0) | (instance.Stub is null ? 0 : 4);
                 var batch = instance.Batch is { } cached && instance.BatchLod == lod && instance.BatchMode == mode ? cached : null;
                 visible.Add(new(instance, batch, instance.Slot, lod, instance.Detailed, instance.Distance));
             }
@@ -978,7 +1003,7 @@ public sealed partial class D3DRenderer
                 if (shadowOnly is not null && SceneHides(shadowOnly, part)) continue;
                 if (sides)
                 {
-                    var wanted = !part.OneSided ? _rasterizer : batch.Mirrored ? _cullMirrored : _cullBack;
+                    var wanted = !part.OneSided || batch.Stub ? _rasterizer : batch.Mirrored ? _cullMirrored : _cullBack;
                     if (wanted != raster) { Context.RSSetState(wanted); raster = wanted; }
                 }
                 var color = batch.Colors is { } colors && part.Index < colors.Length ? colors[part.Index] : default;
@@ -1124,7 +1149,12 @@ public sealed partial class D3DRenderer
             new("ISLOT", 0, Format.R32_UInt, 0, 1, InputClassification.PerInstanceData, 1)], code.Span);
         _instanceFrame = Device.CreateBuffer((uint)Marshal.SizeOf<InstanceFrame>(), BindFlags.ConstantBuffer);
     }
-    private const string InstanceShader = """
+    // A lowered wall: what is over its height is pressed down to it, which also closes its top.
+    private const string LowerFunction = """
+    float3 Lower(float3 world, float4 r1, float4 r2, float originY) { if (r2.w > .5) world.y = min(world.y, r1.w - originY); return world; }
+
+    """;
+    private const string InstanceShader = LowerFunction + """
     cbuffer Frame : register(b0) { row_major float4x4 VP; float4 Eye; float4 Origin; };
     cbuffer Part : register(b2) { float4 PartColor; };
     struct Instance { float4 r0, r1, r2, t, n0, n1, n2, color; };
@@ -1136,6 +1166,7 @@ public sealed partial class D3DRenderer
       // Camera-relative: subtract the origin from the absolute translation first (no
       // precision loss at city coordinates), then add the rotated/scaled vertex.
       float3 world = v.position.x*i.r0.xyz + v.position.y*i.r1.xyz + v.position.z*i.r2.xyz + (i.t.xyz - Origin.xyz);
+      world = Lower(world, i.r1, i.r2, Origin.y);
       // Ground: push away along the view ray (same pixel, larger depth) so roads, decals
       // and props lying on the coarse display terrain win the depth test, as in the game.
       if (i.r0.w > .5) { float3 d=world-Eye.xyz; float dist=max(length(d),1e-3); world+=d/dist*(.35+dist*.004); }

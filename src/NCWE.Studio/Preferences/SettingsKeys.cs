@@ -863,7 +863,7 @@ public static partial class RenderMenu
 			"Road" => L.T("Road"), "Element" => L.T("Element"), "Traffic" => L.T("Traffic"), "Elevator" => L.T("Lift"), "Terrain" => L.T("Terrain"),
 			"Focus" => L.T("Frame"), "Delete" => L.T("Del"), "Drop" => L.T("Drop"), "Hide" => L.T("Hide"), "Lock" => L.T("Lock"),
 			"Deselect" => L.T("Deselect"), "Finish" => L.T("Finish"), "Radial" => L.T("Radial"), "MeshEdit" => L.T("Mesh"), "ToggleWalk" => L.T("Fly/walk"),
-			"Note" => L.T("Note"), "MoveToFolder" => L.T("Folder"), "Isolate" => L.T("Isolate"),
+			"Note" => L.T("Note"), "MoveToFolder" => L.T("Folder"), "Isolate" => L.T("Isolate"), "Construction" => L.T("Build"), "PullWall" => L.T("Pull"),
 			_ => null,
 		};
 

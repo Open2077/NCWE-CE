@@ -134,7 +134,7 @@ internal sealed partial class Automation : IDisposable
                 else if (Str(c, "open") is { } title) opened = await _window.OpenMenuAsync(title, Str(c, "sub"));
                 return new { ok = opened, menus = _window.MenuTree(), windows = c.TryGetProperty("windows", out var list) && list.GetBoolean() ? ProcessWindows() : null };
             }
-            case "add-category": _window.ShowAddCategory(c.GetProperty("name").GetString()!); break;
+            case "add-category": if (Str(c, "kit") is { } kit) _window.ShowBuildCatalog(kit); else _window.ShowAddCategory(c.GetProperty("name").GetString()!); break;
             case "shortcuts": _ = _window.ShowShortcutsForAutomation(Str(c, "section"), Str(c, "search")); break;
             // File > Import as the menu does it, its report shown: the dialog stays open (capture it, then "dialog-close").
             case "import-dialog": _ = _window.ImportWorld(c.GetProperty("path").GetString()!); break;
@@ -262,6 +262,58 @@ internal sealed partial class Automation : IDisposable
                 // lineUp: as a click of the Place tool does it (Edit ▸ Preferences), beside what is drawn there.
                 s.AddMesh(resource, new(p[0].GetSingle(), p[1].GetSingle(), p[2].GetSingle()), c.TryGetProperty("lineUp", out var lineUp) && lineUp.GetBoolean());
                 return new { ok = s.Error.Length == 0, id = s.SelectedId, error = s.Error, status = s.Status };
+            }
+            case "build":
+            {
+                // Windows and doors on the cursor (StudioSession.Building): arm a mesh, or a door template with entity;
+                // then hover x, y; wheel notches; press R, T, Z or C; click. Answers where the piece would go.
+                if (c.TryGetProperty("arm", out var armed))
+                {
+                    var path = armed.GetString()!; bool entity = c.TryGetProperty("entity", out var isEntity) && isEntity.GetBoolean();
+                    var chosen = s.Index?.Find(WolvenKit.Common.FNV1A.FNV1A64HashAlgorithm.HashString(path)) ?? throw new FileNotFoundException(path);
+                    _window.PlaceFromLibrary(chosen, entity, Str(c, "look") ?? "default", false);
+                }
+                if (c.TryGetProperty("fit", out var fit)) _window.SetFitWalls(fit.GetBoolean());
+                if (c.TryGetProperty("preview", out var preview)) _window.SetPlacePreview(preview.GetBoolean());
+                if (c.TryGetProperty("shape", out _) || c.TryGetProperty("height", out _) || c.TryGetProperty("length", out _) || c.TryGetProperty("surfaces", out _))
+                    s.SetDraw(c.TryGetProperty("shape", out var shape) ? Enum.Parse<DrawShape>(shape.GetString()!, true) : null, c.TryGetProperty("height", out _) ? F("height") : null, c.TryGetProperty("length", out _) ? Int(c, "length", 0) : null, c.TryGetProperty("surfaces", out _) ? Int(c, "surfaces", 0) : null);
+                if (c.TryGetProperty("floor_look", out _) || c.TryGetProperty("ceiling_look", out _)) s.SetDraw(floor: c.TryGetProperty("floor_look", out var under) ? under.GetString() : null, ceiling: c.TryGetProperty("ceiling_look", out var over) ? over.GetString() : null);
+                if (c.TryGetProperty("floor", out var floorAt)) { s.SetFloorArmed(true); s.UpdateFloorHover(new(floorAt[0].GetSingle(), floorAt[1].GetSingle()), v.ViewportPixels); await Task.Delay(300); if (!c.TryGetProperty("hold", out _)) s.ClickFloor(new(floorAt[0].GetSingle(), floorAt[1].GetSingle()), v.ViewportPixels); }
+                if (c.TryGetProperty("press", out var key)) { switch (key.GetString()) { case "R": s.FlipBuild(); break; case "Z": s.TurnBuild(45); break; case "C": s.TurnBuild(-45); break; case "F": s.NextDrawSurfaces(); break; case "Esc": s.StepBackChain(); break; case "Enter": s.FinishChain(); break; default: s.NextBuildKind(); break; } v.HoverNow(); }
+                if (c.TryGetProperty("x", out _)) v.SimulatePointer(new(F("x"), F("y")));
+                if (c.TryGetProperty("leave", out _)) v.SimulatePointer(null);
+                if (c.TryGetProperty("notches", out _)) { s.BuildWheel(F("notches"), c.TryGetProperty("fine", out var fine) && fine.GetBoolean()); v.HoverNow(); }
+                await Task.Delay(Int(c, "wait_ms", 400));
+                // Draws with a kit's wall: from a pixel to another; hold: the button stays down.
+                IReadOnlyList<string>? drawn = null;
+                if (c.TryGetProperty("draw", out var draws))
+                {
+                    s.BeginDraw(new(draws[0].GetSingle(), draws[1].GetSingle()), v.ViewportPixels); s.UpdateDraw(new(draws[2].GetSingle(), draws[3].GetSingle()), v.ViewportPixels);
+                    await Task.Delay(Int(c, "wait_ms", 400));
+                    if (!c.TryGetProperty("hold", out _)) drawn = s.EndDraw();
+                }
+                if (c.TryGetProperty("release", out _)) drawn = s.EndDraw();
+                string? made = null; bool free = c.TryGetProperty("free", out var isFree) && isFree.GetBoolean();
+                if (free) s.UpdateBuild(v.PointerPixels, v.ViewportPixels, true);
+                if (c.TryGetProperty("click", out _) && s.UpdateBuild(v.PointerPixels, v.ViewportPixels, free)) made = s.PlaceBuild();
+                return new { ok = s.Error.Length == 0, error = s.Error, status = s.Status, made, drawn, build = s.BuildState, tip = s.CursorTip?.Text, warn = s.CursorTip?.Warn, viewport = new[] { v.ViewportPixels.X, v.ViewportPixels.Y } };
+            }
+            // A wall pulled with the pointer: from a pixel to another; hold: the button stays down.
+            case "pull":
+            {
+                if (c.TryGetProperty("arm", out var pullOn)) { if (pullOn.GetBoolean() != s.PullArmed) _window.PullWalls(); }
+                if (c.TryGetProperty("x", out _)) { v.SimulatePointer(new(F("x"), F("y"))); await Task.Delay(Int(c, "wait_ms", 400)); }
+                bool began = false; float went = 0; object? shown = null;
+                if (c.TryGetProperty("drag", out var path))
+                {
+                    began = s.BeginPull(new Vector2(path[0].GetSingle(), path[1].GetSingle()), v.ViewportPixels); s.UpdatePull(new(path[2].GetSingle(), path[3].GetSingle()), v.ViewportPixels);
+                    await Task.Delay(Int(c, "wait_ms", 400));
+                    shown = s.PullState is { } p ? new { p.Distance, p.Moved, p.Dropped, p.Added } : null;
+                    if (!c.TryGetProperty("hold", out _)) went = s.EndPull();
+                }
+                if (c.TryGetProperty("release", out _)) went = s.EndPull();
+                if (c.TryGetProperty("cancel", out _)) s.CancelPull();
+                return new { ok = s.Error.Length == 0, error = s.Error, status = s.Status, armed = s.PullArmed, began, shown, went };
             }
             case "preferences":
                 if (c.TryGetProperty("blenderKeys", out var blenderKeys)) _window.SetBlenderKeys(blenderKeys.GetBoolean());

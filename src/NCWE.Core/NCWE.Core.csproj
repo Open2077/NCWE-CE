@@ -2,6 +2,9 @@
   <ItemGroup>
     <!-- The game's two player rigs (joint names, parents, rest pose) for the animation studio. -->
     <EmbeddedResource Include="Animation\Rigs\*.rig.json" LogicalName="NCWE.Core.Animation.Rigs.%(Filename)%(Extension)" />
+    <!-- Walls, floors and ceilings of the game with their measured sizes (BuildCatalog). -->
+    <EmbeddedResource Include="Data\build-pieces.tsv" LogicalName="NCWE.Core.Data.build-pieces.tsv" />
+    <EmbeddedResource Include="Data\stairs.tsv" LogicalName="NCWE.Core.Data.stairs.tsv" />
   </ItemGroup>
   <ItemGroup>
     <!-- The projects above read Core's internal members (Studio's state, hooks and feed states). -->

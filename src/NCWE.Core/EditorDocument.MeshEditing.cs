@@ -16,14 +16,20 @@ public sealed partial class EditorDocument
     // the id of the object that carries the edit (the copy, or the project object itself).
     public string BeginMeshEdit(string id)
     {
+        var (changes, edited) = WithMeshEdit(Project.Changes, id);
+        if (changes != Project.Changes) Execute("Edit mesh", changes, placeNew: false);
+        return edited;
+    }
+
+    // The changes with an object's mesh ready to edit, and the id of the object that carries the edit.
+    private (ChangeSet Changes, string Id) WithMeshEdit(ChangeSet changes, string id)
+    {
         if (!CanEditMesh(id, out var reason)) throw new InvalidOperationException(reason);
         var item = GetObject(id);
-        var changes = Project.Changes;
-        if (item.Added is { } added)
+        if (item.Added is not null && changes.Added.TryGetValue(id, out var added))
         {
-            if (added.MeshEdit is not null) return id;
-            Execute("Edit mesh", changes with { Added = changes.Added.SetItem(id, added with { MeshEdit = new MeshEditDefinition(id, item.Name, added.Mesh) }) }, placeNew: false);
-            return id;
+            if (added.MeshEdit is not null) return (changes, id);
+            return (changes with { Added = changes.Added.SetItem(id, added with { MeshEdit = new MeshEditDefinition(id, item.Name, added.Mesh) }) }, id);
         }
         var original = item.Original!;
         string copyId = "a:" + Guid.NewGuid().ToString("N");
@@ -41,8 +47,7 @@ public sealed partial class EditorDocument
         changes = changes with { Modified = changes.Modified.SetItem(id, new(original.Source, existing?.Transform, true)), Added = changes.Added.Add(copyId, copy) };
         if ((changes.Outliner ?? ProjectOutliner.Empty).Entries.GetValueOrDefault(id) is { } entry)
             changes = changes with { Outliner = (changes.Outliner ?? ProjectOutliner.Empty).Update([copyId], _ => entry) };
-        Execute("Edit mesh", changes, placeNew: false);
-        return copyId;
+        return (changes, copyId);
     }
 
     // Adds operations to an object's mesh edit (one undo step named after the first).

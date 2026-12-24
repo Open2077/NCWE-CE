@@ -50,6 +50,8 @@ public abstract record MeshEditOp
 // thickness (its front and back surfaces both cut), in the material of the most cut part.
 public sealed record CutBoxOp(Vector3 Center, Quaternion Rotation, Vector3 HalfSize, bool Jambs = true) : MeshEditOp
 {
+    // The window or door the opening was made for (null: an ordinary cut).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public OpeningLink? Link { get; init; }
     public override string Describe() => $"Cut an opening {HalfSize.X * 2:0.##} × {HalfSize.Y * 2:0.##} m";
 }
 

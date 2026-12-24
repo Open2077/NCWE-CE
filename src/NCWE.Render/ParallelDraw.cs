@@ -55,7 +55,7 @@ public sealed partial class D3DRenderer
             foreach (var part in batch.Parts)
             {
                 if (shadowOnly is not null && SceneHides(shadowOnly, part)) continue;
-                var raster = !sides || !part.OneSided ? _rasterizer : batch.Mirrored ? _cullMirrored : _cullBack;
+                var raster = !sides || !part.OneSided || batch.Stub ? _rasterizer : batch.Mirrored ? _cullMirrored : _cullBack;
                 var color = batch.Colors is { } colors && part.Index < colors.Length ? colors[part.Index] : default;
                 var mat = mats is not null && part.Index < mats.Length ? mats[part.Index] : null;
                 var uv = mat is not null && part.Index < surface!.Uvs.Length ? surface.Uvs[part.Index] : null;
