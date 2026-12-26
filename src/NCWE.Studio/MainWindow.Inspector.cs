@@ -19,7 +19,7 @@ namespace NCWE.Studio;
 public sealed partial class MainWindow
 {
     // An element kind in words: its name, or a phrase where the name is a run of words.
-    private static string KindName(ElementKind kind) => kind == ElementKind.PlantClearing ? Loc.T("Plant clearing") : kind.ToString();
+    private static string KindName(ElementKind kind) => kind switch { ElementKind.PlantClearing => Loc.T("Plant clearing"), ElementKind.SpawnPoint => Loc.T("Spawn point"), _ => kind.ToString() };
     internal bool _updatingInspector;
     private bool _formattersReady, _suppressInspectorSwitch;
     internal object? _inspected;
@@ -301,6 +301,7 @@ public sealed partial class MainWindow
         bool light = p?.Kind == ElementKind.Light, door = p?.Kind is ElementKind.Door or ElementKind.Entity;
         bool resource = p?.Kind is ElementKind.Particle or ElementKind.Effect or ElementKind.Decal or ElementKind.Door or ElementKind.Entity or ElementKind.ReflectionProbe;
         ShowProbeEditor(s, selected);
+        ShowSpawnPointEditor(s, selected);
         LightSection.Visibility = light ? Visibility.Visible : Visibility.Collapsed;
         DoorSection.Visibility = door ? Visibility.Visible : Visibility.Collapsed;
         DoorSection.Header = p?.Kind == ElementKind.Entity ? Loc.T("Entity") : Loc.T("Door");

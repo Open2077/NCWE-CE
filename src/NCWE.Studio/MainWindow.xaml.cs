@@ -92,6 +92,7 @@ public sealed partial class MainWindow : Window
         {
             _viewport = new ViewportController(Viewport, _hwnd, _settings);
             _viewport.Session.NoteReady += OnNoteReady;
+            _viewport.Session.ElementPlaced += OnElementPlaced;
         }
         catch (Exception ex)
         {

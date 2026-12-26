@@ -42,7 +42,7 @@ public static class NodeSetups
     // at the placement, the range as given (the secondary one too, unlimited for what must always
     // stream), the flags and streaming priority of shipping nodes of the same kind.
     public static worldCompiledNodeInstanceSetupInfo Authored(worldNode node, PlacementTransform t, ulong placementId, ulong globalRef,
-        float range, bool alwaysStreamed, bool unrotated = false)
+        float range, bool alwaysStreamed, bool unrotated = false, float? secondaryDistance = null)
     {
         var (flags, priority) = Streaming(node);
         var position = new Vector4 { X = t.Position.X, Y = t.Position.Y, Z = t.Position.Z, W = 0 };
@@ -54,7 +54,7 @@ public static class NodeSetups
             SecondaryRefPointPosition = point, StreamingRefPoint = new Vector3 { X = point.X, Y = point.Y, Z = point.Z },
             PreboostStreamingRefPoint = new Vector3 { X = point.X, Y = point.Y, Z = point.Z },
             PatchedNode = (NodeRef)placementId, GlobalNodeId = new worldGlobalNodeID { Hash = globalRef }, ProxyMeshId = new worldGlobalNodeID(),
-            StreamingDistance = range, SecondaryRefPointDistance = alwaysStreamed ? 99999999 : range,
+            StreamingDistance = range, SecondaryRefPointDistance = secondaryDistance ?? (alwaysStreamed ? 99999999 : range),
             NodeFlags = flags, StreamingPriority = priority, TodvisMask = 0, InstanceIndex = NoEntry,
             DataGroup = Enums.worldStreamingDataGroup.Base
         };

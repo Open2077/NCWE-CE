@@ -589,6 +589,7 @@ internal sealed partial class Automation
         resource = p.Resource.Length > 0 ? p.Resource : null, appearance = p.Appearance.Length > 0 ? p.Appearance : null,
         npc = p.Npc, workspot = p.Workspot, community = p.Community, crowdExclusion = p.CrowdExclusion,
         probe = p.Probe is { } probe ? new { edge_scale = new[] { probe.EdgeScale.X, probe.EdgeScale.Y, probe.EdgeScale.Z }, ambient_mode = probe.AmbientMode, neighbor_mode = probe.NeighborMode, emissive_scale = probe.EmissiveScale, streaming_distance = probe.StreamingDistance, priority = probe.Priority, all_in_shadow = probe.AllInShadow, light_channels = probe.LightChannels, volume_channels = probe.VolumeChannels } : null,
+        spawn_point = p.SpawnPoint is { } sp ? new { tags = sp.Tags.IsDefault ? Array.Empty<string>() : sp.Tags.ToArray(), enabled = sp.Enabled, marker_type = sp.MarkerType } : null,
         alpha = p.Kind == ElementKind.Decal ? p.Alpha : (float?)null, occluder_type = p.Kind == ElementKind.Occluder ? p.OccluderType : null, autohide = p.Kind == ElementKind.Occluder ? p.AutohideScale : (int?)null,
         door = p.Door is { } d ? new { type = d.DoorType, state = d.InitialState, opening = d.Opening, close_delay = d.CloseDelay, auto_close = d.ClosesAutomatically, speed = d.OpeningSpeed, player_can_toggle_lock = d.PlayerCanToggleLock } : null,
         // An interior zone: what it is set to, and what it is heard with once its preset has filled the blanks.
@@ -1132,6 +1133,7 @@ internal sealed partial class Automation
             // A gameplay zone: a box of "size" standing on "position", or an "outline" in metres around it (then its scale is one).
             if (kind == ElementKind.Zone) scale = properties.Zone is { IsBox: false } ? Scale(item) ?? Vector3.One : item.TryGetProperty("size", out var areaSize) ? V3(areaSize) : Scale(item) ?? StudioSession.DefaultZoneSize;
             string name = Str(item, "name") ?? (kind == ElementKind.Light ? $"{properties.LightType} light" : kind == ElementKind.Interior ? "Interior zone" : kind == ElementKind.PlantClearing ? "Plant clearing"
+                : kind == ElementKind.SpawnPoint ? "Spawn point"
                 : kind == ElementKind.Zone ? properties.Zone?.Kind switch { ZoneKind.Security => "Security area", ZoneKind.PoliceFree => "Police-free area", _ => "Zone" } : kind.ToString());
             elements.Add(new AuthoredElement(AuthoredElement.NewId(), name, properties, new(position, rotation, scale)) { Template = template });
         }
@@ -1242,6 +1244,18 @@ internal sealed partial class Automation
             p = p with { Interior = z };
         }
         if (p.Kind == ElementKind.Zone) p = p with { Zone = ZoneFromJson(j.TryGetProperty("zone", out var nestedArea) && nestedArea.ValueKind == JsonValueKind.Object ? nestedArea : j, p.Zone ?? new ZoneSettings()) };
+        if (p.Kind == ElementKind.SpawnPoint)
+        {
+            var sp = p.SpawnPoint ?? new SpawnPointSettings();
+            var spj = j.TryGetProperty("spawn_point", out var nestedSp) && nestedSp.ValueKind == JsonValueKind.Object ? nestedSp : j;
+            if (spj.TryGetProperty("tags", out var tagList) && tagList.ValueKind == JsonValueKind.Array)
+                sp = sp with { Tags = tagList.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToImmutableArray() };
+            if (spj.TryGetProperty("enabled", out var spEnabled) && spEnabled.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                sp = sp with { Enabled = spEnabled.GetBoolean() };
+            if (spj.TryGetProperty("marker_type", out var markerType) && markerType.ValueKind == JsonValueKind.Number)
+                sp = sp with { MarkerType = markerType.GetUInt32() };
+            p = p with { SpawnPoint = sp };
+        }
         if (p.Audio is { } audio)
         {
             if (OptFloat(j, "volume") is { } volume) audio = audio with { Volume = volume };

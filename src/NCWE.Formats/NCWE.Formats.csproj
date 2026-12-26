@@ -26,5 +26,6 @@
   <ItemGroup>
     <!-- Studio reads Formats' internal members (material captures, sector reading). -->
     <InternalsVisibleTo Include="NCWE.Studio" />
+    <InternalsVisibleTo Include="NCWE.Tests" />
   </ItemGroup>
 </Project>

@@ -87,6 +87,12 @@ internal static class MarkerIcons
                 draw.AddRect(c - new Vector2(r * .5f), c + new Vector2(r * .5f), U(color), 1.5f, ImDrawFlags.None, 1.4f);
                 draw.AddTriangleFilled(c + new Vector2(r * .5f, -r * .5f), c + new Vector2(r * .5f, r * .1f), c + new Vector2(-r * .1f, -r * .5f), U(color));
                 break;
+            case "SpawnPoint":
+                // Map-pin drop with inner hole.
+                draw.AddCircleFilled(c + new Vector2(0, -r * .22f), r * .42f, U(color), 16);
+                draw.AddTriangleFilled(c + new Vector2(-r * .36f, -r * .05f), c + new Vector2(r * .36f, -r * .05f), c + new Vector2(0, r * .72f), U(color));
+                draw.AddCircleFilled(c + new Vector2(0, -r * .22f), r * .18f, U(Backdrop), 12);
+                break;
             default:
                 draw.AddCircleFilled(c, r * .35f, U(color), 12);
                 break;
