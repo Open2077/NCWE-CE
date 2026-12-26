@@ -18,7 +18,9 @@ namespace NCWE.Core;
 // area or a police-free area. New kinds go last: the kind is stored as a number.
 // PlantClearing: a box whose game plants (worldFoliageNode stances) the export leaves out
 // (PlantClearings); no node of its own.
-public enum ElementKind { Light, Particle, Effect, Sound, Decal, Door, Entity, Occluder, CustomSound, Interior, Zone, NativeInteraction, Workspot, NpcSpawner, Community, CrowdExclusion, ReflectionProbe, PlantClearing }
+// SpawnPoint: a worldStaticMarkerNode carrying a worldSpawnPointMarker and redTagList tags,
+// exported in an AlwaysLoaded sector (as the game's shipping spawn markers are).
+public enum ElementKind { Light, Particle, Effect, Sound, Decal, Door, Entity, Occluder, CustomSound, Interior, Zone, NativeInteraction, Workspot, NpcSpawner, Community, CrowdExclusion, ReflectionProbe, PlantClearing, SpawnPoint }
 public enum LightKind { Point, Spot, Area }
 
 // The editable properties, in game units. Everything else comes from the template node (a
@@ -62,6 +64,7 @@ public sealed record ElementProperties(ElementKind Kind)
     public CommunitySettings? Community { get; init; }
     public CrowdExclusionSettings? CrowdExclusion { get; init; }
     public ReflectionProbeSettings? Probe { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public SpawnPointSettings? SpawnPoint { get; init; }
     public static readonly string BoxOccluder = @"engine\meshes\editor\box_occluder.w2mesh", PlaneOccluder = @"engine\meshes\editor\plane_occluder_twosided.mesh";
 
     public static string NodeType(ElementKind kind) => kind switch
@@ -82,6 +85,7 @@ public sealed record ElementProperties(ElementKind Kind)
         ElementKind.Community => "worldCompiledCommunityAreaNode_Streamable",
         ElementKind.CrowdExclusion => "worldCrowdNullAreaNode",
         ElementKind.ReflectionProbe => "worldReflectionProbeNode",
+        ElementKind.SpawnPoint => "worldStaticMarkerNode",
         _ => "worldStaticDecalNode"
     };
     public string NodeType() => NodeType(Kind);
@@ -116,6 +120,7 @@ public sealed record ElementProperties(ElementKind Kind)
         if (Kind == ElementKind.Community) return this with { Community = (Community ?? new CommunitySettings()).Validated() };
         if (Kind == ElementKind.CrowdExclusion) return this with { CrowdExclusion = (CrowdExclusion ?? new CrowdExclusionSettings()).Validated() };
         if (Kind == ElementKind.ReflectionProbe) return this with { Probe = (Probe ?? new ReflectionProbeSettings()).Validated() };
+        if (Kind == ElementKind.SpawnPoint) return this with { SpawnPoint = (SpawnPoint ?? new SpawnPointSettings()).Validated() };
         return this;
     }
 
@@ -148,6 +153,7 @@ public sealed record ElementProperties(ElementKind Kind)
         ElementKind.Community => new(kind) { Community = new() },
         ElementKind.CrowdExclusion => new(kind) { CrowdExclusion = new() },
         ElementKind.ReflectionProbe => new(kind) { Probe = new() },
+        ElementKind.SpawnPoint => new(kind) { SpawnPoint = new() },
         _ => new(kind)
     };
 }
@@ -182,6 +188,8 @@ public sealed record AuthoredElement(string Id, string Name, ElementProperties P
             throw new InvalidDataException("An NIF interaction is an unscaled workspot marker, without a game-node template or NodeRef of its own.");
         if (PopulationRules.Unscaled(properties.Kind) && NativePopulationId == 0 && Transform.Scale != Vector3.One)
             throw new InvalidDataException("NPCs, workspots and communities can be moved and rotated, but cannot be scaled.");
+        if (properties.Kind == ElementKind.SpawnPoint && Vector3.Distance(Transform.Scale, Vector3.One) > 0.01f)
+            throw new InvalidDataException("Spawn points can be moved and rotated, but cannot be scaled.");
         if (properties.Kind == ElementKind.CrowdExclusion)
         {
             var size = properties.CrowdExclusion!.Shape().Size(Transform.Scale);

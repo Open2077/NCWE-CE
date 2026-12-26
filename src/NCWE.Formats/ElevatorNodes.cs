@@ -14,10 +14,15 @@ namespace NCWE.Formats;
 // reference ("$/..." path, null for none) and the game-space box its streaming must cover.
 public sealed record PreparedNode(string Id, worldNode Node, PlacementTransform Transform, string? GlobalReference, Bounds3 Bounds)
 {
-    // Population areas and AI spots live in level-1 always-loaded sectors. The global
-    // registry is isolated in its own sector, whose descriptor covers the whole world.
+    // Population areas and AI spots live in always-loaded sectors (vanilla: sector level 255,
+    // descriptor level 0). The global registry is isolated in its own sector, whose descriptor
+    // covers the whole world.
     public bool AlwaysLoaded { get; init; }
     public bool PopulationRegistry { get; init; }
+    // Vanilla spawn markers (worldStaticMarkerNode / worldSpawnPointMarker) carry
+    // secondaryRefPointDistance = float.MaxValue: the node is kept in memory whatever the
+    // distance — how the boot spawn scan finds them.
+    public bool AlwaysStreamed { get; init; }
     public float? StreamingDistance { get; init; }
 }
 

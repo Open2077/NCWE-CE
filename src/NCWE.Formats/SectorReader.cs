@@ -479,6 +479,10 @@ public static class SectorReader
             Resource = d.Material.DepotPath.GetResolvedText() ?? "", Alpha = d.Alpha,
             Color = new(d.DiffuseColorScale.Red, d.DiffuseColorScale.Green, d.DiffuseColorScale.Blue)
         },
+        worldStaticMarkerNode m when m.Data?.Chunk is worldSpawnPointMarker => new(ElementKind.SpawnPoint)
+        {
+            SpawnPoint = SpawnPointNodes.Read(m)
+        },
         _ => null
     };
 
@@ -500,6 +504,7 @@ public static class SectorReader
         worldStaticSoundEmitterNode sound => new("Sound", new(.35f, .75f, 1f, 1), sound.Radius),
         worldStaticParticleNode or worldEffectNode => new("Effect", new(1f, .45f, .85f, 1), 0),
         worldStaticDecalNode => new("Decal", new(.78f, .82f, .58f, 1), 0),
+        worldStaticMarkerNode m when m.Data?.Chunk is worldSpawnPointMarker => new("SpawnPoint", new(.25f, .92f, .55f, 1), 0),
         _ => null
     };
 

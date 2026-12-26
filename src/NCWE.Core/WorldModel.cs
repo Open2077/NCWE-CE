@@ -109,6 +109,7 @@ public static class NodeFamilies
         // Gameplay zones (ZoneSettings.NodeTypes): only the area nodes read as zones are editable.
         "worldInteriorAreaNode", "worldTriggerAreaNode", "worldVehicleForbiddenAreaNode", "worldLocationAreaNode", "worldSaveSanitizationForbiddenAreaNode", "worldPreventionFreeAreaNode",
         "worldPopulationSpawnerNode", "worldAISpotNode", "worldCompiledCommunityAreaNode", "worldCompiledCommunityAreaNode_Streamable", "worldCrowdNullAreaNode",
+        "worldStaticMarkerNode",
         // Render volumes: moved, turned, scaled or deleted in place (the sector reader gives them a debug marker).
         "worldStaticFogVolumeNode", "worldLightChannelVolumeNode", "worldLightChannelShapeNode", "worldGISpaceNode", "worldGIShapeNode", "worldPerformanceAreaNode"
     ], StringComparer.Ordinal);

@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/NCWE.Core/NCWE.Core.csproj" />
+    <ProjectReference Include="../../src/NCWE.Formats/NCWE.Formats.csproj" />
     <ProjectReference Include="../../src/NCWE.Mcp/NCWE.Mcp.csproj" />
   </ItemGroup>
 </Project>

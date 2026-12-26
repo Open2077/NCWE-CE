@@ -20,6 +20,9 @@ internal sealed partial class StudioSession
     }
     public ElementStamp? ArmedElement { get; private set; }
     public long ElementVersion { get; internal set; }
+    // Raised after an element was placed (the stamp says which kind); the window may react —
+    // a spawn point places once, so the window returns to the Move tool after it.
+    public event Action<ElementStamp>? ElementPlaced;
 
     public void ArmElement(ElementStamp? stamp)
     {
@@ -73,7 +76,7 @@ internal sealed partial class StudioSession
             if (created is not null) Status = Loc.T("Elevator placed with two floors: click on each level of the building where it stops (Elevators tool, 9), or set the floors in the Inspector.");
             return created;
         }
-        float lift = stamp.Properties.Kind switch { ElementKind.Light => .5f, ElementKind.Decal => .02f, ElementKind.Door or ElementKind.Entity or ElementKind.NativeInteraction or ElementKind.Workspot or ElementKind.NpcSpawner or ElementKind.Community or ElementKind.CrowdExclusion => 0, _ => .2f };
+        float lift = stamp.Properties.Kind switch { ElementKind.Light => .5f, ElementKind.Decal => .02f, ElementKind.Door or ElementKind.Entity or ElementKind.NativeInteraction or ElementKind.Workspot or ElementKind.NpcSpawner or ElementKind.Community or ElementKind.CrowdExclusion or ElementKind.SpawnPoint => 0, _ => .2f };
         // A new door or entity takes its template's default look (and door behaviour) once resolved.
         if (stamp.Properties.Kind is ElementKind.Door or ElementKind.Entity && stamp.Template is null && DoorVisual(stamp.Properties.Resource, stamp.Properties.Appearance) is { } visual)
             stamp = stamp with { Properties = stamp.Properties with { Appearance = visual.Appearance, Door = stamp.Properties.Kind == ElementKind.Door ? visual.Door ?? stamp.Properties.Door : null } };
@@ -89,7 +92,15 @@ internal sealed partial class StudioSession
         };
         string? id = null;
         if (Apply(() => id = Document.AddElement(new AuthoredElement(AuthoredElement.NewId(), UniqueName(stamp.Name), stamp.Properties, transform) { Template = stamp.Template })))
-        { Select(id, recordHistory: false); ElementVersion++; Status = Loc.F("{0} placed.", stamp.Name); }
+        {
+            Select(id, recordHistory: false); ElementVersion++;
+            if (stamp.Properties.Kind == ElementKind.SpawnPoint)
+            {
+                ElementPlaced?.Invoke(stamp);   // the window returns to Move (which disarms us)
+                Status = Loc.T("Spawn point placed - drag it into place, set its tags in the Inspector.");
+            }
+            else Status = Loc.F("{0} placed.", stamp.Name);
+        }
         return id;
     }
 
@@ -174,7 +185,7 @@ internal sealed partial class StudioSession
     {
         ElementKind.NativeInteraction => "Interaction",
         ElementKind.Workspot => "Interaction", ElementKind.NpcSpawner => "Npc", ElementKind.Community => "Community", ElementKind.CrowdExclusion or ElementKind.PlantClearing => "Zone",
-        ElementKind.ReflectionProbe => "Light", ElementKind.Light => "Light", ElementKind.Sound or ElementKind.CustomSound or ElementKind.Interior => "Sound", ElementKind.Decal => "Decal", ElementKind.Door => "Door", ElementKind.Entity => "Entity", ElementKind.Zone => "Zone", _ => "Effect"
+        ElementKind.ReflectionProbe => "Light", ElementKind.Light => "Light", ElementKind.Sound or ElementKind.CustomSound or ElementKind.Interior => "Sound", ElementKind.Decal => "Decal", ElementKind.Door => "Door", ElementKind.Entity => "Entity", ElementKind.Zone => "Zone", ElementKind.SpawnPoint => "SpawnPoint", _ => "Effect"
     };
 
     // Project elements as icons (called from UpdateIcons).
@@ -201,7 +212,7 @@ internal sealed partial class StudioSession
             {
                 ElementKind.Light => new Vector4(p.DisplayColor, 1), ElementKind.Sound => new(.35f, .75f, 1f, 1), ElementKind.Decal => new(.78f, .82f, .58f, 1),
                 ElementKind.CustomSound => IsMissingSound(p) ? new(1f, .32f, .3f, 1) : CustomSoundColor,
-                ElementKind.Door => DoorIconColor(p.Door), ElementKind.Entity => new(.55f, .85f, .75f, 1), ElementKind.Interior => InteriorColor, ElementKind.PlantClearing => PlantClearingColor, ElementKind.Zone => p.Zone?.Color ?? new(.74f, .56f, 1f, 1), _ => new(1f, .45f, .85f, 1)
+                ElementKind.Door => DoorIconColor(p.Door), ElementKind.Entity => new(.55f, .85f, .75f, 1), ElementKind.Interior => InteriorColor, ElementKind.PlantClearing => PlantClearingColor, ElementKind.Zone => p.Zone?.Color ?? new(.74f, .56f, 1f, 1), ElementKind.SpawnPoint => SpawnPointColor, _ => new(1f, .45f, .85f, 1)
             };
             // Fading over the last 30 % of the distance, as the game's icons do.
             float alpha = selected ? 1 : Math.Clamp((range - distance) / (range * .3f), 0, 1);
@@ -230,6 +241,27 @@ internal sealed partial class StudioSession
                     _renderer.OverlayLines.Add(new(forward, Coordinates.GameToView(t.Position + Vector3.Transform(new Vector3(side, .55f, 0), t.Rotation)), tint));
                 _renderer.OverlayLines.Add(new(position, icon, tint with { W = .5f }));
                 AddRadius(_renderer.OverlayLines, icon, new DebugMarker("NIF", tint with { W = .45f }, nif.InteractionRange));
+                continue;
+            }
+            if (p.Kind == ElementKind.SpawnPoint)
+            {
+                // Standing marker: ground ring, eye-height pin, and +Y facing arrow (player forward).
+                var tint = SpawnPointColor;
+                var groundRing = new Vector3[16];
+                for (int i = 0; i < groundRing.Length; i++)
+                {
+                    float a = i * MathF.Tau / groundRing.Length;
+                    groundRing[i] = Vector3.Transform(new Vector3(MathF.Cos(a) * .45f, MathF.Sin(a) * .45f, .02f), t.Rotation);
+                }
+                for (int i = 0; i < groundRing.Length; i++)
+                    _renderer.OverlayLines.Add(new(Coordinates.GameToView(t.Position + groundRing[i]), Coordinates.GameToView(t.Position + groundRing[(i + 1) % groundRing.Length]), tint with { W = .65f }));
+                var top = Coordinates.GameToView(t.Position + Vector3.Transform(new Vector3(0, 0, 1.5f), t.Rotation));
+                var eye = Coordinates.GameToView(t.Position + Vector3.Transform(new Vector3(0, 0, 1f), t.Rotation));
+                var forward = Coordinates.GameToView(t.Position + Vector3.Transform(Vector3.UnitY * 1.25f, t.Rotation));
+                _renderer.OverlayLines.Add(new(position, top, tint));
+                _renderer.OverlayLines.Add(new(eye, forward, tint));
+                foreach (float side in new[] { -.24f, .24f })
+                    _renderer.OverlayLines.Add(new(forward, Coordinates.GameToView(t.Position + Vector3.Transform(new Vector3(side, .9f, 0), t.Rotation)), tint));
                 continue;
             }
             if (p.Kind == ElementKind.ReflectionProbe)
@@ -269,6 +301,7 @@ internal sealed partial class StudioSession
     }
 
     public static readonly Vector4 CustomSoundColor = new(1f, .62f, .22f, 1);
+    public static readonly Vector4 SpawnPointColor = new(.25f, .92f, .55f, 1);
 
     // --- Doors -------------------------------------------------------------------------------------
 

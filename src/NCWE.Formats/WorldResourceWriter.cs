@@ -51,12 +51,15 @@ public static class WorldResourceWriter
             // An occluder typed None is meant to hide nothing, but in game a worldStaticOccluderMeshNode
             // of that type was seen to go on hiding (a retyped copy of a 46 m plane of the game kept
             // cutting a building in two): it is left out, and the game node it replaces stays deleted.
-            .Concat((elements ?? []).Where(e => !(e.Element.Properties.Kind == ElementKind.Occluder && e.Element.Properties.OccluderType == "None") && e.Element.Properties.Kind is not (ElementKind.Interior or ElementKind.Zone or ElementKind.NativeInteraction) && !PopulationRules.IsPopulation(e.Element.Properties.Kind))
+            .Concat((elements ?? []).Where(e => !(e.Element.Properties.Kind == ElementKind.Occluder && e.Element.Properties.OccluderType == "None") && e.Element.Properties.Kind is not (ElementKind.Interior or ElementKind.Zone or ElementKind.NativeInteraction or ElementKind.SpawnPoint) && !PopulationRules.IsPopulation(e.Element.Properties.Kind))
                 .OrderBy(e => e.Element.Id, StringComparer.Ordinal).Select(e => new Entry(e.Element.Id, e.Element.Transform.Position, null, null, e.Element, e.Template, e.DoorTemplate)))
             // (Gameplay zones come prepared: ZoneNodes builds them with their devices.)
             // An interior zone is up to three nodes (its sound, its air, its interior area), each placed its own way.
             .Concat((elements ?? []).Where(e => e.Element.Properties.Kind == ElementKind.Interior).OrderBy(e => e.Element.Id, StringComparer.Ordinal)
                 .SelectMany(e => InteriorNodes.Create(e.Element)).Select(p => new Entry(p.Id, p.Transform.Position, null, null, Prepared: p)))
+            // Spawn points are worldStaticMarkerNode (worldSpawnPointMarker) in an AlwaysLoaded sector.
+            .Concat((elements ?? []).Where(e => e.Element.Properties.Kind == ElementKind.SpawnPoint).OrderBy(e => e.Element.Id, StringComparer.Ordinal)
+                .Select(e => SpawnPointNodes.Create(e.Element, e.Template)).Select(p => new Entry(p.Id, p.Transform.Position, null, null, Prepared: p)))
             .Concat((prepared ?? []).Select(p => new Entry(p.Id, p.Transform.Position, null, null, Prepared: p))).ToArray();
         if (project == Guid.Empty || input.Length == 0) throw new InvalidDataException("A custom world requires a project identity and added objects.");
         var resources = new List<GeneratedResource>(); var locations = new List<AuthoredResourceLocation>();
@@ -68,7 +71,9 @@ public static class WorldResourceWriter
         foreach (var batch in cell.Chunk(ushort.MaxValue))
         {
             string path = Namespace(project) + $"\\sectors\\added_{sectorNumber++:D4}.streamingsector";
-            var sector = new worldStreamingSector { Version = NodeSetups.SectorVersion, Level = (byte)(cell.Key.AlwaysLoaded ? 1 : 0),
+            // Vanilla always-loaded sectors carry level 255 (the game's always_loaded_* do);
+            // everything else streams from level 0.
+            var sector = new worldStreamingSector { Version = NodeSetups.SectorVersion, Level = cell.Key.AlwaysLoaded ? (byte)255 : (byte)0,
                 Category = cell.Key.AlwaysLoaded ? Enums.worldStreamingSectorCategory.AlwaysLoaded : Enums.worldStreamingSectorCategory.Exterior };
             sector.VariantIndices.Add(0);
             var setups = new worldNodeDataBuffer(); sector.NodeData.Buffer.Data = setups;
@@ -153,7 +158,8 @@ public static class WorldResourceWriter
                 // Collision actors carry world transforms; shipping collision setups are unrotated and unscaled.
                 // The node's reference points are its position. The descriptor encloses transformed
                 // geometry plus streaming range, including large meshes.
-                var setup = NodeSetups.Authored(node, t, placementId, (ulong)globalRef, range, cell.Key.Registry, unrotated: entry.Collision is not null);
+                var setup = NodeSetups.Authored(node, t, placementId, (ulong)globalRef, range, cell.Key.Registry, unrotated: entry.Collision is not null,
+                    secondaryDistance: entry.Prepared is { AlwaysStreamed: true } ? float.MaxValue : null);
                 setup.NodeIdx = (ulong)checked((ushort)sector.Nodes.Count);
                 setups.Add(setup);
                 sector.Nodes.Add(new(node)); locations.Add(new(entry.Id, path, placementIndex, placementId));
@@ -163,7 +169,7 @@ public static class WorldResourceWriter
             sector.NodeRefs.Clear(); foreach (var reference in sorted) sector.NodeRefs.Add(reference);
             if (cell.Key.Registry) { min = new(-99999); max = new(99999); }
             block.Descriptors.Add(new worldStreamingSectorDescriptor {
-                Data = new(path), Level = sector.Level, Category = sector.Category, NumNodeRanges = 1,
+                Data = new(path), Level = 0, Category = sector.Category, NumNodeRanges = 1,
                 StreamingBox = new() { Min = V4(min), Max = V4(max) }
             });
             resources.Add(new(path, new CR2WFile { RootChunk = sector }));

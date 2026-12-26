@@ -143,13 +143,14 @@ public sealed class ElementItem(NCWE.Core.AuthoredElement element)
         NCWE.Core.ElementKind.Interior => Loc.T("Interior zone"),
         NCWE.Core.ElementKind.PlantClearing => NCWE.Studio.Session.StudioSession.DescribePlantClearing(element.Transform.Scale),
         NCWE.Core.ElementKind.Zone => element.Properties.Zone is { } zone ? NCWE.Studio.Session.StudioSession.DescribeZone(zone, element.Transform.Scale) + (element.Replaces.Length > 0 ? Loc.T(" · replaces a game zone") : "") : Loc.T("Zone"),
+        NCWE.Core.ElementKind.SpawnPoint => Loc.F("Spawn point · {0}", (element.Properties.SpawnPoint ?? new NCWE.Core.SpawnPointSettings()).Summary()),
         NCWE.Core.ElementKind.Entity => Loc.F("Entity · {0} · {1}", System.IO.Path.GetFileNameWithoutExtension(element.Properties.Resource), element.Properties.Appearance),
         NCWE.Core.ElementKind.Door => Loc.F("Door · {0} · {1}{2}", element.Properties.Appearance, (element.Properties.Door is { Decorative: true } ? Loc.T("decorative") : $"{NCWE.Core.DoorSettings.Label(element.Properties.Door?.Opening ?? "")}, {element.Properties.Door?.InitialState?.ToLowerInvariant()}"), (element.Replaces.Length > 0 ? Loc.T(" · replaces a game door") : "")),
         _ => $"{element.Properties.Kind} · {System.IO.Path.GetFileNameWithoutExtension(element.Properties.Resource)}"
     };
     public string Glyph { get; } = element.Properties.Kind switch
     {
-        NCWE.Core.ElementKind.Light => "\uE781", NCWE.Core.ElementKind.Sound => "\uE767", NCWE.Core.ElementKind.CustomSound => "\uE8D6", NCWE.Core.ElementKind.Decal => "\uE790", NCWE.Core.ElementKind.Door => "\uE8A1", NCWE.Core.ElementKind.Entity => "\uE7B8", _ => "\uE734"
+        NCWE.Core.ElementKind.Light => "\uE781", NCWE.Core.ElementKind.Sound => "\uE767", NCWE.Core.ElementKind.CustomSound => "\uE8D6", NCWE.Core.ElementKind.Decal => "\uE790", NCWE.Core.ElementKind.Door => "\uE8A1", NCWE.Core.ElementKind.Entity => "\uE7B8", NCWE.Core.ElementKind.SpawnPoint => "\uE81D", _ => "\uE734"
     };
     public Microsoft.UI.Xaml.Media.SolidColorBrush Swatch { get; } = new(Microsoft.UI.ColorHelper.FromArgb(255,
         (byte)(Math.Clamp(element.Properties.DisplayColor.X, 0, 1) * 255), (byte)(Math.Clamp(element.Properties.DisplayColor.Y, 0, 1) * 255), (byte)(Math.Clamp(element.Properties.DisplayColor.Z, 0, 1) * 255)));
