@@ -717,7 +717,7 @@ public sealed partial class D3DRenderer
 	{
 		if (_studioParamBuffer == null)
 		{
-			_studioParamBuffer = Device.CreateBuffer(new BufferDescription(320u, BindFlags.ShaderResource, ResourceUsage.Dynamic, CpuAccessFlags.Write, ResourceOptionFlags.BufferStructured, 16u));
+			_studioParamBuffer = Device.CreateBuffer(new BufferDescription((uint)_studioParamValues.Length * 16u, BindFlags.ShaderResource, ResourceUsage.Dynamic, CpuAccessFlags.Write, ResourceOptionFlags.BufferStructured, 16u));
 			_studioParamView = Device.CreateShaderResourceView(_studioParamBuffer);
 		}
 		Array.Clear(_studioParamValues);

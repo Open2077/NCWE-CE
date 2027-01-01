@@ -21,12 +21,13 @@ internal sealed partial class StudioSession
     public IReadOnlyList<MarkerIcon> Icons => _icons;
     // The game's icons show within this radius (View > Icons), fading over its last 30 %; decals
     // (very numerous) within 60 % of it, 40 m at most.
-    private float IconRange => Math.Clamp(Settings.IconRange, 10, 500);
+    public float IconRange { get => Math.Clamp(Settings.IconRange, MinimumIconRange, MaximumIconRange); set => Settings.IconRange = Math.Clamp(value, MinimumIconRange, MaximumIconRange); }
+    public const float MinimumIconRange = 1, MaximumIconRange = 500;
     // The project's own elements have their option and their distance (View > Icons): a built
     // interior holds hundreds of them. Selected ones always show, and the Elements tool shows
     // them whatever the option (it works on them).
     public bool ShowProjectIcons { get => Settings.ShowProjectIcons; set => Settings.ShowProjectIcons = value; }
-    public float ProjectIconRange { get => Math.Clamp(Settings.ProjectIconRange, 2, 1000); set => Settings.ProjectIconRange = Math.Clamp(value, 2, 1000); }
+    public float ProjectIconRange { get => Math.Clamp(Settings.ProjectIconRange, MinimumIconRange, MaximumIconRange); set => Settings.ProjectIconRange = Math.Clamp(value, MinimumIconRange, MaximumIconRange); }
     private const float DecalIconRange = 40;
     private const int MaximumIcons = 2500;
     // Door icons have their own View option (doors are not lights or effects).

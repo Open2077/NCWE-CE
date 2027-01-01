@@ -127,9 +127,30 @@ public sealed partial class D3DRenderer
 		return Vector4.Lerp(dayOrNight, dusk, k * (1f - d));
 	}
 
-	private static Vector4 SkyHorizon(Vector4 studio) => Sky(studio, new Vector4(0.86f, 0.52f, 0.34f, 1f), new Vector4(0.035f, 0.04f, 0.06f, 1f));
+	private static Vector4 StudioHorizon(Vector4 studio) => Sky(studio, new Vector4(0.86f, 0.52f, 0.34f, 1f), new Vector4(0.035f, 0.04f, 0.06f, 1f));
 
-	private static Vector4 SkyZenith(Vector4 studio) => Sky(studio, new Vector4(0.24f, 0.22f, 0.36f, 1f), new Vector4(0.01f, 0.013f, 0.025f, 1f));
+	private static Vector4 StudioZenith(Vector4 studio) => Sky(studio, new Vector4(0.24f, 0.22f, 0.36f, 1f), new Vector4(0.01f, 0.013f, 0.025f, 1f));
+
+	private static Vector4 SkyHorizon(Vector4 studio) => GameSkyNow is { } sky ? sky.Horizon : StudioHorizon(studio);
+
+	private static Vector4 SkyZenith(Vector4 studio) => GameSkyNow is { } sky ? sky.Zenith : StudioZenith(studio);
+
+	// In the game render by day, the game's own colours (GameSky), at the brightness of Studio's sky of the hour: the lamps are
+	// weighed against it (DayGainNow), and the sun keeps its share.
+	private static (Vector4 Horizon, Vector4 Zenith)? GameSkyNow
+	{
+		get
+		{
+			if (!GameRender || Hour is not float hour || GameSky.At(hour) is not { } sky)
+			{
+				return null;
+			}
+			static float Level(Vector3 horizon, Vector3 zenith) => Luma(new Vector4(zenith * 1.57f + horizon * 0.43f, 0f));
+			float scale = Level(Lin(StudioHorizon(new Vector4(0.62f, 0.66f, 0.72f, 1f))), Lin(StudioZenith(new Vector4(0.2f, 0.31f, 0.47f, 1f)))) / Level(sky.Horizon, sky.Zenith);
+			static Vector4 Shown(Vector3 c) => new(MathF.Pow(c.X, 1f / 2.2f), MathF.Pow(c.Y, 1f / 2.2f), MathF.Pow(c.Z, 1f / 2.2f), 1f);
+			return (Shown(sky.Horizon * scale), Shown(sky.Zenith * scale));
+		}
+	}
 
 	private static Vector4 SkyGround(Vector4 studio) => Sky(studio, new Vector4(0.16f, 0.11f, 0.09f, 1f), new Vector4(0.02f, 0.02f, 0.025f, 1f));
 

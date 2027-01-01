@@ -2947,6 +2947,10 @@
   "Their distance": "Ich zasięg",
   "The game's lights, sounds and effects": "Światła, dźwięki i efekty gry",
   "The game's doors": "Drzwi gry",
+  "The game's icons": "Ikony gry",
+  "Ctrl + Shift + mouse wheel over the view": "Ctrl + Shift + kółko myszy nad widokiem",
+  "In metres from the camera. Icons farther than this are hidden; the selected ones always show.": "W metrach od kamery. Dalsze ikony są ukryte; zaznaczone zawsze są widoczne.",
+  "Icons farther than this are hidden; the selected ones always show. Also in the Camera button over the view.": "Dalsze ikony są ukryte; zaznaczone zawsze są widoczne. Także w przycisku Kamera nad widokiem.",
   "Distance of the game's icons": "Zasięg ikon gry",
   "The game's icons (lights, effects, sounds, doors) show within {0:0} m.": "Ikony gry (światła, efekty, dźwięki, drzwi) są widoczne w promieniu {0:0} m.",
   "Icons of your project's elements show within {0:0} m.": "Ikony elementów twojego projektu są widoczne w promieniu {0:0} m.",
@@ -4530,5 +4534,13 @@
   "Closest probe": "Najbliższa sonda",
   "Global probe only": "Tylko sonda globalna",
   "This probe only": "Tylko ta sonda",
-  "Fill surrounding probes": "Wypełnij otaczające sondy"
+  "Fill surrounding probes": "Wypełnij otaczające sondy",
+  "Distance of your project's icons": "Zasięg ikon twojego projektu",
+  "Your project's icons within": "Ikony twojego projektu do",
+  "The game's icons within": "Ikony gry do",
+  "Icons farther than this are hidden; the selected ones always show. Also Ctrl+Shift+wheel in the 3D view.": "Dalsze ikony są ukryte; zaznaczone zawsze są widoczne. Także Ctrl+Shift+kółko w widoku 3D.",
+  "The game's lights, effects, sounds and doors. View > Icons turns them on or off.": "Światła, efekty, dźwięki i drzwi gry. Widok > Ikony włącza lub wyłącza każde z nich.",
+  "Ctrl + Shift + wheel": "Ctrl + Shift + kółko",
+  "Smooth while moving": "Płynnie w ruchu",
+  "While the camera moves, a view too heavy to keep this many frames a second is drawn in fewer pixels. It is sharp again as soon as it stops. 0: always sharp.": "Gdy kamera się porusza, widok zbyt ciężki, by utrzymać tyle klatek na sekundę, jest rysowany w mniejszej liczbie pikseli. Po zatrzymaniu od razu znów jest ostry. 0: zawsze ostry."
 }

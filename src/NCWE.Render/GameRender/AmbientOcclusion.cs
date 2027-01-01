@@ -14,8 +14,10 @@
 //   mip l+1 (the nearest of each block) with the radius times 2^l, and samples only its outer half (the inner half is the finer
 //   level's), so a small occluder is not counted twice. Each finer level multiplies its visibility by the coarser one, read
 //   from the four coarse texels around it weighted by position and depth agreement. Then the blur, on the product.
+//   Each coarser level is blurred first, at its own size: its pattern repeats over 8 to 32 pixels of the screen, wider than the
+//   last blur reaches, and showed as blotches and stripes.
 // - The blur: separable over 4 texels (5 taps, the outer two halved: exactly one period of the pattern), weighted by depth
-//   agreement. On High the vertical blur also blends in the last frame's occlusion (the temporal filter, 0.8 of the history):
+//   agreement. On High the vertical blur also blends in the last frame's occlusion (the temporal filter, OcclusionHistory):
 //   each texel is projected into the last kept frame through one matrix (this frame's inverse view-projection, the origins'
 //   offset, the last view-projection) and read there by position and depth agreement; a texel no history texel agrees with
 //   (a disocclusion) keeps its own value. The pattern turns each frame on High, so the history averages its noise away.
@@ -86,9 +88,6 @@ public sealed partial class D3DRenderer
 	private const float AoBlurRelative = 0.05f;
 
 	private const float AoBlurMetres = 0.05f;
-
-	// The history's share on High.
-	private const float AoHistoryWeight = 0.8f;
 
 	private static int _ambientOcclusionLevel;
 
@@ -175,6 +174,9 @@ public sealed partial class D3DRenderer
 	private bool _aoHistoryValid;
 
 	private uint _aoTurn;
+
+	// Frames drawn since the camera last moved, for the history's share.
+	private int _aoStill;
 
 	private bool _aoKept, _aoBroken, _aoSkipLogged;
 
@@ -410,14 +412,17 @@ float2 BlurYHistoryPS(V v) : SV_TARGET {
 				Context.PSSetShaderResource(1u, coarser ? _aoViews[3 + l] : null!);
 				Context.Draw(3u, 0u);
 				Context.PSSetShaderResource(1u, null!);
+				if (l > 0)
+				{
+					// The level's own blur, through a corner of the blur's texture.
+					BlurAo(_aoBlurX!, 2 + l, 1);
+					BlurAo(_aoBlurY!, 1, 2 + l);
+					Context.PSSetShader(_aoPs);
+				}
 			}
 			Context.RSSetViewport(0f, 0f, w, h);
 			Context.PSSetConstantBuffer(8u, _aoConstants[0]);
-			Context.OMSetRenderTargets(_aoTargets[1]!);
-			Context.PSSetShader(_aoBlurX);
-			Context.PSSetShaderResource(1u, _aoViews[target]);
-			Context.Draw(3u, 0u);
-			Context.PSSetShaderResource(1u, null!);
+			BlurAo(_aoBlurX!, target, 1);
 			Context.OMSetRenderTargets(_aoTargets[target]!);
 			Context.PSSetShaderResource(1u, _aoViews[1]);
 			if (level.Temporal)
@@ -462,6 +467,16 @@ float2 BlurYHistoryPS(V v) : SV_TARGET {
 		}
 	}
 
+	// One direction of the blur, from a texture to another, with the viewport and the constants in place.
+	private void BlurAo(ID3D11PixelShader blur, int from, int to)
+	{
+		Context.OMSetRenderTargets(_aoTargets[to]!);
+		Context.PSSetShader(blur);
+		Context.PSSetShaderResource(1u, _aoViews[from]);
+		Context.Draw(3u, 0u);
+		Context.PSSetShaderResource(1u, null!);
+	}
+
 	// A level's constants are uploaded only when they change (the camera's projection, the level, the size, the turn on High):
 	// a still view maps nothing.
 	private void UploadAoConstants(int level, in AoGpu constants)
@@ -478,7 +493,8 @@ float2 BlurYHistoryPS(V v) : SV_TARGET {
 	// view-projection, the offset between the two origins, the last view-projection.
 	private void UploadAoHistory(bool history)
 	{
-		var constants = new AoHistoryGpu { F = new Vector4(0f, AoHistoryWeight, 0f, 0f) };
+		_aoStill = history && _ssrFrameKept == _aoHistoryFrame ? _aoStill + 1 : 0;
+		var constants = new AoHistoryGpu { F = new Vector4(0f, OcclusionHistory.Weight(_aoStill), 0f, 0f) };
 		if (history && Matrix4x4.Invert(_ssrFrameKept.ViewProjection, out Matrix4x4 inverse))
 		{
 			Matrix4x4 m = inverse * Matrix4x4.CreateTranslation(_ssrFrameKept.Origin - _aoHistoryFrame.Origin) * _aoHistoryFrame.ViewProjection;

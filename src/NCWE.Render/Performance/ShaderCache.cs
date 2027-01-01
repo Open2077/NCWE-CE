@@ -65,6 +65,22 @@ public static class ShaderCache
 		return bytecode;
 	}
 
+	// The entry points of one source, compiled side by side: the material stages take up to a minute each the first time, one after
+	// the other several. One that fails is left to Compile, which reports it.
+	public static void Warm(string source, string sourceName, string profile, params string[] entryPoints)
+	{
+		System.Threading.Tasks.Parallel.ForEach(entryPoints, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 6) }, entry =>
+		{
+			try
+			{
+				Compile(source, entry, sourceName, profile);
+			}
+			catch (Exception)
+			{
+			}
+		});
+	}
+
 	private static string Key(string source, string entryPoint, string profile)
 	{
 		byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(source + "\0" + entryPoint + "\0" + profile));

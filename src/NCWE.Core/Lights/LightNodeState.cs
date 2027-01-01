@@ -28,7 +28,7 @@ public static class LightNodeState
 		float Temperature, System.Numerics.Vector3 Color, string EnvColorGroup,
 		string Type, string Attenuation, bool SceneDiffuse, float SceneSpecularScale, Vector3 AxisView, string ShadowSoftnessMode, bool AreaTwoSided,
 		float FlickerStrength, float FlickerPeriod, float InnerAngle = 0f, float OuterAngle = 180f, Vector3 ForwardView = default, bool ClampAttenuation = false, bool SpotCapsule = false,
-		float AutoHideDistance = -1f, float ScaleGI = 100f);
+		float AutoHideDistance = -1f, float ScaleGI = 100f, float Softness = 0f, float RoughnessBias = 0f);
 
 	// Bumped whenever a light node is read, registered or a project light rebuilt: the GI's lamp list
 	// (GlobalIllumination.cs) reads each light's scaleGI again only then.

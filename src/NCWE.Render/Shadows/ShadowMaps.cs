@@ -10,9 +10,11 @@
 // - Which lights: UploadPreviewLights asks ShadowSlotFor for each light, nearest
 //   first: a game light with shadows, within its fade distance (plus range) of the camera. Its
 //   cube slot + 1 goes in Padding.Z; 0 means no shadow.
-// - When drawn: a slot keeps its light; a cube is drawn when its light is new to the slot or the
-//   world's prepared groups changed since (streaming, edits), one cube per frame at most (after
-//   the lights are uploaded). A still scene draws no cube at all: the GPU and CPU stay idle.
+// - When drawn: a slot keeps its light; a cube is drawn when its light is new to the slot or what casts
+//   in it changed since (streaming, edits), one cube per frame at most (after the lights are uploaded). The
+//   world's stamp moves with every mesh loaded anywhere: when it does, the casters in the light's reach are compared with those
+//   drawn (CastersNear), and the cube is kept when they are the same. A still scene draws no cube at all: the GPU and CPU stay idle.
+//   Each face draws the casters in its own pyramid only (Core/CubeFaces.cs).
 // - What draws: the world groups and placements whose bounds meet the light's sphere, at the level of
 //   detail ShadowMeshQuality picks (the second at Medium), through Studio's own instance buffer (t0), vertex buffers and input
 //   layout, with a vertex shader of their position only. Parts whose material cuts by alpha
@@ -45,7 +47,7 @@ public sealed partial class D3DRenderer
 	// beam stops where the light is blocked. view_settings effects.fog_shadows, default on.
 	public static bool FogShadows { get; set; }
 
-	public const int MaximumShadowLights = 8;
+	public const int MaximumShadowLights = 24;
 
 	public const float ShadowNear = 0.05f;
 
@@ -74,6 +76,12 @@ public sealed partial class D3DRenderer
 
 		// A cut-out texture was still loading when the cube was drawn: redrawn a second later.
 		public bool Partial;
+
+		// Drawn with each face's own casters, or with all of them in each (ShadowFaces).
+		public bool Faces;
+
+		// What cast in it when it was drawn (CastersNear).
+		public long Casters;
 	}
 
 	[StructLayout(LayoutKind.Sequential)]
@@ -129,6 +137,12 @@ public sealed partial class D3DRenderer
 
 	public static int ShadowCubesTotal { get; private set; }
 
+	// Cubes kept after a change of the world that did not touch them.
+	public static int ShadowCubesKept { get; private set; }
+
+	// Each face of a cube draws only what is in its pyramid. Switch: view_settings effects.shadow_faces, NCWE_PERF_OFF=shadow-faces.
+	public static bool ShadowFaces { get; set; } = PerfSwitches.On("shadow-faces");
+
 	// Cut-out parts (leaves, fences) in the last cube drawn.
 	public static int ShadowCutParts { get; private set; }
 
@@ -137,7 +151,7 @@ public sealed partial class D3DRenderer
 	private readonly List<string> _casters = new();
 
 	// Called for each preview light by UploadPreviewLights, nearest first (absolute view space).
-	private float ShadowSlotFor(Vector3 light, float radius, Vector3 origin)
+	private float ShadowSlotFor(Vector3 light, float radius, Vector3 origin, in ViewFrustum view)
 	{
 		if (!Shadows || _shadowBroken || _shadowClaimed >= MaximumShadowLights)
 		{
@@ -159,6 +173,11 @@ public sealed partial class D3DRenderer
 		{
 			return 0f;
 		}
+		// One that reaches nothing in view leaves its slot to those that do; its cube stays for when it is seen again.
+		if (!stage && !view.Intersects(new InstanceBounds(light, new Vector3(radius)), origin))
+		{
+			return 0f;
+		}
 		ShadowSlot? slot = _shadowSlots.FirstOrDefault(s => s.Light == light && s.Radius == radius);
 		if (slot == null)
 		{
@@ -171,7 +190,8 @@ public sealed partial class D3DRenderer
 		slot.Frame = _shadowFrame;
 		_shadowClaimed++;
 		int index = Array.IndexOf(_shadowSlots, slot);
-		if (_shadowPending < 0 && ShadowDue(slot))
+		// The nearest that is due, a light without a cube before one whose cube may be out of date.
+		if (ShadowDue(slot) && (_shadowPending < 0 || (slot.Drawn == 0 && _shadowSlots[_shadowPending].Drawn != 0)))
 		{
 			_shadowPending = index;
 		}
@@ -184,11 +204,11 @@ public sealed partial class D3DRenderer
 	private bool ShadowDue(ShadowSlot slot)
 	{
 		long age = Environment.TickCount64 - slot.Drawn;
-		return slot.Drawn == 0 || (slot.World != ShadowStamp && age > 500) || (slot.Partial && age > 1000);
+		return slot.Drawn == 0 || slot.Faces != ShadowFaces || (slot.World != ShadowStamp && age > 500) || (slot.Partial && age > 1000);
 	}
 
 	// For the still-frame gate: a claimed slot still has a cube to draw.
-	private bool ShadowWork() => Shadows && !_shadowBroken && Array.Exists(_shadowSlots, s => s.Frame == _shadowFrame && (s.Drawn == 0 || s.Partial || s.World != ShadowStamp));
+	private bool ShadowWork() => Shadows && !_shadowBroken && Array.Exists(_shadowSlots, s => s.Frame == _shadowFrame && (s.Drawn == 0 || s.Partial || s.Faces != ShadowFaces || s.World != ShadowStamp));
 
 	// Called by UploadPreviewLights before its loop: a new frame of slot claims.
 	private void BeginShadowSlots()
@@ -210,6 +230,13 @@ public sealed partial class D3DRenderer
 		}
 		ShadowSlot slot = _shadowSlots[_shadowPending];
 		_shadowPending = -1;
+		long casters = CastersNear(slot.Light, slot.Radius);
+		if (slot.Drawn != 0 && !slot.Partial && slot.Faces == ShadowFaces && slot.Casters == casters)
+		{
+			slot.World = ShadowStamp;
+			ShadowCubesKept++;
+			return;
+		}
 		try
 		{
 			EnsureShadowPipeline();
@@ -218,6 +245,8 @@ public sealed partial class D3DRenderer
 			Mark(GpuMark.ShadowEnd);
 			slot.Drawn = Environment.TickCount64;
 			slot.World = ShadowStamp;
+			slot.Casters = casters;
+			slot.Faces = ShadowFaces;
 			ShadowCubesDrawn++;
 			ShadowCubesTotal++;
 		}
@@ -241,39 +270,70 @@ public sealed partial class D3DRenderer
 		}
 	}
 
+	// The placements that cast in a light's sphere.
+	private IEnumerable<PreparedPlacement> CastersIn(Vector3 light, float radius) => _worldGroups
+		.Where(g => g.Items.Length > 0 && !g.Released && Meets(g.Bounds, light, radius))
+		.SelectMany(g => g.Items)
+		.Where(p => p.Slot >= 0 && !p.Source.StandsIn && Meets(p.Bounds, light, radius) && _worldLods.ContainsKey(p.Source.MeshHash) && CastsLocal(p.Source));
+
+	// All that a light's cube depends on, whatever the order the world lists it in: each caster's mesh, place, look and level of
+	// detail, and whether its materials and flags are read.
+	private long CastersNear(Vector3 light, float radius)
+	{
+		long sum = MeshShadowFlagsOn ? 1 : 2;
+		foreach (PreparedPlacement p in CastersIn(light, radius))
+		{
+			ulong mesh = p.Source.MeshHash;
+			uint lod = ShadowLod(_worldLods[mesh]);
+			int state = (_lodParts.ContainsKey((mesh, lod)) ? 1 : 0) | (ReadySurface(mesh) != null ? 2 : 0) | (MeshShadowFlagsOn && MeshShadowFlags.MeshFlagsOf(mesh) != null ? 4 : 0);
+			long item = HashCode.Combine(mesh, lod, state, p.Source.Appearance, p.Source.Transform) * 0x9E3779B1L;
+			sum = unchecked(sum + (item ^ (item >> 29)));
+		}
+		return sum;
+	}
+
 	private void DrawShadowCube(int slot, Vector3 light, float radius)
 	{
 		BeginCasterCount();
-		// The placements whose bounds meet the light's sphere, by (mesh, level of detail, appearance).
-		var batches = _worldGroups
-			.Where(g => g.Items.Length > 0 && !g.Released && g.Mesh != 0L && Meets(g.Bounds, light, radius))
-			.SelectMany(g => g.Items)
-			.Where(p => p.Slot >= 0 && !p.Source.Proxy && Meets(p.Bounds, light, radius) && _worldLods.ContainsKey(p.Source.MeshHash) && CastsLocal(p.Source))
+		// The casters by (mesh, level of detail, appearance), each with the faces that see it.
+		var batches = CastersIn(light, radius)
 			.GroupBy(p => (Mesh: p.Source.MeshHash, Lod: ShadowLod(_worldLods[p.Source.MeshHash]), Appearance: p.Source.Appearance))
 			.Where(g => _lodParts.ContainsKey((g.Key.Mesh, g.Key.Lod)))
-			.Select(g => (Parts: ShadowParts(g.Key.Mesh, _lodParts[(g.Key.Mesh, g.Key.Lod)], g.Key.Appearance), Slots: g.Select(p => p.Slot).ToArray()))
+			.Select(g => (Parts: ShadowParts(g.Key.Mesh, _lodParts[(g.Key.Mesh, g.Key.Lod)], g.Key.Appearance),
+				Casters: g.Select(p => (p.Slot, Faces: ShadowFaces ? CubeFaces.Seen(p.Bounds.Center - light, p.Bounds.Extents) : 63)).ToArray()))
 			.ToArray();
-		int total = batches.Sum(b => b.Slots.Length);
 		CubeCastersSkipped = EndCasterCount();
+		// The slots face by face: where each batch starts in a face, and how many of it.
+		var ranges = new (int Start, int Count)[6, batches.Length];
+		var slots = new List<int>();
+		for (int face = 0; face < 6; face++)
+		{
+			for (int i = 0; i < batches.Length; i++)
+			{
+				int start = slots.Count;
+				foreach (var (at, faces) in batches[i].Casters)
+				{
+					if ((faces & 1 << face) != 0)
+					{
+						slots.Add(at);
+					}
+				}
+				ranges[face, i] = (start, slots.Count - start);
+			}
+		}
+		int total = slots.Count;
 		if (total > _shadowSlotCapacity)
 		{
 			_shadowSlotStream?.Dispose();
 			_shadowSlotCapacity = Math.Max(4096, total * 3 / 2);
 			_shadowSlotStream = Device.CreateBuffer((uint)(_shadowSlotCapacity * 4), BindFlags.VertexBuffer, ResourceUsage.Dynamic, CpuAccessFlags.Write);
 		}
-		int[] starts = new int[batches.Length];
 		if (total > 0)
 		{
 			MappedSubresource mapped = Context.Map(_shadowSlotStream!, 0u, MapMode.WriteDiscard);
 			try
 			{
-				int at = 0;
-				foreach (var (batch, i) in batches.Select((b, i) => (b, i)))
-				{
-					starts[i] = at;
-					Marshal.Copy(batch.Slots, 0, mapped.DataPointer + at * 4, batch.Slots.Length);
-					at += batch.Slots.Length;
-				}
+				Marshal.Copy(slots.ToArray(), 0, mapped.DataPointer, total);
 			}
 			finally
 			{
@@ -313,7 +373,7 @@ public sealed partial class D3DRenderer
 			Context.IASetInputLayout(_instanceLayout);
 			Context.VSSetShader(_shadowVs);
 			Context.PSSetShader(null);
-			Array.ForEach(solid, d => DrawShadowPart(d.Part.Part, batches[d.Batch].Slots.Length, starts[d.Batch]));
+			Array.ForEach(solid, d => DrawShadowPart(d.Part.Part, ranges[face, d.Batch].Count, ranges[face, d.Batch].Start));
 			if (cut.Length == 0)
 			{
 				return;
@@ -323,11 +383,15 @@ public sealed partial class D3DRenderer
 			Context.PSSetShader(_shadowClipPs);
 			Array.ForEach(cut, d =>
 			{
+				if (ranges[face, d.Batch].Count == 0)
+				{
+					return;
+				}
 				var clip = new ShadowClipGpu { UvTransform = d.Part.UvTransform, Cut = new Vector4(d.Part.Threshold, d.Part.Alpha, 0f, 0f) };
 				Context.UpdateSubresource(in clip, _shadowClipConstants!);
 				Context.PSSetShaderResource(125u, d.Part.Base);
 				Context.IASetVertexBuffer(2u, d.Part.Uv!, 8u);
-				DrawShadowPart(d.Part.Part, batches[d.Batch].Slots.Length, starts[d.Batch]);
+				DrawShadowPart(d.Part.Part, ranges[face, d.Batch].Count, ranges[face, d.Batch].Start);
 			});
 		});
 		// The scene's own shaders own these slots: nothing of the shadow pass stays bound.
@@ -337,6 +401,10 @@ public sealed partial class D3DRenderer
 
 	private void DrawShadowPart(GpuPart part, int count, int start)
 	{
+		if (count == 0)
+		{
+			return;
+		}
 		Context.IASetVertexBuffer(0u, part.Vertices, 24u);
 		Context.IASetIndexBuffer(part.Indices, Format.R32_UInt, 0u);
 		Context.DrawIndexedInstanced(part.Count, (uint)count, 0u, 0, (uint)start);

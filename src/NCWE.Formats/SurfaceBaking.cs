@@ -199,7 +199,8 @@ public sealed partial class GameArchiveIndex
     // rendRenderMultilayerMaskBlobPC: a BC4 atlas of (tile + 2)-pixel tiles and a tile table;
     // per tile cell, a start index and a bit per layer present; each present layer has one
     // entry (atlas tile x/y, mip shift x/y). High-resolution cells come first, then the
-    // low-resolution grid. Decoded straight to `target` pixels (nearest), one byte per pixel.
+    // low-resolution grid. Decoded straight to `target` pixels, one byte per pixel; a cell stored smaller is read between
+    // its texels, as the game samples it (each tile has a texel of its neighbours around it).
     private static MaskImage[] ReadMasks(Multilayer_Mask mask, int target)
     {
         if (mask.RenderResourceBlob.RenderResourceBlobPC.Chunk is not rendRenderMultilayerMaskBlobPC blob) throw new InvalidDataException("No mask blob.");
@@ -244,11 +245,13 @@ public sealed partial class GameArchiveIndex
             if (start + rank >= tiles.Length) return false;
             uint entry = tiles[start + rank];
             uint ax = entry & 0x3FF, ay = (entry >> 10) & 0x3FF, shiftX = (entry >> 20) & 0xF, shiftY = (entry >> 24) & 0xF, stride = tileSize + 2;
-            uint px = Math.Min((x >> (int)shiftX) % tileSize, tileSize - 1) + 1 + ax * stride;
-            uint py = Math.Min((y >> (int)shiftY) % tileSize, tileSize - 1) + 1 + ay * stride;
-            uint at = px + py * atlasWidth;
-            if (at >= atlas.Length) return false;
-            value = atlas[at]; return true;
+            // The pixel's middle, in the tile's own texels (counted from their middles; the first is the border's).
+            float px = (x + .5f) / (1u << (int)shiftX) % tileSize + .5f, py = (y + .5f) / (1u << (int)shiftY) % tileSize + .5f;
+            uint column = (uint)px, row = (uint)py; float fx = px - column, fy = py - row;
+            uint at = column + ax * stride + (row + ay * stride) * atlasWidth;
+            if (at + atlasWidth + 1 >= atlas.Length) { if (at >= atlas.Length) return false; value = atlas[at]; return true; }
+            float top = atlas[at] + (atlas[at + 1] - atlas[at]) * fx, bottom = atlas[at + atlasWidth] + (atlas[at + atlasWidth + 1] - atlas[at + atlasWidth]) * fx;
+            value = (byte)(top + (bottom - top) * fy + .5f); return true;
         }
     }
 

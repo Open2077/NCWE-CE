@@ -395,10 +395,10 @@ public static class GizmoAxes
 			SurfaceNote(_session == null ? "no session seen yet" : "no rendered camera");
 			return null;
 		}
-		// The pointer as Studio feeds ImGui (viewport pixels), over the scene's pixel size (the size
+		// The pointer as Studio feeds ImGui (viewport pixels), over the view's pixel size (the size
 		// Studio's own picking passes as the viewport).
 		Vector2 pixel = at ?? ImGuiNET.ImGui.GetIO().MousePos;
-		Vector2 viewport = new(Math.Max(1, D3DRenderer.Current.SceneWidth), Math.Max(1, D3DRenderer.Current.SceneHeight));
+		Vector2 viewport = new(Math.Max(1, D3DRenderer.Current.ViewWidth), Math.Max(1, D3DRenderer.Current.ViewHeight));
 		Ray3 ray = ScenePicking.ViewRay(pixel, viewport, frame.View, frame.Projection);
 		HashSet<string> selected = _session.SelectionSet;
 		Func<DrawnPlacement, bool> accept = item => !selected.Contains(item.Id);

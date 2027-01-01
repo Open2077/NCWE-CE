@@ -24,7 +24,8 @@ public sealed class SurfaceDiskCache
     // v8: the Earth, its moon and the stars of the orbital station wear their templates' pictures (they were grey spheres).
     // v9: after the materials, a block of what they carry beyond their JSON (layer microblends, hologram looks,
     // animation, transparent screens, template names; SurfaceSideCache).
-    public const string Conversion = "ncwe-surface-v9";
+    // v11: glass carries its template's parameters (GlassPane).
+    public const string Conversion = "ncwe-surface-v14";
     private const string VersionPrefix = "ncwe-surface-";
     private const uint Magic = 0x3153434E; // "NCS1"
     private static readonly JsonSerializerOptions Options = new() { IncludeFields = true, NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };

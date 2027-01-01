@@ -107,6 +107,17 @@ public static class MeshShadowFlags
 
 	public static int Pending => Volatile.Read(ref _pending);
 
+	// The project's own meshes, by object id: the pair its node will carry, and the game mesh whose flags a Default defers to (an
+	// edited or a dressed mesh is drawn under a key of its own).
+	private static readonly ConcurrentDictionary<string, (int Sun, int Local, ulong Mesh)> Project = new(StringComparer.Ordinal);
+
+	// Told as the project's objects are published: the copied node's, else Default.
+	public static void SetProject(AuthoredPlacement item)
+	{
+		(int Sun, int Local) pair = item.Template is { } copied ? NodeFlags(copied.ObjectId) ?? default : default;
+		Project[item.Id] = (pair.Sun, pair.Local, item.Mesh.Hash);
+	}
+
 	// The placement's node pair, by Studio's placement id: (sun, local), each 0 Default, 1 Always, 2 Never; null when its sector
 	// was not captured.
 	public static (int Sun, int Local)? NodeFlags(string id)
@@ -165,7 +176,15 @@ public static class MeshShadowFlags
 	// Whether the placement casts into the sun's map and into the lamps' maps. A pair or a mesh not read yet casts, as in Studio.
 	public static (bool Sun, bool Local) Casts(string id, ulong mesh)
 	{
-		(int Sun, int Local)? node = NodeFlags(id);
+		(int Sun, int Local)? node;
+		if (Project.TryGetValue(id, out var own))
+		{
+			(node, mesh) = ((own.Sun, own.Local), own.Mesh);
+		}
+		else
+		{
+			node = NodeFlags(id);
+		}
 		if (node is not { } n)
 		{
 			return (true, true);

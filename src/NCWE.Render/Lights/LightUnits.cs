@@ -6,14 +6,12 @@
 //, so a nit light and a lumen light of the same number lit alike.
 // For a game light whose node LightNodeFeed holds, UploadPreviewLights replaces the
 // colour by: linear colour (sRGB to linear) x luminous intensity in candela x 2^EV x Scale.
-// - Colour (B2): Studio shows the temperature's colour alone when one is set and drops `color`.
-//   Of 2 785 game lights read around the jungle and the city hall, 477 set a temperature and 345
-//   of those also a non-white colour, so the game multiplies the two (inferred from that data, as
-//   Unreal does): linear(color) x linear(Kelvin(temperature)). 16 lights follow the sky's colour
-//   (envColorGroup ECG_Sky), which the preview does not read. A light
-// with no game node (project, effect) keeps Studio's intensity, its colour taken to linear.
-// - Intensity (hypothesis: the conventions of physically based engines, which share these five
-//   units; no source gives the game's own formula, _docs § 5.6): lumen I = flux / 4 pi; watt
+// - Colour, as the game multiplies it (exe 2.5): linear(color) x the temperature's colour at a luminance of 1 (Krystek's
+//   approximation of the black body, as Unreal's). 16 lights follow the sky's colour (envColorGroup ECG_Sky), which the
+//   preview does not read. A light with no node (effect) keeps Studio's intensity, its colour taken to linear.
+// - Intensity: lumen I = flux / 4 pi for every type of light, as the game does (a spot's cone and an area's size do not count).
+//   The game takes the number so whatever the unit (exe 2.5: x 2^EV / 4 pi, the unit never read), and so does this with the
+//   game's exposure. Without it, the other units follow the conventions of physically based engines: watt
 //   flux = W x 683 lm/W, then as lumen; nit I = L x the source's projected area (sphere pi r^2,
 //   capsule pi r^2 + 2 r length, r = sourceRadius, at least 1 cm); EV100 L = 2^(EV100 - 3) nit, then
 //   as nit; lux (directional) keeps Studio's colour.
@@ -64,7 +62,7 @@ public sealed partial class D3DRenderer
 		int unit = Array.IndexOf(UnitNames, node.Unit);
 		// LightStore.CandelaOf: the Inspector and the preview share one formula. The capsule
 		// term counts for area lights only: a point light keeps areaShape ALS_Capsule from NewLight.
-		float candela = (float)NCWE.Core.LightStore.CandelaOf(node.Intensity, node.Unit, node.SourceRadius, node.CapsuleLength,
+		float candela = GameExposed ? node.Intensity / (4f * MathF.PI) : (float)NCWE.Core.LightStore.CandelaOf(node.Intensity, node.Unit, node.SourceRadius, node.CapsuleLength,
 			node.Type == "LT_Area" && node.AreaShape == "ALS_Capsule");
 		if (unit < 0 || !float.IsFinite(candela))
 		{
@@ -72,22 +70,12 @@ public sealed partial class D3DRenderer
 		}
 		_unitCounts[unit]++;
 		// The node's colour, times its temperature's blackbody colour when one is set (B2), in linear.
-		Vector3 linear = Linear(node.Color) * (node.Temperature > 0f ? Linear(Kelvin(node.Temperature)) : Vector3.One);
-		return linear * candela * MathF.Pow(2f, node.EV) * (4f * MathF.PI / 45f) * LightUnitScale;
+		Vector3 linear = LampColour.Of(node.Color, node.Temperature);
+		return linear * candela * MathF.Pow(2f, node.EV) * CandelaColour;
 	}
 
-	private static Vector3 Linear(Vector3 srgb) => new(MathF.Pow(Math.Clamp(srgb.X, 0f, 1f), 2.2f), MathF.Pow(Math.Clamp(srgb.Y, 0f, 1f), 2.2f), MathF.Pow(Math.Clamp(srgb.Z, 0f, 1f), 2.2f));
-
-	// Blackbody colour in sRGB 0..1, the approximation NCWE itself uses (Tanner Helland, NCWE-CE
-	// Elements.cs Kelvin), so a project light and a game light of one temperature match.
-	private static Vector3 Kelvin(float kelvin)
-	{
-		float t = Math.Clamp(kelvin, 1000f, 40000f) / 100f;
-		float r = t <= 66f ? 255f : 329.698727446f * MathF.Pow(t - 60f, -0.1332047592f);
-		float g = t <= 66f ? 99.4708025861f * MathF.Log(t) - 161.1195681661f : 288.1221695283f * MathF.Pow(t - 60f, -0.0755148492f);
-		float b = t >= 66f ? 255f : t <= 19f ? 0f : 138.5177312231f * MathF.Log(t - 10f) - 305.0447927307f;
-		return Vector3.Clamp(new Vector3(r, g, b) / 255f, Vector3.Zero, Vector3.One);
-	}
+	// A candela in the colours of the uploaded lights.
+	private static float CandelaColour => 4f * MathF.PI / 45f * LightUnitScale;
 
 	// A colour scaled by an unknown intensity, to linear: c = k x d with the brightest channel of d
 	// at 1 (true of Studio's Kelvin colours and of most authored colours), so linear = c x d^1.2.

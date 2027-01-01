@@ -935,7 +935,7 @@ void MaskCS(uint3 id : SV_DispatchThreadID) {
 		while (job.Group < job.Groups.Length)
 		{
 			PreparedGroup g = job.Groups[job.Group];
-			if (job.Item == 0 && (g.Items.Length == 0 || g.Released || g.Mesh == 0L || !Reaches(g.Bounds)))
+			if (job.Item == 0 && (g.Items.Length == 0 || g.Released || !Reaches(g.Bounds)))
 			{
 				job.Group++;
 				continue;

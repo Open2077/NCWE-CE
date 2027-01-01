@@ -3,7 +3,7 @@
 // Reading a sector's fog nodes means parsing the whole streaming sector (up to about 1 MB, up to
 // 2 s of one core). Done at every launch, that work ran while Studio streamed its own sectors and
 // the UI flickered. Each sector is now parsed once: its fog values go to
-// Cache\Fog-v1.json in the state folder, read back at the next launch.
+// Cache\Fog-v2.json in the state folder, read back at the next launch.
 // The file names the game build it was read from (Cyberpunk2077.exe's product version and date):
 // another build starts an empty cache. Deleting the file is safe.
 using System;
@@ -28,7 +28,7 @@ internal static class FogDiskCache
 
 	private const int FlushDelayMs = 3000;
 
-	private static readonly string FilePath = StudioState.Moved(Path.Combine("Cache", "Fog-v1.json"), "local-patch-fog-v1.json");
+	private static readonly string FilePath = StudioState.Moved(Path.Combine("Cache", "Fog-v2.json"), "local-patch-fog-v2.json");
 
 	private static readonly object Gate = new object();
 
@@ -133,18 +133,19 @@ internal static class FogDiskCache
 		}
 	}
 
-	// [node, r, g, b, density, absolute, density falloff, blend falloff, ambient scale, visible]
+	// [node, r, g, b, density, absolute, density falloff, blend falloff, ambient scale, visible, absorption, thins with height, priority]
 	private static JsonNode Encode(Entry e)
 	{
 		FogParams p = e.Params;
-		return new JsonArray(e.Node, p.Color.X, p.Color.Y, p.Color.Z, p.DensityFactor, p.Absolute ? 1 : 0, p.DensityFalloff, p.BlendFalloff, p.AmbientScale, p.Visible ? 1 : 0);
+		return new JsonArray(e.Node, p.Color.X, p.Color.Y, p.Color.Z, p.DensityFactor, p.Absolute ? 1 : 0, p.DensityFalloff, p.BlendFalloff, p.AmbientScale, p.Visible ? 1 : 0,
+			p.Absorption, p.Thins ? 1 : 0, p.Priority);
 	}
 
 	private static Entry Decode(JsonNode? node)
 	{
 		JsonArray a = node as JsonArray ?? throw new FormatException("a fog entry is not an array");
 		float F(int i) => a[i]!.GetValue<float>();
-		return new Entry(a[0]!.GetValue<int>(), new FogParams(new Vector3(F(1), F(2), F(3)), F(4), F(5) != 0, F(6), F(7), F(8), F(9) != 0));
+		return new Entry(a[0]!.GetValue<int>(), new FogParams(new Vector3(F(1), F(2), F(3)), F(4), F(5) != 0, F(6), F(7), F(8), F(9) != 0, F(10), F(11) != 0, (int)F(12)));
 	}
 
 	// The game build: Cyberpunk2077.exe's product version and write time, under GameArchiveIndex.GameDirectory.

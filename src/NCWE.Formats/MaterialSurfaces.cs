@@ -23,7 +23,7 @@ public sealed partial class GameArchiveIndex
     internal sealed record MaterialChain(string Template, Dictionary<string, IRedType> Values) { public bool Masked { get; init; } }
     private sealed record SurfaceLayerTemplate(ulong Color, ulong Normal, ulong Roughness, ulong Metalness, float Tiling,
         Dictionary<string, Vector3> ColorScales, Dictionary<string, float> NormalStrengths,
-        Dictionary<string, Vector2> RoughIn, Dictionary<string, Vector2> RoughOut, Dictionary<string, Vector2> MetalIn, Dictionary<string, Vector2> MetalOut);
+        Dictionary<string, Vector2> RoughIn, Dictionary<string, Vector2> RoughOut, Dictionary<string, Vector2> MetalIn, Dictionary<string, Vector2> MetalOut, Vector4 TintLevels);
 
     private readonly ConcurrentDictionary<ulong, MaterialChain?> _materialChains = new();
     private readonly ConcurrentDictionary<ulong, MaterialLayer[]?> _surfaceSetups = new();
@@ -465,6 +465,22 @@ public sealed partial class GameArchiveIndex
                 BaseColor = Tex(v, "WindowTexture"), Emissive = Tex(v, "RoomAtlas"), Normal = Tex(v, "Normal"), Roughness = Tex(v, "Roughness"),
                 Tint = Color(v, "TintColorAtNight") ?? new(1f, .72f, .45f), EmissiveIntensity = Intensity(F(v, "EmissiveEV", 4)), NormalStrength = F(v, "NormalStrength", 1)
             };
+        if (t.EndsWith("\\glass.mt", StringComparison.Ordinal) || t.EndsWith("\\glass_onesided.mt", StringComparison.Ordinal))
+        {
+            var defaults = TemplateDefaults(t);
+            float P(string name, float fallback) => F(v, name, F(defaults, name, fallback));
+            Vector4 Tile(string name) => V4(v, name) ?? V4(defaults, name) ?? new(1, 1, 0, 0);
+            return new(key, SurfaceKind.Glass)
+            {
+                Tint = Color(v, "TintColor") ?? Color(defaults, "TintColor") ?? new(.789f), Opacity = Math.Clamp(P("Opacity", 1), 0, 1),
+                Normal = Tex(v, "Normal"), Roughness = Tex(v, "Roughness"), BaseColor = Tex(v, "MaskTexture"), NormalStrength = P("NormalStrength", 1),
+                UvTransform = new(P("UvTilingX", 1), P("UvTilingY", 1), P("UvOffsetX", 0), P("UvOffsetY", 0)),
+                Pane = new(Color(v, "GlassSpecularColor") ?? Color(defaults, "GlassSpecularColor") ?? Vector3.One, Math.Clamp(P("MaskOpacity", 0), 0, 1), P("FresnelBias", 1),
+                    P("FrontFacesReflectionPower", 1), P("BackFacesReflectionPower", 1), P("OpacityBackFace", 0), P("GlassRoughnessBias", -1), P("MaskRoughnessBias", 0),
+                    P("SurfaceMetalness", 0), P("NormalMapAffectsSpecular", 1), Tex(v, "GlassTint"),
+                    Tile("RoughnessTileAndOffset"), Tile("NormalTileAndOffset"), Tile("GlassTintTileAndOffset"))
+            };
+        }
         if (t.Contains("glass"))
             return new(key, SurfaceKind.Glass)
             {
@@ -476,6 +492,7 @@ public sealed partial class GameArchiveIndex
         {
             var color = Color(v, "DiffuseColor") ?? Vector3.One;
             bool emissive = t.Contains("emissive");
+            if (MeshDecal(key, t, v) is { } mixed) return mixed;
             return new(key, SurfaceKind.Decal)
             {
                 BaseColor = Tex(v, "DiffuseTexture"), Normal = Tex(v, "NormalTexture"), Roughness = Tex(v, "RoughnessTexture"), Metalness = Tex(v, "MetalnessTexture"),
@@ -506,8 +523,15 @@ public sealed partial class GameArchiveIndex
         if (EmissiveTemplates.Any(t.Contains))
         {
             var given = Color(v, "color", "Color", "ColorOneStart", "EmissiveColor", "EmissiveColor1");
-            float ev = F(v, "EmissiveEV", F(v, "Emissive", 4));
+            bool sign = t.Contains("signages"), solid = t.Contains("parallaxscreen") && !t.Contains("transparent"), clear = t.Contains("parallaxscreen_transparent");
+            // Each template's own strength where the instance sets none.
+            float ev = F(v, "EmissiveEV", F(v, "Emissive", sign ? 8.10361481f : solid ? 7 : clear ? 1 : 4));
             ulong picture = Tex(v, "MainTexture", "ParalaxTexture", "AdTexture", "SignTexture", "tex1", "DiffuseTexture");
+            // A sign of one color never reads its picture; the others pick their colors by it.
+            bool uniform = sign && F(v, "UniformColor", 0) != 0;
+            if (uniform) picture = 0;
+            else if (sign && picture == 0) picture = CustomMeshInfo.Fnv1a64(@"base\fx\textures\other\plazma_mask.xbm");
+            if (sign) given ??= new(1, 0, 0);
             // A screen whose content comes at runtime (no picture, no color): a muted glow, not white.
             bool blank = picture == 0 && given is null;
             var color = blank ? new Vector3(.15f, .35f, .6f) : given ?? Vector3.One;
@@ -518,7 +542,11 @@ public sealed partial class GameArchiveIndex
             return new(key, SurfaceKind.Emissive)
             {
                 BaseColor = picture, EmissiveColor = color, EmissiveIntensity = blank ? .15f : Intensity(ev), BaseColorScale = new(color, 1),
-                Screen = new(columns * rows > 1 ? columns : 0, columns * rows > 1 ? rows : 0, Math.Max(0, F(v, "PlaySpeed", 0)), screen ? 1 : 0)
+                Screen = new(columns * rows > 1 ? columns : 0, columns * rows > 1 ? rows : 0, Math.Max(0, F(v, "PlaySpeed", 0)), screen ? 1 : 0),
+                Picture = solid ? ScreenOf(v) : clear && V4(v, "TexHSVControl") is { } turn ? new(new(turn.X, turn.Y, turn.Z)) : null,
+                Sign = sign ? SignOf(v, uniform) : null,
+                RoughnessScale = sign || solid ? 0 : 1, RoughnessBias = sign ? F(v, "Roughness", .151951f) : solid ? F(v, "Roughness", .1f) : 0,
+                MetalnessBias = sign ? F(v, "Metalness", 0) : solid ? F(v, "Metalness", .9f) : 0
             };
         }
         // metal_base family and the rest of the standard surfaces.
@@ -557,6 +585,8 @@ public sealed partial class GameArchiveIndex
     private SurfaceMaterial? Multilayer(Dictionary<string, IRedType> v)
     {
         ulong setup = Tex(v, "MultilayerSetup"), mask = Tex(v, "MultilayerMask");
+        // A setup named but in no archive has no layers to lay: the game draws the part black (seen on a cut appearance of its own props).
+        if (setup != 0 && Find(setup) is null) return new($"ml-missing:{setup:x16}", SurfaceKind.Standard) { BaseColorScale = new(0, 0, 0, 1) };
         if (setup == 0 || mask == 0 || SurfaceSetup(setup) is not { Length: > 0 } layers) return null;
         ulong normal = Tex(v, "GlobalNormal");
         var scale = V4(v, "GlobalNormalUVScale"); var bias = V4(v, "GlobalNormalUVBias");
@@ -586,7 +616,7 @@ public sealed partial class GameArchiveIndex
                     var metalIn = Levels(t?.MetalIn, layer.MetalLevelsIn); var metalOut = Levels(t?.MetalOut, layer.MetalLevelsOut);
                     var built = new MaterialLayer(t?.Color ?? 0, t?.Normal ?? 0, t?.Roughness ?? 0, t?.Metalness ?? 0, color, (float)layer.MatTile * (t?.Tiling ?? 1),
                         new((float)layer.OffsetU, (float)layer.OffsetV), (float)layer.Opacity, strength,
-                        new(roughIn.X, roughIn.Y, roughOut.X, roughOut.Y), new(metalIn.X, metalIn.Y, metalOut.X, metalOut.Y));
+                        new(roughIn.X, roughIn.Y, roughOut.X, roughOut.Y), new(metalIn.X, metalIn.Y, metalOut.X, metalOut.Y)) { TintLevels = t?.TintLevels ?? MaterialLayer.TintedAll };
                     LayerMicroblendCapture.Capture(built, layer);
                     layers.Add(built);
                 }
@@ -595,6 +625,18 @@ public sealed partial class GameArchiveIndex
         }
         catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException or InvalidCastException) { return null; }
     });
+
+    // Left out of the file, they read as zeros here; the game's class starts them at (0, 1).
+    private static Vector4 TintLevels(Multilayer_LayerTemplate t)
+    {
+        static Vector2 Pair(IEnumerable<CFloat>? values)
+        {
+            var v = values?.Select(x => (float)x).ToArray() ?? [];
+            return v.Length < 2 || (v[0] == 0 && v[1] == 0) ? new(0, 1) : new(v[0], v[1]);
+        }
+        var into = Pair(t.ColorMaskLevelsIn); var from = Pair(t.ColorMaskLevelsOut);
+        return new(into.X, into.Y, from.X, from.Y);
+    }
 
     private SurfaceLayerTemplate? SurfaceTemplate(ulong hash) => hash == 0 ? null : _surfaceTemplates.GetOrAdd(hash, h =>
     {
@@ -616,13 +658,39 @@ public sealed partial class GameArchiveIndex
                 }
                 float tiling = (float)t.TilingMultiplier;
                 return new SurfaceLayerTemplate(t.ColorTexture.DepotPath.GetRedHash(), t.NormalTexture.DepotPath.GetRedHash(), t.RoughnessTexture.DepotPath.GetRedHash(),
-                    t.MetalnessTexture.DepotPath.GetRedHash(), tiling > 0 ? tiling : 1, colors, strengths, Levels(o.RoughLevelsIn), Levels(o.RoughLevelsOut), Levels(o.MetalLevelsIn), Levels(o.MetalLevelsOut));
+                    t.MetalnessTexture.DepotPath.GetRedHash(), tiling > 0 ? tiling : 1, colors, strengths, Levels(o.RoughLevelsIn), Levels(o.RoughLevelsOut), Levels(o.MetalLevelsIn), Levels(o.MetalLevelsOut), TintLevels(t));
             });
         }
         catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException or InvalidCastException) { return null; }
     });
 
     // --- Parameter values ---------------------------------------------------------------------
+
+    // The templates whose mix was read in the game's shaders (DecalBlend); null for the others.
+    private SurfaceMaterial? MeshDecal(string key, string template, Dictionary<string, IRedType> v)
+    {
+        string name = template[(template.LastIndexOf('\\') + 1)..];
+        bool recolored = name == "mesh_decal_gradientmap_recolor.mt";
+        if (!recolored && name is not ("mesh_decal.mt" or "mesh_decal_parallax.mt")) return null;
+        var defaults = TemplateDefaults(template);
+        float P(string parameter, float fallback) => F(v, parameter, F(defaults, parameter, fallback));
+        ulong T(string parameter) => Tex(v, parameter) is not 0 and var own ? own : Tex(defaults, parameter);
+        float share = Math.Clamp(P("SecondaryMaskInfluence", 0), 0, 1);
+        bool ownMask = !recolored && P("UseNormalAlphaTex", 0) > .5f;
+        return new(key, SurfaceKind.Decal)
+        {
+            BaseColor = T("DiffuseTexture"), Normal = Tex(v, "NormalTexture"), Roughness = Tex(v, "RoughnessTexture"), Metalness = recolored ? 0 : Tex(v, "MetalnessTexture"),
+            BaseColorScale = new(Color(v, "DiffuseColor") ?? Color(defaults, "DiffuseColor") ?? Vector3.One, 1),
+            RoughnessScale = P("RoughnessScale", 1), RoughnessBias = P("RoughnessBias", 0), MetalnessScale = P("MetalnessScale", 1), MetalnessBias = P("MetalnessBias", 0),
+            UvTransform = new(P("UVScaleX", 1), P("UVScaleY", 1), P("UVOffsetX", 0), P("UVOffsetY", 0)),
+            Decal = new(P("DiffuseAlpha", 0), P("NormalAlpha", 0), P("RoughnessMetalnessAlpha", 0))
+            {
+                Second = share > 0 ? Tex(v, "SecondaryMask") : 0, SecondTile = P("SecondaryMaskUVScale", 1), SecondShare = share, Contrast = P("AlphaMaskContrast", 0),
+                OwnReliefMask = ownMask, ReliefMask = ownMask ? Tex(v, "NormalAlphaTex") : 0, Leaning = P("NormalsBlendingMode", 0) > .5f,
+                Gradient = recolored ? T("GradientMap") : 0, Mask = recolored ? T("MaskTexture") : 0
+            }
+        };
+    }
 
     private static ulong Tex(Dictionary<string, IRedType> v, params string[] keys)
     {
@@ -632,6 +700,18 @@ public sealed partial class GameArchiveIndex
     private static float F(Dictionary<string, IRedType> v, string key, float fallback) => v.TryGetValue(key, out var value) && value is CFloat f && float.IsFinite(f) ? f : fallback;
     private static Vector4? V4(Dictionary<string, IRedType> v, string key) => v.TryGetValue(key, out var value) && value is WolvenKit.RED4.Types.Vector4 q ? new((float)q.X, (float)q.Y, (float)q.Z, (float)q.W) : null;
     // Material colors are 8-bit sRGB: returned linear.
+    // The templates' own values stand for what an instance leaves out (parallaxscreen.mt, signages.mt).
+    private static ScreenPicture ScreenOf(Dictionary<string, IRedType> v)
+    {
+        var turn = V4(v, "HSV_Mod") ?? new(0, 1, 0, -1); var weights = V4(v, "IntensityPerLayer") ?? new(1, .25f, .06f, 0);
+        return new(new(turn.X, turn.Y, 1), new(weights.X, weights.Y, weights.Z), F(v, "LayersSeparation", .1f), F(v, "ImageScale", 1.05f), F(v, "FixForBlack", 1));
+    }
+    private static SignColors SignOf(Dictionary<string, IRedType> v, bool uniform)
+    {
+        Vector3 Own(string key, byte r, byte g, byte b) => Color(v, key) ?? new(Linear(r), Linear(g), Linear(b));
+        return new(uniform, Own("ColorOneEnd", 255, 135, 135), Own("ColorTwo", 8, 255, 237), Own("ColorThree", 57, 170, 86), Own("ColorFour", 0, 145, 226), Own("ColorFive", 0, 0, 0), Own("ColorSix", 92, 0, 122),
+            F(v, "ColorGradientScale", 1), F(v, "HorizontalOrVerticalGradient", 0), F(v, "GradientStartPosition", 0));
+    }
     private static Vector3? Color(Dictionary<string, IRedType> v, params string[] keys)
     {
         foreach (var key in keys)

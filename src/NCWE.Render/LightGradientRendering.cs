@@ -114,9 +114,9 @@ public sealed partial class D3DRenderer
       // The editor's distance haze dims it as it dims what it lights.
       if (EyeFog.w > 0) mask *= exp(-distance*EyeFog.w);
       // Selected: the plane itself shows, as a faint sheet of the selection's color.
-      if (v.color.w > 1.5) return float4(Display(color*ParticleInfo.z)*mask + pow(saturate(v.color.rgb), 1/2.2)*.2, saturate(blended*mask + .2));
+      if (v.color.w > 1.5) return float4(DisplayAt(v.position.xy, color*(StudioParams[13].z > 0 ? StudioParams[13].z : ParticleInfo.z*LampDay()))*mask + pow(saturate(v.color.rgb), 1/2.2)*.2, saturate(blended*mask + .2));
       clip(mask - .0005);
-      return float4(Display(color*ParticleInfo.z)*mask, saturate(blended*mask));
+      return float4(DisplayAt(v.position.xy, color*(StudioParams[13].z > 0 ? StudioParams[13].z : ParticleInfo.z*LampDay()))*mask, saturate(blended*mask));
     }
     """;
 }

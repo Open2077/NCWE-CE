@@ -127,6 +127,21 @@ internal static class ToolbarCompact
 		ResetButton wireReset = RenderMenu.Reset(() => $"{RenderMenu.WireRangeDefault:0} m", () => Math.Abs(D3DRenderer.WireRange - RenderMenu.WireRangeDefault) < 0.5f,
 			() => { RenderMenu.SetWireRange(RenderMenu.WireRangeDefault); wire.Set(RenderMenu.WireRangeDefault); });
 
+		// How far icons show: the project's own elements, and the game's (View > Icons turns each on or off). A log
+		// slider, for the close distances a furnished interior needs.
+		StudioSettings prefs = studio.Window._settings;
+		SliderField IconDistance(Action<float> set)
+		{
+			var field = new SliderField(StudioSession.MinimumIconRange, StudioSession.MaximumIconRange, 1, null, new NumberField(StudioSession.MinimumIconRange, StudioSession.MaximumIconRange, 1, 0, "m"), log: true);
+			field.Box!.Changed = v => RenderMenu.Safe("icon distance", () => { set((float)v); RenderMenu.RefreshResets(); });
+			return field;
+		}
+		const float projectIconDefault = 75, gameIconDefault = 50;
+		SliderField projectIcons = IconDistance(v => studio.Window.SetProjectIcons(null, v));
+		SliderField gameIcons = IconDistance(studio.Window.SetIconRange);
+		ResetButton projectIconsReset = RenderMenu.Reset(() => $"{projectIconDefault:0} m", () => Math.Abs(prefs.ProjectIconRange - projectIconDefault) < 0.5f, () => { studio.Window.SetProjectIcons(null, projectIconDefault); projectIcons.Set(projectIconDefault); RenderMenu.RefreshResets(); });
+		ResetButton gameIconsReset = RenderMenu.Reset(() => $"{gameIconDefault:0} m", () => Math.Abs(prefs.IconRange - gameIconDefault) < 0.5f, () => { studio.Window.SetIconRange(gameIconDefault); gameIcons.Set(gameIconDefault); RenderMenu.RefreshResets(); });
+
 		toolbar.Children.Remove(speedPanel);
 		speedPanel.Margin = new Thickness(0);
 		// Its own speed icon would repeat the row's icon.
@@ -143,8 +158,10 @@ internal static class ToolbarCompact
 				new TextBlock { Text = L.T("Camera"), FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
 				RenderMenu.Line("\uEC4A", L.T("Fly speed"), speedPanel, speedReset),
 				RenderMenu.Line("\uE722", L.T("Field of view"), fov.Panel, fovReset),
-				RenderMenu.Note(L.T("The wheel over the view changes the speed, Ctrl+wheel the field of view.")),
+				RenderMenu.Note(L.T("The wheel over the view changes the speed, Ctrl+wheel the field of view, Ctrl+Shift+wheel how far your project's icons show.")),
 				new TextBlock { Text = L.T("Display"), FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) },
+				RenderMenu.Tip(RenderMenu.Line("\uE707", L.T("Your project's icons within"), projectIcons.Panel, projectIconsReset), L.T("Icons farther than this are hidden; the selected ones always show. Also Ctrl+Shift+wheel in the 3D view.")),
+				RenderMenu.Tip(RenderMenu.Line("\uE707", L.T("The game's icons within"), gameIcons.Panel, gameIconsReset), L.T("The game's lights, effects, sounds and doors. View > Icons turns them on or off.")),
 				RenderMenu.Tip(RenderMenu.Line("\uE8B3", L.T("Selection tint"), tint.Panel, tintReset), L.T("How strongly the selection colours the object. 0 keeps its true look.")),
 				RenderMenu.Tip(RenderMenu.Line("\uE81E", L.T("Wireframe on solid within"), wire.Panel, wireReset), L.T("How far the view mode Wireframe on solid draws the edges. They fade out over the last 40 %.")),
 			},
@@ -154,13 +171,13 @@ internal static class ToolbarCompact
 		body.Children.Add(RenderMenu.BookmarkSection(() => flyout));
 		flyout = RenderMenu.Popup(body);
 		body.Children.Add(RenderMenu.SettingsLink("viewport", flyout));
-		flyout.Opening += (_, _) => RenderMenu.Safe("camera menu", () => { fov.Set(Fov()); tint.Set(RenderMenu.SelectionTint()); wire.Set(RenderMenu.WireRange()); RenderMenu.RefreshResets(); RenderMenu.RefreshBookmarks(); });
+		flyout.Opening += (_, _) => RenderMenu.Safe("camera menu", () => { fov.Set(Fov()); projectIcons.Set(Math.Round(prefs.ProjectIconRange)); gameIcons.Set(Math.Round(prefs.IconRange)); tint.Set(RenderMenu.SelectionTint()); wire.Set(RenderMenu.WireRange()); RenderMenu.RefreshResets(); RenderMenu.RefreshBookmarks(); });
 		var button = new DropDownButton
 		{
 			Flyout = flyout,
 			Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { new FontIcon { Glyph = "\uE722", FontSize = 13 }, label } },
 		};
-		RenderMenu.StyleButton(button, L.T("Camera and display: fly speed, field of view, selection tint, wireframe range"));
+		RenderMenu.StyleButton(button, L.T("Camera and display: fly speed, field of view, distance of the icons, selection tint, wireframe range"));
 		Camera = button;
 		toolbar.Children.Insert(at, button);
 		Show();

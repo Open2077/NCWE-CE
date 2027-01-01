@@ -2947,6 +2947,10 @@
   "Their distance": "表示距離",
   "The game's lights, sounds and effects": "ゲームのライト、サウンド、エフェクト",
   "The game's doors": "ゲームのドア",
+  "The game's icons": "ゲームのアイコン",
+  "Ctrl + Shift + mouse wheel over the view": "ビュー上で Ctrl + Shift + マウスホイール",
+  "In metres from the camera. Icons farther than this are hidden; the selected ones always show.": "カメラからの距離（メートル）。これより遠いアイコンは隠れます。選択中のものは常に表示されます。",
+  "Icons farther than this are hidden; the selected ones always show. Also in the Camera button over the view.": "これより遠いアイコンは隠れます。選択中のものは常に表示されます。ビュー上のカメラボタンでも変更できます。",
   "Distance of the game's icons": "ゲームのアイコンの表示距離",
   "The game's icons (lights, effects, sounds, doors) show within {0:0} m.": "ゲームのアイコン（ライト、エフェクト、サウンド、ドア）は {0:0} m 以内で表示されます。",
   "Icons of your project's elements show within {0:0} m.": "プロジェクトの要素のアイコンは {0:0} m 以内で表示されます。",
@@ -4530,5 +4534,13 @@
   "Closest probe": "最も近いプローブ",
   "Global probe only": "グローバルプローブのみ",
   "This probe only": "このプローブのみ",
-  "Fill surrounding probes": "周囲のプローブを補完"
+  "Fill surrounding probes": "周囲のプローブを補完",
+  "Distance of your project's icons": "プロジェクトのアイコンの表示距離",
+  "Your project's icons within": "プロジェクトのアイコンの範囲",
+  "The game's icons within": "ゲームのアイコンの範囲",
+  "Icons farther than this are hidden; the selected ones always show. Also Ctrl+Shift+wheel in the 3D view.": "これより遠いアイコンは非表示になります。選択中のものは常に表示されます。3D ビューで Ctrl+Shift+ホイールでも変更できます。",
+  "The game's lights, effects, sounds and doors. View > Icons turns them on or off.": "ゲームのライト、エフェクト、サウンド、ドア。表示 > アイコンでそれぞれ切り替えられます。",
+  "Ctrl + Shift + wheel": "Ctrl + Shift + ホイール",
+  "Smooth while moving": "移動中もなめらか",
+  "While the camera moves, a view too heavy to keep this many frames a second is drawn in fewer pixels. It is sharp again as soon as it stops. 0: always sharp.": "カメラの移動中、このフレームレートを保てない重いビューは少ないピクセルで描画されます。止まるとすぐに鮮明に戻ります。0：常に鮮明。"
 }

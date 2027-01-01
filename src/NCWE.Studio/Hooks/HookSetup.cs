@@ -21,7 +21,7 @@ public static class HookSetup
 
 	public static void Install()
 	{
-		StudioHooks.TouchRenderer = D3DRenderer.Touch;
+		StudioHooks.TouchRenderer = () => D3DRenderer.Touch();
 		StudioHooks.SetEmissiveLights = on => EmissiveLights.Enabled = on;
 		StudioHooks.RenderSettingsChanged = RenderSettings.Changed;
 		StudioHooks.ViewportModal = () => (ViewportMenus.Main as MainWindow)?._viewport?.Modal;

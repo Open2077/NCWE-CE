@@ -88,6 +88,7 @@ public static partial class RenderMenu
 			("", L.T("Dock zone taller or shorter"), "Ctrl + Alt + ↑ ↓"),
 			("", L.T("Material sheet as a column, or back"), "Ctrl + Shift + D"),
 			("", L.T("Library card size"), L.T("Ctrl + wheel")),
+			("", L.T("Distance of your project's icons"), L.T("Ctrl + Shift + wheel")),
 			("", L.T("Slow move · smaller step · no box snap"), L.T("Shift · Ctrl · Alt")),
 		};
 
