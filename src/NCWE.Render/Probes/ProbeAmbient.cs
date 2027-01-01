@@ -13,7 +13,8 @@
 //   the version without the baked GI (staticshader_final.cache, 2.5: the boxes a twentieth larger, the same edges and priorities);
 //   what no probe covers keeps the sky's colour. The game marches the air in cells; here each box counts by the share of the
 //   ray inside it, which is the same for an even fog. Left aside: the pass also asks a flag of the probe that was not read.
-// - The sky is the hour's, the horizon's colour going on below it (ProbeAmbient.SkyAt), without the game's clouds.
+// - The sky is the hour's, the horizon's colour going on below it (ProbeAmbient.SkyAt) down to the face of the sky's cube the
+//   game leaves black (SkyDrawn), without the game's clouds.
 //   The camera standing in a game interior turns the view's own sky off, not the probes': a room then
 //   looks the same from inside and from the street. At night, with the world light off or in the night preview, it is the
 //   view's night ambient.

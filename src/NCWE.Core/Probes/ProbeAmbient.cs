@@ -11,8 +11,8 @@
 // The reflection is the six colours along the reflected direction, where the game reads its blurred cube.
 // Not in here: the emission of the captured surfaces, the sheen of the sun and the lamps on them, the node's simple fog.
 // The sky's part is measured against the open sky of the view being drawn: a probe that saw nothing but sky, at a sky scale of 1,
-// lights a surface as the open sky does there. So a sky scale of 0.5 is half the light of the street, as in the game,
-// whatever brightness the editor draws its sky with.
+// lights a surface as the open sky does there, less the face of the sky the game leaves black (SkyDrawn). So a sky scale of 0.5 is
+// half the light of the street, as in the game, whatever brightness the editor draws its sky with.
 using System.Numerics;
 
 namespace NCWE.Core;
@@ -84,9 +84,9 @@ public static class ProbeAmbient
         return sum;
     }
 
-    // The day sky a probe sees: from the horizon's colour up to the zenith's, and the horizon's all the way down. The game draws no
-    // ground under its sky: every m_shaderSkyColor* pass holds the height at a least value (max(z, cb6[32].w)) and blends its two
-    // colours by saturate(z). A probe that saw only sky lights a ceiling from below with the horizon.
+    // The day sky a probe sees: from the horizon's colour up to the zenith's, and the horizon's below it. The game draws no ground
+    // under its sky: every m_shaderSkyColor* pass holds the height at a least value (max(z, cb6[32].w)) and blends its two
+    // colours by saturate(z).
     private const float SkyCurve = .55f;
 
     public static Vector3 SkyAt(Vector3 direction, Vector3 horizon, Vector3 zenith) => Vector3.Lerp(horizon, zenith, MathF.Pow(Math.Clamp(direction.Y, 0, 1), SkyCurve));
@@ -97,6 +97,12 @@ public static class ProbeAmbient
         const float above = 3 / (SkyCurve + 3), beside = .75f * (1 / (SkyCurve + 1) - 1 / (SkyCurve + 3));
         return Vector3.Lerp(horizon, zenith, n.Y > .5f ? above : n.Y < -.5f ? 0 : beside);
     }
+
+    // The game draws the cube of the sky its probes see without the bottom face. Read in Cyberpunk2077.exe 2.5: the faces to draw are
+    // 0x2f of 0x3f for the usual sky (a flag of the sky draws all six), face 4 is the one whose view is turned to -Z, and the next
+    // pass is m_reflectionProbeSH_TopOnly; the relight reads that face for what lies below (t2 at -w). Not read: that it stays
+    // black. The game's ceilings say so: lit by a probe that saw only sky they get 0.3 of the horizon, in the horizon's hue.
+    public static bool SkyDrawn(Vector3 direction) => -direction.Y <= Math.Max(Math.Abs(direction.X), Math.Abs(direction.Z));
 
     // How much of the ambient a surface reflects, seen at this cosine: the pass's own fit (the usual mobile one, roughness from 0.04).
     public static Vector3 Reflected(Vector3 f0, float rough, float cosine)
@@ -123,7 +129,7 @@ public static class ProbeAmbient
             var s = capture[i];
             var d = directions[i] = Coordinates.GameToView(Vector3.Transform(s.Direction, rotation));
             all[i] = sky.Sky(d);
-            skies[i] = all[i] * s.Sky;
+            if (SkyDrawn(d)) skies[i] = all[i] * s.Sky;
             if (s.Sky >= 1) continue;
             surfaces = true;
             var normal = normals[i] = Coordinates.GameToView(Vector3.Transform(s.Normal, rotation));

@@ -43,15 +43,22 @@ static class ProbeAmbientTests
         check(floor3.Length() > .001f && Near(floor4 * .75f, floor3, 1e-4f) && floor4 != floor3, "Probe light: sky scales of 0.3 and 0.4 give different light, in that ratio");
         check(ProbeAmbient.Toward(Six(lit, 1), -Vector3.UnitY).Length() is > 0 and var below && below < ProbeAmbient.Toward(Six(lit, 1), Vector3.UnitY).Length(), "Probe light: under a skylight the floor gets more than the ceiling, which still gets the light handed on");
 
-        var street = Light(Capture(Sky));
-        check(faces.All(f => Near(ProbeAmbient.Toward(Six(street, 1), f), Open(f), 1e-3f)), "Probe light: nothing but sky at a scale of 1 is the open sky of the view");
-        check(faces.All(f => Near(ProbeAmbient.Toward(Six(street, .5f), f), Open(f) / 2, 1e-3f)), "Probe light: half the sky scale, half the light of the street");
+        // The game leaves the bottom face of its sky's cube undrawn. Of what each of the six gathers (the squared cosine), that face
+        // is 1/3 + 2 / (pi sqrt 3) looking down and a quarter of the rest to each side.
+        float under = 1 / 3f + 2 / (MathF.PI * MathF.Sqrt(3)), aside = (1 - under) / 4;
+        float Left(Vector3 f) => 1 - (f.Y < 0 ? under : f.Y > 0 ? 0 : aside);
+        var even = new ProbeSky(_ => Vector3.One, Open, Vector3.UnitY, default);
+        var street = LightIn(Capture(Sky, 40000), even);
+        check(faces.All(f => Near(ProbeAmbient.Toward(Six(street, 1), f), Open(f) * Left(f), 3e-3f)), "Probe light: nothing but sky at a scale of 1 is the open sky of the view, less the face the game leaves black");
+        check(faces.All(f => Near(ProbeAmbient.Toward(Six(street, .5f), f), ProbeAmbient.Toward(Six(street, 1), f) / 2, 1e-4f)), "Probe light: half the sky scale, half the light");
+        var turned = ProbeAmbient.Light(Capture(Sky, 40000), Quaternion.CreateFromYawPitchRoll(.4f, 1, .7f), default, even, [], null);
+        check(faces.All(f => Near(ProbeAmbient.Toward(Six(turned, 1), f), Open(f) * Left(f), 3e-3f)), "Probe light: the black face is the world's, however the probe is turned");
 
-        // The game's sky has no ground: a probe that saw nothing else lights the ceiling with the horizon.
+        // The day's sky: the horizon goes on below it down to that face, so a ceiling gets its colour, and little of it.
         Vector3 low = new(.35f, .4f, .5f), high = new(.03f, .08f, .2f);
-        var bare = Capture(Sky, 40000);
-        var drawn = LightIn(bare, new ProbeSky(d => ProbeAmbient.SkyAt(d, low, high), n => ProbeAmbient.SkyMean(n, low, high), Vector3.UnitY, default));
-        check(faces.All(f => Near(ProbeAmbient.Toward([.. drawn.Sky], f), ProbeAmbient.SkyMean(f, low, high), 2e-3f) && Near(ProbeAmbient.Toward([.. drawn.SkyMirror], f), ProbeAmbient.SkyMean(f, low, high), 2e-3f)), "Probe light: the mean of the sky about each direction");
+        var drawn = LightIn(Capture(Sky, 40000), new ProbeSky(d => ProbeAmbient.SkyAt(d, low, high), n => ProbeAmbient.SkyMean(n, low, high), Vector3.UnitY, default));
+        Vector3 DaySky(Vector3 f) => ProbeAmbient.SkyMean(f, low, high) - low * (1 - Left(f));
+        check(faces.All(f => Near(ProbeAmbient.Toward([.. drawn.Sky], f), DaySky(f), 3e-3f) && Near(ProbeAmbient.Toward([.. drawn.SkyMirror], f), DaySky(f), 3e-3f)), "Probe light: the mean of the sky about each direction");
         check(Near(ProbeAmbient.SkyMean(-Vector3.UnitY, low, high), low) && ProbeAmbient.SkyMean(Vector3.UnitY, low, high).X < ProbeAmbient.SkyMean(Vector3.UnitX, low, high).X, "Probe light: the sky under the horizon keeps the horizon's colour");
 
         // A closed room of one colour, a light of 1 on all of it: the sum of the rounds is a / (1 - a) with an albedo of a.
