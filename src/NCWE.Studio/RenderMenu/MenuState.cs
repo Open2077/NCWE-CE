@@ -198,6 +198,9 @@ internal sealed class MenuState
 	// A still view is redrawn this many times a second; 0 redraws every frame (D3DRenderer.IdleFps).
 	public int IdleFps { get; set; } = 4;
 
+	// While the view moves it is drawn in fewer pixels when it must be to keep this many frames a second; 0 never (D3DRenderer.MotionFps).
+	public int MotionFps { get; set; } = 30;
+
 	// Each pixel visits only the lights of its 5 m cell: faster, the same picture (D3DRenderer.LightGrid).
 	public bool LightGrid { get; set; } = true;
 
@@ -415,7 +418,7 @@ internal sealed class MenuState
 			StudioLog.Error("menu", $"menu settings unreadable, defaults used: {FilePath}", ex);
 		}
 		// First launch: Studio's switches as the environment set them.
-		var first = new MenuState { FogDensity = D3DRenderer.FogGain, FogLightGain = D3DRenderer.FogLightGain, IdleFps = D3DRenderer.IdleFps, SelectionTint = D3DRenderer.SelectionTint, LightUnitScale = D3DRenderer.LightUnitScale, AutoExposure = D3DRenderer.AutoExposure };
+		var first = new MenuState { FogDensity = D3DRenderer.FogGain, FogLightGain = D3DRenderer.FogLightGain, IdleFps = D3DRenderer.IdleFps, MotionFps = D3DRenderer.MotionFps, SelectionTint = D3DRenderer.SelectionTint, LightUnitScale = D3DRenderer.LightUnitScale, AutoExposure = D3DRenderer.AutoExposure };
 		first.Saved = Copy(first);
 		return first;
 	}

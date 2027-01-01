@@ -62,6 +62,7 @@ public static partial class RenderMenu
 		FramePacer.LimitFps = _s.LimitFps;
 		FramePacer.Background = _s.Background;
 		D3DRenderer.IdleFps = Math.Clamp(_s.IdleFps, 0, 60);
+		D3DRenderer.MotionFps = Math.Clamp(_s.MotionFps, 0, 120);
 		D3DRenderer.LightGrid = _s.LightGrid;
 		UpdateLabels();
 	};
@@ -293,6 +294,7 @@ public static partial class RenderMenu
 		T(nameof(MenuState.ReflectionStrength), D3DRenderer.ReflectionStrength);
 		T(nameof(MenuState.ProbeAmbient), D3DRenderer.ProbeAmbientLight);
 		T(nameof(MenuState.IdleFps), D3DRenderer.IdleFps);
+		T(nameof(MenuState.MotionFps), D3DRenderer.MotionFps);
 		T(nameof(MenuState.LightGrid), D3DRenderer.LightGrid);
 		T(nameof(MenuState.Background), FramePacer.Background);
 		T(nameof(MenuState.LimitOn), FramePacer.LimitOn);

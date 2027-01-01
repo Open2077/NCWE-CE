@@ -176,25 +176,35 @@
                     </MenuFlyoutSubItem>
                     <MenuFlyoutSubItem Text="Icons">
                         <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE707;" /></MenuFlyoutSubItem.Icon>
-                        <!-- The project's own elements, then the game's: each with its distance. -->
+                        <!-- The project's own elements, then the game's. -->
                         <ToggleMenuFlyoutItem x:Name="ProjectIconsMenu" x:FieldModifier="internal" Text="Your project's elements" IsChecked="True" Click="OnProjectIconsMenu"
                                               ToolTipService.ToolTip="The icons of the lights, effects, sounds, decals and doors you added. Off: only the selected ones show, and the Elements tool, which works on them, still shows them all."><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8EC;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
-                        <MenuFlyoutSubItem Text="Their distance">
-                            <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE81D;" /></MenuFlyoutSubItem.Icon>
-                            <RadioMenuFlyoutItem x:Name="ProjectIconRange10" Text="10 m" GroupName="ProjectIconRange" Tag="10" Click="OnProjectIconRangeMenu" />
-                            <RadioMenuFlyoutItem x:Name="ProjectIconRange25" Text="25 m" GroupName="ProjectIconRange" Tag="25" Click="OnProjectIconRangeMenu" />
-                            <RadioMenuFlyoutItem x:Name="ProjectIconRange50" Text="50 m" GroupName="ProjectIconRange" Tag="50" Click="OnProjectIconRangeMenu" />
-                            <RadioMenuFlyoutItem x:Name="ProjectIconRange75" Text="75 m" GroupName="ProjectIconRange" Tag="75" Click="OnProjectIconRangeMenu" />
-                            <RadioMenuFlyoutItem x:Name="ProjectIconRange150" Text="150 m" GroupName="ProjectIconRange" Tag="150" Click="OnProjectIconRangeMenu" />
-                        </MenuFlyoutSubItem>
                         <MenuFlyoutSeparator />
                         <ToggleMenuFlyoutItem x:Name="MarkersMenu" x:FieldModifier="internal" Text="The game's lights, sounds and effects" Click="OnMarkersMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xEA80;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
                         <ToggleMenuFlyoutItem x:Name="DoorIconsMenu" x:FieldModifier="internal" Text="The game's doors" Click="OnDoorIconsMenu"><ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A1;" /></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
-                        <MenuFlyoutItem Text="Distance of the game's icons" IsEnabled="False" />
+                    </MenuFlyoutSubItem>
+                    <!-- How far those icons show (MainWindow.IconDistance). -->
+                    <MenuFlyoutSubItem Text="Icon distance"
+                                       ToolTipService.ToolTip="Icons farther than this are hidden; the selected ones always show. Also in the Camera button over the view.">
+                        <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE81D;" /></MenuFlyoutSubItem.Icon>
+                        <MenuFlyoutItem Text="Your project's elements" IsEnabled="False" />
+                        <RadioMenuFlyoutItem x:Name="ProjectIconRange3" Text="3 m" GroupName="ProjectIconRange" Tag="3" Click="OnProjectIconRangeMenu" />
+                        <RadioMenuFlyoutItem x:Name="ProjectIconRange5" Text="5 m" GroupName="ProjectIconRange" Tag="5" Click="OnProjectIconRangeMenu" />
+                        <RadioMenuFlyoutItem x:Name="ProjectIconRange10" Text="10 m" GroupName="ProjectIconRange" Tag="10" Click="OnProjectIconRangeMenu" />
+                        <RadioMenuFlyoutItem x:Name="ProjectIconRange25" Text="25 m" GroupName="ProjectIconRange" Tag="25" Click="OnProjectIconRangeMenu" />
+                        <RadioMenuFlyoutItem x:Name="ProjectIconRange50" Text="50 m" GroupName="ProjectIconRange" Tag="50" Click="OnProjectIconRangeMenu" />
+                        <RadioMenuFlyoutItem x:Name="ProjectIconRange75" Text="75 m" GroupName="ProjectIconRange" Tag="75" Click="OnProjectIconRangeMenu" />
+                        <RadioMenuFlyoutItem x:Name="ProjectIconRange150" Text="150 m" GroupName="ProjectIconRange" Tag="150" Click="OnProjectIconRangeMenu" />
+                        <RadioMenuFlyoutItem x:Name="ProjectIconRangeOther" Text="Other distance…" GroupName="ProjectIconRange" Tag="other" Click="OnProjectIconRangeMenu" />
+                        <MenuFlyoutItem Text="Ctrl + Shift + mouse wheel over the view" IsEnabled="False" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Text="The game's icons" IsEnabled="False" />
+                        <RadioMenuFlyoutItem x:Name="IconRange10" Text="10 m" GroupName="IconRange" Tag="10" Click="OnIconRangeMenu" />
                         <RadioMenuFlyoutItem x:Name="IconRange25" Text="25 m" GroupName="IconRange" Tag="25" Click="OnIconRangeMenu" />
                         <RadioMenuFlyoutItem x:Name="IconRange50" Text="50 m" GroupName="IconRange" Tag="50" Click="OnIconRangeMenu" />
                         <RadioMenuFlyoutItem x:Name="IconRange100" Text="100 m" GroupName="IconRange" Tag="100" Click="OnIconRangeMenu" />
                         <RadioMenuFlyoutItem x:Name="IconRange200" Text="200 m" GroupName="IconRange" Tag="200" Click="OnIconRangeMenu" />
+                        <RadioMenuFlyoutItem x:Name="IconRangeOther" Text="Other distance…" GroupName="IconRange" Tag="other" Click="OnIconRangeMenu" />
                     </MenuFlyoutSubItem>
                 </MenuBarItem>
                 <!-- What of the game's world is shown and played around the camera, and how it loads. -->

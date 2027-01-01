@@ -124,6 +124,7 @@ internal sealed partial class Automation : IDisposable
                 if (c.TryGetProperty("fov", out var fov)) s.Camera.FieldOfView = fov.GetSingle();
                 s.GoTo(new("Automation", F("x"), F("y"), F("z"), c.TryGetProperty("yaw", out var yaw) ? yaw.GetSingle() : s.Camera.Yaw,
                     c.TryGetProperty("pitch", out var pitch) ? pitch.GetSingle() : s.Camera.Pitch)); break;
+            case "wheel" when c.TryGetProperty("icons", out var iconWheel) && iconWheel.GetBoolean(): v.IconRangeWheel(c.GetProperty("delta").GetInt32()); return new { ok = true, projectIconRange = s.ProjectIconRange };
             case "wheel": v.Wheel(c.GetProperty("delta").GetInt32(), c.TryGetProperty("ctrl", out var wheelCtrl) && wheelCtrl.GetBoolean()); return new { ok = true, fov = s.Camera.FieldOfView, speed = v.FlySpeed };
             case "tab": _window.ShowTab(c.GetProperty("name").GetString()!); break;
             // The menu bar as it stands; "open": a menu's title (with "sub": a sub-menu's text) opens it, "close": true closes it.
@@ -335,7 +336,7 @@ internal sealed partial class Automation : IDisposable
                 // The icons of the project's own elements: shown or not, and within which distance.
                 if (c.TryGetProperty("projectIcons", out var projectIcons) || c.TryGetProperty("projectIconRange", out _))
                     _window.SetProjectIcons(projectIcons.ValueKind == JsonValueKind.Undefined ? null : projectIcons.GetBoolean(), c.TryGetProperty("projectIconRange", out var projectIconRange) ? projectIconRange.GetSingle() : null);
-                if (c.TryGetProperty("iconRange", out var iconRange)) s.Settings.IconRange = iconRange.GetSingle();
+                if (c.TryGetProperty("iconRange", out var iconRange)) _window.SetIconRange(iconRange.GetSingle());
                 if (c.TryGetProperty("collision", out var coll)) s.ShowCollision = coll.GetBoolean();
                 if (c.TryGetProperty("shading", out var shade)) v.Renderer.Shading = Enum.Parse<SceneShading>(shade.GetString()!, true);
                 if (c.TryGetProperty("night", out var night)) v.Renderer.NightPreview = night.GetBoolean();

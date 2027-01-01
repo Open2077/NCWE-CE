@@ -20,13 +20,13 @@ namespace NCWE.Render;
 
 public sealed partial class D3DRenderer
 {
-	private enum GpuMark { SceneBegin, FogBegin, FogEnd, ShadowBegin, ShadowEnd, BloomBegin, BloomEnd, SunBegin, SunEnd, SkyBegin, SkyEnd, StageBegin, StageEnd, CopyBegin, CopyEnd, ProbeBegin, ProbeEnd, AoBegin, AoEnd, GiBegin, GiEnd, GiLightBegin, GiLightEnd, ProbeMaskBegin, ProbeMaskEnd, CoverageBegin, CoverageEnd, SceneEnd }
+	private enum GpuMark { SceneBegin, FogBegin, FogEnd, ShadowBegin, ShadowEnd, BloomBegin, BloomEnd, SunBegin, SunEnd, SkyBegin, SkyEnd, StageBegin, StageEnd, CopyBegin, CopyEnd, ProbeBegin, ProbeEnd, AoBegin, AoEnd, GiBegin, GiEnd, GiLightBegin, GiLightEnd, ProbeMaskBegin, ProbeMaskEnd, CoverageBegin, CoverageEnd, DepthBegin, DepthEnd, OpaqueBegin, OpaqueEnd, DecalsEnd, GlassBegin, GlassEnd, SceneEnd }
 
 	private const int GpuRing = 8;
 
-	private static readonly GpuMark[] OptionalMarks = { GpuMark.FogBegin, GpuMark.FogEnd, GpuMark.ShadowBegin, GpuMark.ShadowEnd, GpuMark.BloomBegin, GpuMark.BloomEnd, GpuMark.SunBegin, GpuMark.SunEnd, GpuMark.SkyBegin, GpuMark.SkyEnd, GpuMark.StageBegin, GpuMark.StageEnd, GpuMark.CopyBegin, GpuMark.CopyEnd, GpuMark.ProbeBegin, GpuMark.ProbeEnd, GpuMark.AoBegin, GpuMark.AoEnd, GpuMark.GiBegin, GpuMark.GiEnd, GpuMark.GiLightBegin, GpuMark.GiLightEnd, GpuMark.ProbeMaskBegin, GpuMark.ProbeMaskEnd, GpuMark.CoverageBegin, GpuMark.CoverageEnd };
+	private static readonly GpuMark[] OptionalMarks = { GpuMark.FogBegin, GpuMark.FogEnd, GpuMark.ShadowBegin, GpuMark.ShadowEnd, GpuMark.BloomBegin, GpuMark.BloomEnd, GpuMark.SunBegin, GpuMark.SunEnd, GpuMark.SkyBegin, GpuMark.SkyEnd, GpuMark.StageBegin, GpuMark.StageEnd, GpuMark.CopyBegin, GpuMark.CopyEnd, GpuMark.ProbeBegin, GpuMark.ProbeEnd, GpuMark.AoBegin, GpuMark.AoEnd, GpuMark.GiBegin, GpuMark.GiEnd, GpuMark.GiLightBegin, GpuMark.GiLightEnd, GpuMark.ProbeMaskBegin, GpuMark.ProbeMaskEnd, GpuMark.CoverageBegin, GpuMark.CoverageEnd, GpuMark.DepthBegin, GpuMark.DepthEnd, GpuMark.OpaqueBegin, GpuMark.OpaqueEnd, GpuMark.DecalsEnd, GpuMark.GlassBegin, GpuMark.GlassEnd };
 
-	private const int GpuMarks = 28;
+	private const int GpuMarks = 35;
 
 	private readonly ID3D11Query?[] _timerDisjoint = new ID3D11Query?[GpuRing];
 
@@ -61,6 +61,15 @@ public sealed partial class D3DRenderer
 	// The Assets mode's grid and shadow floor (AssetsMode.cs).
 	public static double LastStageGpuMs { get; private set; } = double.NaN;
 
+	// The opaque world: its depth (DepthFirst.cs) and its colour; then the decals laid on it, and the glass with the mesh decals.
+	public static double LastDepthGpuMs { get; private set; } = double.NaN;
+
+	public static double LastOpaqueGpuMs { get; private set; } = double.NaN;
+
+	public static double LastDecalGpuMs { get; private set; } = double.NaN;
+
+	public static double LastGlassGpuMs { get; private set; } = double.NaN;
+
 	private void BeginSceneTimer()
 	{
 		if (_timerBroken)
@@ -84,6 +93,7 @@ public sealed partial class D3DRenderer
 			}
 			Array.Clear(_timerMarked);
 			Context.Begin(_timerDisjoint[slot]!);
+			_timerScale[slot] = SceneScale;
 			_timerOpen = true;
 			Mark(GpuMark.SceneBegin);
 		}
@@ -151,8 +161,13 @@ public sealed partial class D3DRenderer
 		double ms = 1000.0 / disjoint.Frequency;
 		GpuTimerReads++;
 		LastSceneGpuMs = (stamps[(int)GpuMark.SceneEnd] - stamps[(int)GpuMark.SceneBegin]) * ms;
+		NoteSceneCost(LastSceneGpuMs, _timerScale[slot]);
 		// What the probes' ambient light adds to it, while it is being measured (ProbeAmbient.cs).
 		NoteAmbientCost(slot, LastSceneGpuMs);
+		LastDepthGpuMs = (stamps[(int)GpuMark.DepthEnd] - stamps[(int)GpuMark.DepthBegin]) * ms;
+		LastOpaqueGpuMs = Math.Max(0, (stamps[(int)GpuMark.OpaqueEnd] - stamps[(int)GpuMark.OpaqueBegin]) * ms - LastDepthGpuMs);
+		LastDecalGpuMs = (stamps[(int)GpuMark.DecalsEnd] - stamps[(int)GpuMark.OpaqueEnd]) * ms;
+		LastGlassGpuMs = (stamps[(int)GpuMark.GlassEnd] - stamps[(int)GpuMark.GlassBegin]) * ms;
 		LastFogGpuMs = (stamps[(int)GpuMark.FogEnd] - stamps[(int)GpuMark.FogBegin]) * ms;
 		LastShadowGpuMs = (stamps[(int)GpuMark.ShadowEnd] - stamps[(int)GpuMark.ShadowBegin]) * ms;
 		LastBloomGpuMs = (stamps[(int)GpuMark.BloomEnd] - stamps[(int)GpuMark.BloomBegin]) * ms;

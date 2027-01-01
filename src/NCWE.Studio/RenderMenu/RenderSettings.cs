@@ -173,6 +173,16 @@ public static class RenderSettings
 					ignored.Add(Ignored("frame_rate.background", "needs pause, ten or same"));
 				}
 			}
+			// frame_rate.motion_fps (0 to 120): the rate kept while the view moves, in fewer pixels if it must (ViewScale.cs), 0 never.
+			if (Find(command, "frame_rate", "motion_fps") is { } motion && Number(motion, "frame_rate.motion_fps", 0f, 120f, ignored) is float motionFps)
+			{
+				D3DRenderer.MotionFps = (int)MathF.Round(motionFps);
+			}
+			// frame_rate.motion_anisotropy (1 to 8): the samples of a texture along a slant while the scene is drawn smaller.
+			if (Find(command, "frame_rate", "motion_anisotropy") is { } slant && Number(slant, "frame_rate.motion_anisotropy", 1f, 8f, ignored) is float slantSamples)
+			{
+				D3DRenderer.MotionAnisotropy = (int)MathF.Round(slantSamples);
+			}
 			// frame_rate.idle_fps (0 to 60): how often a still view is redrawn (StillFrames.cs), 0 every frame.
 			if (Find(command, "frame_rate", "idle_fps") is { } idle && Number(idle, "frame_rate.idle_fps", 0f, 60f, ignored) is float idleFps)
 			{
@@ -437,6 +447,18 @@ public static class RenderSettings
 			if (Find(command, "effects", "light_grid") is { } grid)
 			{
 				D3DRenderer.LightGrid = Bool(grid, "effects.light_grid", ignored) ?? D3DRenderer.LightGrid;
+			}
+			if (Find(command, "effects", "depth_first") is { } depthFirst)
+			{
+				D3DRenderer.DepthFirst = Bool(depthFirst, "effects.depth_first", ignored) ?? D3DRenderer.DepthFirst;
+			}
+			if (Find(command, "effects", "skip_unseen") is { } skipUnseen)
+			{
+				D3DRenderer.SkipUnseen = Bool(skipUnseen, "effects.skip_unseen", ignored) ?? D3DRenderer.SkipUnseen;
+			}
+			if (Find(command, "effects", "shadow_faces") is { } shadowFaces)
+			{
+				D3DRenderer.ShadowFaces = Bool(shadowFaces, "effects.shadow_faces", ignored) ?? D3DRenderer.ShadowFaces;
 			}
 			if (Find(command, "effects", "shadows") is { } shadows)
 			{
@@ -754,10 +776,16 @@ public static class RenderSettings
 				["grade_area_nearest"] = AreaGradeState.Nearest(FogFeedState.LastEye),
 				["grid_entries"] = D3DRenderer.GridEntries,
 				["grid_busiest_cell"] = D3DRenderer.GridBusiestCell,
+				["grid_cell_size"] = D3DRenderer.GridCellSize,
+				["grid_build_ms"] = Math.Round(D3DRenderer.GridBuildMs, 2),
 				["auto_interior"] = D3DRenderer.AutoInterior ? "on" : "off",
 				["light_channels"] = D3DRenderer.LightChannels ? "on" : "off",
 				["shadows"] = D3DRenderer.Shadows ? "on" : "off",
 				["light_grid"] = D3DRenderer.LightGrid ? "on" : "off",
+				["depth_first"] = D3DRenderer.DepthFirst ? "on" : "off",
+				["shadow_faces"] = D3DRenderer.ShadowFaces ? "on" : "off",
+				["skip_unseen"] = D3DRenderer.SkipUnseen ? "on" : "off",
+				["unseen_objects"] = D3DRenderer.UnseenPlacements,
 				["light_units"] = D3DRenderer.LightUnits ? "on" : "off",
 				["light_shapes"] = D3DRenderer.LightShapes ? "on" : "off",
 				["light_unit_scale"] = D3DRenderer.LightUnitScale,
@@ -779,11 +807,11 @@ public static class RenderSettings
 			};
 			reply["quality"] = "custom";
 			reply["transparent_drawn_opaque"] = new JsonObject(TransparentTemplates.Census().Select(p => new KeyValuePair<string, JsonNode?>(p.Key, p.Value)));
-			reply["shadow_state"] = new JsonObject { ["lights"] = D3DRenderer.LastShadowLights, ["cubes_drawn"] = D3DRenderer.ShadowCubesTotal, ["cut_parts"] = D3DRenderer.ShadowCutParts, ["light_units_converted"] = D3DRenderer.LightUnitCounts, ["capsules"] = D3DRenderer.LastCapsules, ["linear_lights"] = D3DRenderer.LastLinearLights, ["flickering_lights"] = D3DRenderer.LastFlickering, ["flicker_samples"] = new JsonArray(D3DRenderer.LastFlickerSamples.Select(s => (JsonNode?)new JsonArray(s.Select(v => (JsonNode?)JsonValue.Create(Math.Round(v, 2))).ToArray())).ToArray()), ["fog_light_entries"] = D3DRenderer.FogLightsListed, ["nearest_casters"] = D3DRenderer.NearestShadowCasters, ["light_nodes"] = LightNodeState.Known };
+			reply["shadow_state"] = new JsonObject { ["lights"] = D3DRenderer.LastShadowLights, ["cubes_drawn"] = D3DRenderer.ShadowCubesTotal, ["cubes_kept"] = D3DRenderer.ShadowCubesKept, ["cut_parts"] = D3DRenderer.ShadowCutParts, ["light_units_converted"] = D3DRenderer.LightUnitCounts, ["capsules"] = D3DRenderer.LastCapsules, ["linear_lights"] = D3DRenderer.LastLinearLights, ["flickering_lights"] = D3DRenderer.LastFlickering, ["flicker_samples"] = new JsonArray(D3DRenderer.LastFlickerSamples.Select(s => (JsonNode?)new JsonArray(s.Select(v => (JsonNode?)JsonValue.Create(Math.Round(v, 2))).ToArray())).ToArray()), ["fog_light_entries"] = D3DRenderer.FogLightsListed, ["nearest_casters"] = D3DRenderer.NearestShadowCasters, ["light_nodes"] = LightNodeState.Known };
 			reply["place"] = new JsonObject { ["default_collision"] = DefaultCollision.Enabled };
 			reply["snap"] = new JsonObject { ["grid"] = Snapping.Grid, ["objects"] = Snapping.ObjectSnap, ["surface"] = Snapping.Surface, ["translate_step"] = Snapping.TranslateStep, ["rotate_step"] = Snapping.RotateStep, ["scale_step"] = Snapping.ScaleStep, ["precision_factor"] = Snapping.PrecisionFactor, ["studio_snap_on"] = Snapping.StudioSnapOn };
 			reply["display"] = new JsonObject { ["selection_tint"] = D3DRenderer.SelectionTint };
-			reply["frame_rate"] = new JsonObject { ["background"] = NCWE.Studio.FramePacer.Background.ToString().ToLowerInvariant(), ["idle_fps"] = D3DRenderer.IdleFps, ["scenes_drawn"] = D3DRenderer.ScenesDrawn, ["scenes_kept"] = D3DRenderer.ScenesKept, ["last_draw_reason"] = D3DRenderer.LastDrawReason, ["scene_gpu_ms"] = Math.Round(D3DRenderer.LastSceneGpuMs, 2), ["fog_gpu_ms"] = Math.Round(D3DRenderer.LastFogGpuMs, 2), ["shadow_gpu_ms"] = Math.Round(D3DRenderer.LastShadowGpuMs, 2), ["bloom_gpu_ms"] = Math.Round(D3DRenderer.LastBloomGpuMs, 2), ["ssr_copy_gpu_ms"] = double.IsNaN(D3DRenderer.LastSsrCopyGpuMs) ? null : Math.Round(D3DRenderer.LastSsrCopyGpuMs, 3), ["probe_gpu_ms"] = double.IsNaN(D3DRenderer.LastProbeGpuMs) ? null : Math.Round(D3DRenderer.LastProbeGpuMs, 3), ["light_grid_entries"] = D3DRenderer.GridEntries, ["light_grid_busiest_cell"] = D3DRenderer.GridBusiestCell, ["channel_volumes_seen"] = D3DRenderer.ChannelVolumesSeen };
+			reply["frame_rate"] = new JsonObject { ["background"] = NCWE.Studio.FramePacer.Background.ToString().ToLowerInvariant(), ["idle_fps"] = D3DRenderer.IdleFps, ["motion_fps"] = D3DRenderer.MotionFps, ["motion_anisotropy"] = D3DRenderer.MotionAnisotropy, ["scene_scale"] = Math.Round(D3DRenderer.SceneScale, 2), ["scenes_drawn"] = D3DRenderer.ScenesDrawn, ["scenes_kept"] = D3DRenderer.ScenesKept, ["last_draw_reason"] = D3DRenderer.LastDrawReason, ["draw_reasons"] = new JsonObject(D3DRenderer.DrawReasons.Select(r => KeyValuePair.Create(r.Key, (JsonNode?)r.Value))), ["scene_gpu_ms"] = Math.Round(D3DRenderer.LastSceneGpuMs, 2), ["depth_gpu_ms"] = Math.Round(D3DRenderer.LastDepthGpuMs, 2), ["opaque_gpu_ms"] = Math.Round(D3DRenderer.LastOpaqueGpuMs, 2), ["decal_gpu_ms"] = Math.Round(D3DRenderer.LastDecalGpuMs, 2), ["glass_gpu_ms"] = Math.Round(D3DRenderer.LastGlassGpuMs, 2), ["depth_first_draws"] = D3DRenderer.DepthFirstDraws, ["fog_gpu_ms"] = Math.Round(D3DRenderer.LastFogGpuMs, 2), ["shadow_gpu_ms"] = Math.Round(D3DRenderer.LastShadowGpuMs, 2), ["bloom_gpu_ms"] = Math.Round(D3DRenderer.LastBloomGpuMs, 2), ["ssr_copy_gpu_ms"] = double.IsNaN(D3DRenderer.LastSsrCopyGpuMs) ? null : Math.Round(D3DRenderer.LastSsrCopyGpuMs, 3), ["probe_gpu_ms"] = double.IsNaN(D3DRenderer.LastProbeGpuMs) ? null : Math.Round(D3DRenderer.LastProbeGpuMs, 3), ["light_grid_entries"] = D3DRenderer.GridEntries, ["light_grid_busiest_cell"] = D3DRenderer.GridBusiestCell, ["channel_volumes_seen"] = D3DRenderer.ChannelVolumesSeen };
 			// effects.ao and frame_rate.ao_gpu_ms (AmbientOcclusion.cs).
 			AmbientOcclusion.Reply(reply);
 			// effects.gi, effects.gi_state, frame_rate.gi_gpu_ms (GlobalIllumination.cs).

@@ -97,10 +97,21 @@ public sealed partial class D3DRenderer : IDisposable
     public static D3DRenderer ForComposition(int width, int height, int samples = 4)
         => new(0, width, height, int.TryParse(Environment.GetEnvironmentVariable("NCWE_MSAA"), out int forced) && forced is 1 or 2 or 4 or 8 ? forced : samples);
 
+    // The first adapter, the one the device is made on.
+    private static bool OnNvidia(IDXGIFactory2 factory)
+    {
+        if (factory.EnumAdapters1(0, out var adapter).Failure) return false;
+        using (adapter) return adapter!.Description1.VendorId == 0x10DE;
+    }
+
     private D3DRenderer(nint window, int width, int height, int samples)
     {
         _factory = CreateDXGIFactory1<IDXGIFactory2>();
-        D3D11CreateDevice(nint.Zero, DriverType.Hardware, DeviceCreationFlags.BgraSupport,
+        // NVIDIA's driver (32.0.16.2124 at least) records and submits on threads of its own, and two of them sometimes wait for each
+        // other for good: Studio stops answering, a core at full load, the GPU idle. It is asked to start none, which costs up to 3 ms of this
+        // thread in a frame of two thousand draws. NCWE_PERF_OFF=driver-alone leaves it its threads.
+        var flags = DeviceCreationFlags.BgraSupport | (PerfSwitches.On("driver-alone") && OnNvidia(_factory) ? DeviceCreationFlags.PreventInternalThreadingOptimizations : 0);
+        D3D11CreateDevice(nint.Zero, DriverType.Hardware, flags,
             [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0], out var device, out _, out var context).CheckError();
         Device = device!; Context = context!;
         using (var dxgi = Device.QueryInterface<IDXGIDevice>())
@@ -108,6 +119,7 @@ public sealed partial class D3DRenderer : IDisposable
         {
             AdapterName = adapter.Description.Description; DedicatedVideoMemory = adapter.Description.DedicatedVideoMemory;
             _adapter3 = adapter.QueryInterfaceOrNull<IDXGIAdapter3>();
+            StudioLog.Info("renderer", $"{AdapterName}, {(flags.HasFlag(DeviceCreationFlags.PreventInternalThreadingOptimizations) ? "the driver's own threads off" : "the driver's own threads left to it")}");
         }
         SampleCount = samples > 1 && Device.CheckMultisampleQualityLevels(Format.B8G8R8A8_UNorm, (uint)samples) > 0
             && Device.CheckMultisampleQualityLevels(Format.D32_Float_S8X24_UInt, (uint)samples) > 0 ? samples : 1;
@@ -163,9 +175,15 @@ public sealed partial class D3DRenderer : IDisposable
         Width=width; Height=height;
     }
 
+    // The scene at the size it is shown at. FitScene (Performance/ViewScale.cs) may draw it smaller.
     public bool ResizeScene(int width,int height)
     {
-        width=Math.Clamp(width,1,8192); height=Math.Clamp(height,1,8192);
+        ViewWidth=Math.Clamp(width,1,8192); ViewHeight=Math.Clamp(height,1,8192);
+        return MakeScene(ViewWidth,ViewHeight);
+    }
+
+    private bool MakeScene(int width,int height)
+    {
         if(width==SceneWidth && height==SceneHeight) return false;
         Context.ClearState(); SceneTexture?.Dispose(); _sceneView?.Dispose(); _scene?.Dispose(); _multisampled?.Dispose(); _multisampled=null;
         _depthView?.Dispose(); _depthRead?.Dispose(); _depthSource?.Dispose(); _stencilSource?.Dispose(); _depth?.Dispose();
@@ -235,7 +253,8 @@ public sealed partial class D3DRenderer : IDisposable
         Context.RSSetViewport(0,0,SceneWidth,SceneHeight);
         if (_worldInstances is not null)
         {
-            var frame = camera.GetFrame((float)SceneWidth / SceneHeight, CameraRelative);
+            var frame = camera.GetFrame(ViewAspect, CameraRelative);
+            SendInstances();
             UpdateLighting(frame, Atmosphere);
             UploadPreviewLights(frame);
             PrepareReflections(frame);
@@ -335,13 +354,14 @@ public sealed partial class D3DRenderer : IDisposable
     }
 
     public void BeginUi() { Context.ClearState(); Context.OMSetRenderTargets(_backView!); Context.ClearRenderTargetView(_backView!,new Color4(.035f,.045f,.06f,1)); }
-    // Composition hosts size the scene like the back buffer, then draw overlays on top.
+    // Composition hosts size the scene like the back buffer, or let FitScene draw it smaller, then draw overlays on top.
     public void PresentSceneAsBackground()
     {
         Context.ClearState();
         if (_scene is not null && _back is not null && SceneWidth == Width && SceneHeight == Height) Context.CopyResource(_back, _scene);
         else Context.ClearRenderTargetView(_backView!, new Color4(.035f,.045f,.06f,1));
         Context.OMSetRenderTargets(_backView!);
+        if (_scene is not null && ViewWidth == Width && ViewHeight == Height && SceneWidth != Width) EnlargeScene();
     }
     public void Present() => _swap.Present(1,PresentFlags.None).CheckError();
 
@@ -383,6 +403,8 @@ public sealed partial class D3DRenderer : IDisposable
         DisposeUploads();
         DisposeRecorders();
         DisposeGpuTiming();
+        DisposeViewScale();
+        DisposeSight();
         DisposePuppets();
         Context.ClearState(); Context.Flush(); foreach(var p in _parts)p.Dispose(); _parts.Clear();
         SceneTexture?.Dispose(); _sceneView?.Dispose(); _scene?.Dispose(); _multisampled?.Dispose(); _depthView?.Dispose(); _depthRead?.Dispose(); _depthSource?.Dispose(); _stencilSource?.Dispose(); _depth?.Dispose();
@@ -481,7 +503,8 @@ public sealed partial class D3DRenderer : IDisposable
     uint2 LightCell(float3 p, uint count) {
       float4 g0 = LightGrid[0], g1 = LightGrid[1];
       int3 c = (int3)floor((p - g0.xyz)*g0.w);
-      if (g1.w < .5 || any(c < 0) || any(c >= (int3)g1.xyz)) return uint2(0, count);
+      if (g1.w < .5) return uint2(0, count);
+      if (any(c < 0) || any(c >= (int3)g1.xyz)) return LightCells[(int)(g1.x*g1.y*g1.z)];
       return LightCells[(c.z*(int)g1.y + c.y)*(int)g1.x + c.x];
     }
     """ + ClipFarFunction + """

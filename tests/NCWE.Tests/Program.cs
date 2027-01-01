@@ -13,6 +13,7 @@ static void Check(bool condition, string scenario)
 // The render's rules ("render": only them).
 GameExposureTests.Run(Check);
 GameLightTests.Run(Check);
+LampCellsTests.Run(Check); CubeFacesTests.Run(Check); DepthTilesTests.Run(Check);
 OcclusionHistoryTests.Run(Check);
 ProbeAmbientTests.Run(Check);
 ProbeCoverageTests.Run(Check);

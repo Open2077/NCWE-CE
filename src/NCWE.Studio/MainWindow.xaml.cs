@@ -101,6 +101,7 @@ public sealed partial class MainWindow : Window
         }
         _viewport.Rendered += OnFrame;
         _viewport.FieldOfViewChanged += ShowFieldOfView;
+        _viewport.IconRangeChanged += () => SetProjectIcons(null, _viewport.Session.ProjectIconRange);
         _viewport.DeviceLostDetected += () => DispatcherQueue.Post(() => _ = ShowDeviceLostAsync());
         Viewport.PointerPressed += (_, _) => ViewportFocus.Focus(FocusState.Pointer);
         ViewportFocus.Focus(FocusState.Programmatic);
@@ -647,19 +648,15 @@ public sealed partial class MainWindow : Window
     internal void OnMarkersMenu(object sender, RoutedEventArgs e) { if (Session is not null) { Session.ShowMarkers = MarkersMenu.IsChecked; _settings.Save(); } }
     internal void OnDoorIconsMenu(object sender, RoutedEventArgs e) { if (Session is not null) { Session.ShowDoorIcons = DoorIconsMenu.IsChecked; _settings.Save(); } }
 
-    private void OnIconRangeMenu(object sender, RoutedEventArgs e)
+    // The distance of the game's icons: the menu, the Camera popup, the settings and the MCP.
+    internal void SetIconRange(float range)
     {
-        if (sender is not FrameworkElement { Tag: string tag } || !float.TryParse(tag, System.Globalization.CultureInfo.InvariantCulture, out var range)) return;
-        _settings.IconRange = range; _settings.Save();
-        if (Session is { } s) s.Status = Loc.F("The game's icons (lights, effects, sounds, doors) show within {0:0} m.", range);
+        _settings.IconRange = Math.Clamp(range, StudioSession.MinimumIconRange, StudioSession.MaximumIconRange); _settings.Save(); SyncIconMenus();
+        if (Session is { } s) s.Status = Loc.F("The game's icons (lights, effects, sounds, doors) show within {0:0} m.", _settings.IconRange);
     }
 
     // The icons of the project's own elements: shown or not, and how far.
     private void OnProjectIconsMenu(object sender, RoutedEventArgs e) => SetProjectIcons(ProjectIconsMenu.IsChecked, null);
-    private void OnProjectIconRangeMenu(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement { Tag: string tag } && float.TryParse(tag, System.Globalization.CultureInfo.InvariantCulture, out var range)) SetProjectIcons(null, range);
-    }
 
     internal void SetProjectIcons(bool? shown, float? range)
     {
@@ -675,11 +672,8 @@ public sealed partial class MainWindow : Window
     {
         MarkersMenu.IsChecked = _settings.ShowMarkerIcons; DoorIconsMenu.IsChecked = _settings.ShowDoorIcons;
         ProjectIconsMenu.IsChecked = _settings.ShowProjectIcons;
-        foreach (var item in new[] { ProjectIconRange10, ProjectIconRange25, ProjectIconRange50, ProjectIconRange75, ProjectIconRange150 })
-            item.IsChecked = float.TryParse(item.Tag as string, System.Globalization.CultureInfo.InvariantCulture, out var p) && MathF.Abs(p - _settings.ProjectIconRange) < .5f;
         PlayEffectsMenu.IsChecked = _settings.PlayEffects;
-        foreach (var item in new[] { IconRange25, IconRange50, IconRange100, IconRange200 })
-            item.IsChecked = float.TryParse(item.Tag as string, System.Globalization.CultureInfo.InvariantCulture, out var r) && MathF.Abs(r - _settings.IconRange) < .5f;
+        SyncIconDistanceMenu();
     }
     private void OnSectorBoundsMenu(object sender, RoutedEventArgs e) { if (Session is not null) Session.ShowSectorBounds = SectorBoundsMenu.IsChecked; }
 

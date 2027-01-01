@@ -421,6 +421,9 @@ public sealed partial class D3DRenderer
 
 	private const double GiLampSettleMs = 250.0;
 
+	// While the view moves (ViewScale.cs) the nearest lamps change all the time: a relight four times a second was a frame in ten made late.
+	private const double GiLampMotionMs = 1000.0;
+
 	private bool _giRelightDue;
 
 	private bool _giKept, _giBroken, _giSkipLogged, _giDataLogged;
@@ -870,7 +873,7 @@ GiOut GiPS(V v) {
 		{
 			return;
 		}
-		if (litBase == _giLitBase && Stopwatch.GetElapsedTime(_giLitAt).TotalMilliseconds < GiLampSettleMs)
+		if (litBase == _giLitBase && Stopwatch.GetElapsedTime(_giLitAt).TotalMilliseconds < (InMotion ? GiLampMotionMs : GiLampSettleMs))
 		{
 			// Only the lamps changed, and the bricks were relit moments ago: the still-scene gate draws again and this waits.
 			Touch();

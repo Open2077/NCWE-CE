@@ -67,7 +67,8 @@ public sealed partial class MainWindow
                 new("", Loc.T("Look around"), Loc.T("Right button"), "/", Loc.T("Drag on empty space")),
                 new("", Loc.T("Pan"), Loc.T("Middle button")),
                 new("", Loc.T("Fly speed"), Loc.T("Wheel")),
-                new("", Loc.T("Field of view"), ctrl, "+", Loc.T("Wheel"))
+                new("", Loc.T("Field of view"), ctrl, "+", Loc.T("Wheel")),
+                new("", Loc.T("Distance of your project's icons"), ctrl, "+", shift, "+", Loc.T("Wheel"))
             ]),
             new(Loc.T("Moving (your game keys)"), "", [],
             [

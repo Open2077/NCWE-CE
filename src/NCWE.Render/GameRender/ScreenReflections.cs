@@ -15,8 +15,8 @@
 //   the mip the lobe covers there. Its fades: the last twentieth of the screen, rays back to the eye, the roughness.
 //   The probe or sky reflection fills the rest.
 // - The game averages its noisy rays over frames and neighbours. Here each 2 x 2 quad shares its pixels' rays.
-// - Cost: Studio has no depth pre-pass, so hidden pixels are shaded too: a pixel behind the kept depth at its own position
-//   skips the trace. The march reads the half-resolution depth. The frame is display-referred (after the tone curve or the
+// - Cost: where the depth pass (Performance/DepthFirst.cs) is off, hidden pixels are shaded too: a pixel behind the kept depth at
+//   its own position skips the trace. The march reads the half-resolution depth. The frame is display-referred (after the tone curve or the
 //   game's LUT): the kept colour is brought back to light through that same curve (LightBehind), from which a clipped lamp comes
 //   back too dark.
 // - A still scene is not redrawn (StillFrames.cs): the kept frame then is the frame on screen. The first capture

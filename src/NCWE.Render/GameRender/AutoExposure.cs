@@ -138,7 +138,10 @@ public sealed partial class D3DRenderer
 		try
 		{
 			EnsureExposureTargets();
-			if (_aeQuiet > ExposureRing)
+			// In a still view whose exposure has arrived, the redraws that keep its particles and screens moving bring the measure
+			// back among themselves: asking for more frames for each of them had it drawn five times over.
+			bool resting = _restingDraw && _aeSmall && _aeQuiet > ExposureRing;
+			if (_aeQuiet > ExposureRing && !resting)
 			{
 				// A frame drawn for another reason than the exposure: what it shows comes back some frames later.
 				_aeQuiet = 0;
@@ -154,7 +157,7 @@ public sealed partial class D3DRenderer
 				_aeFrame++;
 				if (_aeFrame - _aeRead < ExposureRing)
 				{
-					if (_aeSmall)
+					if (_aeSmall && !resting)
 					{
 						Touch();
 					}
@@ -166,7 +169,10 @@ public sealed partial class D3DRenderer
 			{
 				// The copy is not back yet: draw again, else a still view keeps its last measure and its
 				// exposure stops wherever it was.
-				Touch();
+				if (!resting)
+				{
+					Touch();
+				}
 				return;
 			}
 			_aeRead++;

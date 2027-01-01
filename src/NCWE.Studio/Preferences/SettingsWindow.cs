@@ -1095,12 +1095,11 @@ public static partial class RenderMenu
 			P("studio.traffic_range", L.T("Traffic paths range"), "number", () => Convert.ToDouble(S("TrafficRange")), v => _studio!.Window.TrafficRangeSlider.Value = D(v), () => 150.0, more: Num(20, 1000, 10, 0, "m"));
 			section = L.T("Icons");
 			P("studio.project_icons", L.T("Your project's elements"), "bool", () => S("ShowProjectIcons"), v => { if (World) _studio!.Window.SetProjectIcons(v is true, null); else { SetS("ShowProjectIcons", v is true); Menu("ProjectIconsMenu", v is true); } }, () => true);
-			P("studio.project_icon_range", L.T("Their distance"), "choice", () => Convert.ToDouble(S("ProjectIconRange")).ToString(CultureInfo.InvariantCulture), v => { if (World) _studio!.Window.SetProjectIcons(null, (float)D(v)); else SetS("ProjectIconRange", (float)D(v)); }, () => "75",
-				more: Pick(("10", "10 m"), ("25", "25 m"), ("50", "50 m"), ("75", "75 m"), ("150", "150 m")));
+			P("studio.project_icon_range", L.T("Their distance"), "number", () => Convert.ToDouble(S("ProjectIconRange")), v => { if (World) _studio!.Window.SetProjectIcons(null, (float)D(v)); else SetS("ProjectIconRange", (float)D(v)); }, () => 75.0,
+				L.T("Icons farther than this are hidden; the selected ones always show. Also Ctrl+Shift+wheel in the 3D view."), Num(1, 500, 1, 0, "m"));
 			P("studio.game_icons", L.T("The game's lights, sounds and effects"), "bool", () => S("ShowMarkerIcons"), v => StudioSwitch("ShowMarkerIcons", "MarkersMenu", v is true), () => false);
 			P("studio.door_icons", L.T("The game's doors"), "bool", () => S("ShowDoorIcons"), v => StudioSwitch("ShowDoorIcons", "DoorIconsMenu", v is true), () => true);
-			P("studio.icon_range", L.T("Distance of the game's icons"), "choice", () => Convert.ToDouble(S("IconRange")).ToString(CultureInfo.InvariantCulture), v => SetS("IconRange", (float)D(v)), () => "50",
-				more: Pick(("25", "25 m"), ("50", "50 m"), ("100", "100 m"), ("200", "200 m")));
+			P("studio.icon_range", L.T("Distance of the game's icons"), "number", () => Convert.ToDouble(S("IconRange")), v => { if (World) _studio!.Window.SetIconRange((float)D(v)); else SetS("IconRange", (float)D(v)); }, () => 50.0, more: Num(1, 500, 1, 0, "m"));
 
 			// Render
 			page = "render";
@@ -1120,6 +1119,8 @@ public static partial class RenderMenu
 			P("studio.limit_fps", L.T("Maximum FPS"), "number", () => (double)_s.LimitFps, v => { _s.LimitFps = FramePacer.LimitFps = (int)Math.Round(D(v)); UpdateLabels(); }, () => 60.0, more: Num(10, 240, 1, 0, "fps"));
 			P("studio.background", L.T("In the background"), "choice", () => _s.Background.ToString(), v => _s.Background = FramePacer.Background = Enum.Parse<BackgroundRate>(v!.ToString()!), () => BackgroundRate.Pause.ToString(),
 				L.T("Studio minimised or hidden. Out of focus, it keeps the maximum."), Pick((BackgroundRate.Pause.ToString(), L.T("Pause")), (BackgroundRate.Ten.ToString(), L.T("10 fps")), (BackgroundRate.Same.ToString(), L.T("As in front"))));
+			P("studio.motion_fps", L.T("Smooth while moving"), "number", () => (double)D3DRenderer.MotionFps, v => _s.MotionFps = D3DRenderer.MotionFps = (int)Math.Round(D(v)), () => 30.0,
+				L.T("While the camera moves, a view too heavy to keep this many frames a second is drawn in fewer pixels. It is sharp again as soon as it stops. 0: always sharp."), more: Num(0, 120, 5, 0, "fps"));
 			P("studio.idle_fps", L.T("FPS when idle"), "number", () => (double)D3DRenderer.IdleFps, v => _s.IdleFps = D3DRenderer.IdleFps = (int)Math.Round(D(v)), () => 4.0,
 				L.T("Nothing moves, loads or changes: the view is redrawn only this often. 0 redraws every frame."), Num(0, 60, 1, 0, "fps"));
 			section = L.T("Game render");

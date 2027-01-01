@@ -54,9 +54,11 @@ public sealed partial class D3DRenderer
                 l.Padding.Y = LightFogScaleFor(l.Position);
                 l.Padding.Z = ShadowSlotFor(l.Position, l.Radius, frame.Origin, in view);
                 l.Color = LightColorFor(l.Position, l.Color) * LampOn(l.Padding.X);
+                KeepFogLamp(i, in l);
                 AreaCone(ref l);
                 KeepGiLight(i, in l);
                 StampLightShape(i, in l);
+                KeepGridLamp(i, in l);
                 KeepProbeLamp(i, in l);
                 l.Position -= frame.Origin; target[i] = l;
             }

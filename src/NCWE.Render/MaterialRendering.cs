@@ -713,6 +713,9 @@ public sealed partial class D3DRenderer
       }
       return c == 0 ? 256u : c;
     }
+    // The channels of the pixel being lit, found once (Light() lights one point).
+    static uint ChannelsHere = 0;
+    uint ChannelsAt(float3 p) { [branch] if (ChannelsHere == 0) ChannelsHere = PixelChannels(p); return ChannelsHere; }
     uint LightChannelOf(PreviewLight l) { uint c = (uint)l.pad.x; return c == 0 ? 256u : c; }
     // Shadows (Shadows/ShadowMaps.cs): pad.z = cube slot + 1, faces drawn left-handed, depth 0..1, near 0.05, far the radius.
     TextureCubeArray<float> ShadowMaps : register(t121);
@@ -769,7 +772,8 @@ public sealed partial class D3DRenderer
     uint2 LightCell(float3 p, uint count) {
       float4 g0 = LightGrid[0], g1 = LightGrid[1];
       int3 c = (int3)floor((p - g0.xyz)*g0.w);
-      if (g1.w < .5 || any(c < 0) || any(c >= (int3)g1.xyz)) return uint2(0, count);
+      if (g1.w < .5) return uint2(0, count);
+      if (any(c < 0) || any(c >= (int3)g1.xyz)) return LightCells[(int)(g1.x*g1.y*g1.z)];
       return LightCells[(c.z*(int)g1.y + c.y)*(int)g1.x + c.x];
     }
     Texture2D BaseTex : register(t4);
@@ -920,7 +924,7 @@ public sealed partial class D3DRenderer
     struct SkyMap { row_major float4x4 vp; float4 dir; float4 centre; };
     StructuredBuffer<SkyMap> SkyMaps : register(t116);
     Texture2DArray<float> SkyDepth : register(t117);
-    float SkyVisibility(float3 world, float3 n) {
+    float SkyRead(float3 world, float3 n) {
       if (StudioParams[11].w < .5) return 1;
       float vis = 0, total = 0;
       [unroll] for (uint i = 0; i < 8; i++) {
@@ -935,6 +939,9 @@ public sealed partial class D3DRenderer
       }
       return vis/total;
     }
+    // The same for the pixel being lit, read once.
+    static float SkyHere = -1;
+    float SkyVisibility(float3 world, float3 n) { [branch] if (SkyHere < 0) SkyHere = SkyRead(world, n); return SkyHere; }
     // Beyond the sun map nothing shadowed the sun, so a far tower stood lit on its shaded side. There, the sky map
     // that looks most nearly along the sun stands in for it.
     float SunBeyondMap(float3 world) {
@@ -997,7 +1004,7 @@ public sealed partial class D3DRenderer
     float4 ProbeReflection(float3 world, float3 R, float rough, float3 n) {
       float4 p = StudioParams[19]; uint count = (uint)p.x;
       float rr = clamp(rough, .04, 1), lod = rr*(2 - rr)*(p.z - 1);
-      if (count == 0 || (PixelChannels(world) & 256u) == 0) return 0;
+      if (count == 0 || (ChannelsAt(world) & 256u) == 0) return 0;
       float3 acc = 0; float left = 1, local = -1;
       for (uint k = 0; k < count; k++) {
         ReflectionProbe b = Probes[k];
@@ -1160,7 +1167,7 @@ public sealed partial class D3DRenderer
     // share), [31] = (width, height, 0, 0). Returns the coverage; gi = (sun bounce, sky visibility over an open field's).
     Texture2D<float4> GiTex : register(t113);
     Texture2D<float2> GiInfo : register(t114);
-    float GiAt(float3 world, out float4 gi) {
+    float GiRead(float3 world, out float4 gi) {
       gi = float4(0, 0, 0, 1);
       float4 c = mul(float4(world + Origin.xyz - StudioParams[21].xyz, 1), float4x4(StudioParams[22], StudioParams[23], StudioParams[24], StudioParams[25]));
       if (c.w <= .01) return 0;
@@ -1176,6 +1183,10 @@ public sealed partial class D3DRenderer
       gi = float4(dot(wc, GiTex.GatherRed(ReflectSampler, g)), dot(wc, GiTex.GatherGreen(ReflectSampler, g)), dot(wc, GiTex.GatherBlue(ReflectSampler, g)), dot(wc, GiTex.GatherAlpha(ReflectSampler, g)))/k;
       return k/sum;
     }
+    // The same for the pixel being lit: its probes, its ambient and its reflections all ask for it, it is read once.
+    static float4 GiHere = 0;
+    static float GiCover = -1;
+    float GiAt(float3 world, out float4 gi) { [branch] if (GiCover < 0) GiCover = GiRead(world, GiHere); gi = GiHere; return GiCover; }
     // debug.gi_view: 1 the bounce on a white surface, 2 the sky visibility in grey.
     float3 GiShow(float4 gi, float cover) { return StudioParams[30].z > 1.5 ? lerp(1, gi.a, cover)*(.5/max(TimeExposure.y, 1e-4)) : gi.rgb*(cover*StudioParams[30].y); }
     // The probes' dimming (ProbeReflection): the luma of the ambient a white surface at the pixel gets, in the probe's own unit,
@@ -1216,14 +1227,12 @@ public sealed partial class D3DRenderer
         SkyMirror = clamp(LocalLuma/max(open, 1e-6) + .3, .01, 1);
       }
     }
-    // The pixel's light channels once asked for here, 0 before.
-    static uint ProbeChannels = 0;
     float4 ProbeAmbient(float3 world, float3 n, float3 R) {
       ProbeSeen = 0;
       uint left = AmbientMask(world);
       if (left == 0) return 0;
       float4 head = AmbientOf(0, 4); float baked = 0;
-      uint channels = ProbeChannels = PixelChannels(world);
+      uint channels = ChannelsAt(world);
       [branch] if (head.w > .5 && StudioParams[30].x > .5) { float4 gi; baked = GiAt(world, gi); }
       float3 nn = n*n, rr = R*R; uint3 ni = uint3(n.x < 0 ? 1 : 0, n.y < 0 ? 3 : 2, n.z < 0 ? 5 : 4), ri = uint3(R.x < 0 ? 1 : 0, R.y < 0 ? 3 : 2, R.z < 0 ? 5 : 4);
       float3 light = 0, seen = 0; float cover = 0, shown = 0, previous = -1;
@@ -1257,6 +1266,8 @@ public sealed partial class D3DRenderer
       return (diffuse/PI + spec)*SunColor.rgb*NoL*(NoL > 0 ? SunShadow(world + n*(.04 + .12*(1 - NoL))) : 1) + rig + AoKeepSky(diffuse*skyIrradiance, SkyVisibility(world, n)) + AoKeepFall(lerp(SkyLinear(R)*(SkyMirror*(1-rough*.5)), Refl.rgb, Refl.a), EnvBRDF(f0, rough, NoV));
     }
     float3 Light(float3 albedo, float3 n, float rough, float metal, float3 world) {
+      // The point is the same for every call of a pixel; the normal the sky is read with is not.
+      SkyHere = -1;
       ShadowPlane = cross(ddx(world), ddy(world));
       float3 V = normalize(EyeFog.xyz - world); float NoV = saturate(dot(n,V)) + 1e-4;
       float3 diffuse = albedo*(1-metal); float3 f0 = lerp(Dielectric, albedo, metal);
@@ -1323,7 +1334,7 @@ public sealed partial class D3DRenderer
         // The nearest 160 lights (sorted by the host): every textured pixel runs this loop.
         uint count=min((uint)LightInfo.x, 160u);
         bool roomOn = LightInfo.y > .5 && StudioParams[18].y > .5; float3 envAcc = 0;
-        uint pc=ProbeChannels; [branch] if (pc == 0) pc=PixelChannels(world);
+        uint pc=ChannelsAt(world);
         if(LightInfo.w<0) { float s=2; for(uint k=0;k<count;k++){ PreviewLight q=PreviewLights[k]; if(q.pad.z>.5 && length(q.position-world)<q.radius) s=min(s,LightShadow(q,world)); } return s>1.5?float3(.3,.3,.3):float3(1-s,s,0); }
         uint2 lc=LightCell(world,count);
         for (uint j=0;j<lc.y;j++) {

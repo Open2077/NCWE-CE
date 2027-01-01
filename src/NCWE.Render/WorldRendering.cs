@@ -11,7 +11,13 @@ using Vortice.Mathematics;
 
 namespace NCWE.Render;
 
-public sealed record RenderPlacement(string Id, ulong MeshHash, Matrix4x4 Transform, bool Selected, bool Placeholder = false, float HideNear = 0, string? Appearance = null, ulong TypeKey = 0, float HideFar = 0, bool Ground = false, bool Proxy = false);
+public sealed record RenderPlacement(string Id, ulong MeshHash, Matrix4x4 Transform, bool Selected, bool Placeholder = false, float HideNear = 0, string? Appearance = null, ulong TypeKey = 0, float HideFar = 0, bool Ground = false, bool Proxy = false)
+{
+    // Drawn in place of an area or an entity only from afar, so it must not shadow the lamps among the pieces it stands for.
+    // Any node with a distance to hide at is one: buildings and areas have types of their own, which Proxy does not cover.
+    // The sun and the sky still count those two: they close the gaps of a building whose outside is not all there.
+    public bool StandsIn => Proxy || HideNear > 0;
+}
 // A stable batch of placements (for example one sector). Republishing the same group
 // object reuses its prepared bounds, normal matrices and GPU instance slots.
 public sealed class RenderGroup(RenderPlacement[] items)
@@ -106,6 +112,8 @@ public sealed partial class D3DRenderer
         public ID3D11Buffer?[]? ColorBuffers;
         // Ground: its instances are drawn pushed away from the camera (marked in the stencil).
         public bool Detailed, Mirrored, Ground;
+        // One of its instances reaches the last of the draw distance, where pixels are cut (ClipFarFunction).
+        public bool Fades;
         public string? Appearance;
         public float Distance;
         public ulong Mesh;
@@ -345,13 +353,13 @@ public sealed partial class D3DRenderer
     // Per cull chunk: its visible instances this frame, in group order (gathered in sequence).
     // The worker resolves the batch from the instance's cache, so the sequential pass reads
     // these compact entries rather than every instance object.
-    private readonly record struct VisibleEntry(PreparedPlacement Instance, Batch? Batch, int Slot, uint Lod, bool Detailed, float Distance);
+    private readonly record struct VisibleEntry(PreparedPlacement Instance, Batch? Batch, int Slot, uint Lod, bool Detailed, float Distance, bool Fades, bool Unseen);
     private List<VisibleEntry>[] _chunkVisible = [];
     // The last cull, reused while nothing it depends on changed (a still camera over a still
     // world, the usual state while editing): camera, groups, uploaded meshes and options.
     private bool _cullValid;
     private CameraFrame _cullFrame;
-    private int _cullGeneration;
+    private int _cullGeneration, _cullSight;
     private long _cullWorldVersion, _worldVersion;
     private (int Height, bool Culling, bool Lod, bool Proxies, bool Materials, float Range, SceneShading Shading, float Far, bool EditProxies) _cullOptions;
     private int _cullCulled, _cullUnbatched;
@@ -614,6 +622,15 @@ public sealed partial class D3DRenderer
         _allSlotsDirty = true;
     }
 
+    // The places of what changed since the last frame, before all that draws from them: the lamps', sun's and sky's shadows come before the
+    // world, and one drawn with the places still to be sent missed what had just come, for as long as nothing else near it changed.
+    private void SendInstances()
+    {
+        InstanceUploads = 0;
+        RefreshInstanceColors();
+        FlushInstanceSlots();
+    }
+
     private unsafe void FlushInstanceSlots()
     {
         InstanceUploadBytes = 0;
@@ -691,25 +708,26 @@ public sealed partial class D3DRenderer
     private void RenderWorld(CameraFrame frame)
     {
         var watch = Stopwatch.StartNew();
-        DrawCalls = 0; DrawnTriangles = 0; VisiblePlacements = CulledPlacements = UnbatchedDrawCalls = InstanceUploads = 0;
+        DrawCalls = 0; DrawnTriangles = 0; VisiblePlacements = CulledPlacements = UnbatchedDrawCalls = 0;
         RenderedWorldCamera = frame; _frameNumber++;
-        RefreshInstanceColors();
-        FlushInstanceSlots();
         Matrix4x4.Invert(frame.View, out var inverseView);
         var eyeRelative = inverseView.Translation;
         bool materials = GameMaterials;
-        var options = (SceneHeight, FrustumCulling, AutomaticWorldLod, ShowDistantProxies, materials, MaterialRange, Shading, DrawDistance, EditDistantProxies);
-        if (_cullValid && frame == _cullFrame && _cullGeneration == _groupGeneration && _cullWorldVersion == _worldVersion && options == _cullOptions)
+        var options = (LodHeight, FrustumCulling, AutomaticWorldLod, ShowDistantProxies, materials, MaterialRange, Shading, DrawDistance, EditDistantProxies);
+        var tiles = TakeTiles(frame); int sight = tiles is null ? 0 : _sightVersion;
+        if (_cullValid && sight == _cullSight && frame == _cullFrame && _cullGeneration == _groupGeneration && _cullWorldVersion == _worldVersion && options == _cullOptions)
         {
             // Nothing moved: last frame's batches are drawn again. Surfaces still missing are
             // asked for again (the material pump starts a few loads per frame).
-            CulledPlacements = _cullCulled; UnbatchedDrawCalls = _cullUnbatched; VisiblePlacements = _visible.Count;
+            CulledPlacements = _cullCulled; UnbatchedDrawCalls = _cullUnbatched; VisiblePlacements = _visible.Count - UnseenPlacements;
             foreach (var (mesh, distance) in _cullWanted) if (!_surfaceEntries.ContainsKey(mesh)) WantSurface(mesh, distance);
             WorldParallelCullMilliseconds = 0;
         }
-        else CullWorld(frame, eyeRelative, materials, watch);
+        else CullWorld(frame, eyeRelative, materials, watch, tiles);
+        _cullSight = sight;
         _cullValid = true; _cullFrame = frame; _cullGeneration = _groupGeneration; _cullWorldVersion = _worldVersion; _cullOptions = options;
         WorldCullMilliseconds = watch.Elapsed.TotalMilliseconds;
+        if (materials) KeepUnseen();
         // Particles read their pictures through the same queue, whatever the shading.
         if (materials || Particles.Count > 0) PumpMaterials();
         // Flat colors in Material shading are lit by the same model (sun, exposure): always bound.
@@ -720,13 +738,13 @@ public sealed partial class D3DRenderer
         WorldSubmitMilliseconds = WorldRenderCpuMilliseconds - WorldCullMilliseconds;
     }
 
-    private void CullWorld(CameraFrame frame, Vector3 eyeRelative, bool materials, Stopwatch watch)
+    private void CullWorld(CameraFrame frame, Vector3 eyeRelative, bool materials, Stopwatch watch, DepthTiles? tiles)
     {
-        _lodHistogram.Clear(); _visible.Clear();
+        _lodHistogram.Clear(); _visible.Clear(); _unseen.Clear(); int unseen = 0;
         bool material = Shading == SceneShading.Material;
-        var context = new CullContext(new ViewFrustum(frame.ViewProjection), frame, eyeRelative + frame.Origin, SceneHeight,
+        var context = new CullContext(new ViewFrustum(frame.ViewProjection), frame, eyeRelative + frame.Origin, LodHeight,
             FrustumCulling, AutomaticWorldLod, ShowDistantProxies, materials ? MaterialRange * MaterialRange : 0, material ? 1 : 0,
-            DrawDistance > 0 ? DrawDistance * DrawDistance : float.PositiveInfinity, EditDistantProxies);
+            DrawDistance > 0 ? DrawDistance * DrawDistance : float.PositiveInfinity, EditDistantProxies, tiles);
         // Parallel pass: per instance, choose the LOD to draw (0 = culled).
         var chunks = _cullChunks; var groups = _worldGroups;
         var culled = new int[chunks.Length];
@@ -749,6 +767,8 @@ public sealed partial class D3DRenderer
         {
             foreach (ref readonly var entry in CollectionsMarshal.AsSpan(list))
             {
+                // Behind what is seen (OutOfSight.cs): in view for what picks and snaps, not drawn.
+                if (entry.Unseen) { _visible.Add(entry.Instance); unseen++; if (entry.Detailed) _unseen.Add((entry.Instance, entry.Distance)); continue; }
                 uint lod = entry.Lod;
                 var batch = entry.Batch;
                 if (batch is null)
@@ -765,9 +785,10 @@ public sealed partial class D3DRenderer
                 if (batch.Count == 0)
                 {
                     if (batch.PartsVersion != _worldVersion || !_drawFast) { batch.Parts = _lodParts[(batch.Mesh, lod)]; batch.PartsVersion = _worldVersion; }
-                    _activeBatches.Add(batch); batch.Distance = float.MaxValue;
+                    _activeBatches.Add(batch); batch.Distance = float.MaxValue; batch.Fades = false;
                 }
                 batch.Add(entry.Slot);
+                batch.Fades |= entry.Fades;
                 if (entry.Detailed)
                 {
                     if (entry.Distance < batch.Distance) batch.Distance = entry.Distance;
@@ -778,7 +799,7 @@ public sealed partial class D3DRenderer
                 lodCounts[BitOperations.Log2(Math.Max(1u, lod)) & 31]++;
             }
         }
-        VisiblePlacements = _visible.Count;
+        UnseenPlacements = unseen; VisiblePlacements = _visible.Count - unseen;
         for (int i = 0; i < lodCounts.Length; i++) if (lodCounts[i] != 0) _lodHistogram[1u << i] = lodCounts[i];
         _cullCulled = CulledPlacements; _cullUnbatched = UnbatchedDrawCalls;
         _cullWanted.Clear();
@@ -788,7 +809,7 @@ public sealed partial class D3DRenderer
     // Mode: 1 when batches split by material appearance (Material shading).
     // Far2: the square of the draw distance (infinite without one).
     private readonly record struct CullContext(ViewFrustum Frustum, CameraFrame Frame, Vector3 Eye, int Height,
-        bool Culling, bool AutomaticLod, bool DistantProxies, float DetailRange2, int Mode, float Far2, bool EditProxies);
+        bool Culling, bool AutomaticLod, bool DistantProxies, float DetailRange2, int Mode, float Far2, bool EditProxies, DepthTiles? Tiles);
 
     // Square of the distance from a point to a box (0 inside it).
     private static float DistanceSquared(Vector3 point, in InstanceBounds box) => Vector3.Max(Vector3.Abs(point - box.Center) - box.Extents, Vector3.Zero).LengthSquared();
@@ -852,7 +873,10 @@ public sealed partial class D3DRenderer
                 // pass looks it up (the batch table is not shared with the workers).
                 int mode = c.Mode | (instance.Detailed ? 2 : 0);
                 var batch = instance.Batch is { } cached && instance.BatchLod == lod && instance.BatchMode == mode ? cached : null;
-                visible.Add(new(instance, batch, instance.Slot, lod, instance.Detailed, instance.Distance));
+                // Its farthest corner past 86 % of the draw distance: pixels are cut from 88 % on.
+                bool fades = (Vector3.Abs(c.Eye - instance.Bounds.Center) + instance.Bounds.Extents).LengthSquared() > c.Far2 * .74f;
+                bool unseen = c.Tiles is { } tiles && !source.Selected && !SkyBackdrop.IsMesh(source.MeshHash) && tiles.Hides(instance.Bounds, c.Eye);
+                visible.Add(new(instance, batch, instance.Slot, lod, instance.Detailed, instance.Distance, fades, unseen));
             }
             group.Visible = any;
         }
@@ -913,7 +937,8 @@ public sealed partial class D3DRenderer
 
     private unsafe void DrawBatches(CameraFrame frame, Vector3 eye)
     {
-        if (VisiblePlacements == 0 || _instanceStaticView is null) return;
+        // Nothing to draw, or nothing known to be in sight: the next frame has to see that there is nothing in the way.
+        if (VisiblePlacements == 0 || _instanceStaticView is null) { MakeTiles(frame, eye); return; }
         // One upload per frame: the visible slots of every batch, back to back.
         int total = VisiblePlacements;
         if (total > _slotStreamCapacity)
@@ -952,13 +977,14 @@ public sealed partial class D3DRenderer
         // replace the flat material colors; Material shading lights everything alike.
         bool surfaces = ShowSurfaces && Shading == SceneShading.Material, materials = GameMaterials;
         var flatPs = Shading == SceneShading.Material ? _flatLitPs : _ps;
-        Context.PSSetShader(flatPs); Context.PSSetSampler(0, _materialSampler);
+        Context.PSSetShader(flatPs); Context.PSSetSampler(0, SceneSampler);
         var pipe = Pipe.Flat; var currentPs = flatPs;
         _transparentDraws.Clear(); MaterialDraws = 0;
         var raster = Wireframe ? _wireframe : _rasterizer; bool sides = GameFaces && !Wireframe;
         uint stencil = 0;
-        // A dense view is recorded on several threads (ParallelDraw.cs); otherwise drawn here.
-        if (!DrawOpaqueParallel(flatPs, surfaces, materials, sides))
+        // The depth first, and a dense view on several threads (ParallelDraw.cs); with neither, drawn here.
+        Mark(GpuMark.OpaqueBegin);
+        if (!DrawOpaque(flatPs, surfaces, materials, sides))
         foreach (var batch in _activeBatches)
         {
             uint wantedStencil = ObjectStencil(batch.Parts.Length > 0 ? batch.Parts[0].ObjectType : MeshAsset.StaticObject, batch.Ground);
@@ -1017,11 +1043,16 @@ public sealed partial class D3DRenderer
         // What follows writes the shared color buffer as before, and binds what it needs itself.
         if (fast) { Context.VSSetConstantBuffer(2, _partColor); lastColor = new Vector4(-1); }
         _boundMaterial = null;
+        Mark(GpuMark.OpaqueEnd);
+        MakeTiles(frame, eye);
         // Projected decals lie on the opaque world, under glass and water. Their pass has its own
         // pipeline: whatever draws next sets its own again.
         if (materials && DrawDecals(frame, eye)) { pipe = (Pipe)(-1); currentPs = null!; _boundMaterial = null; }
+        Mark(GpuMark.DecalsEnd);
         if (DrawFogVolumes(frame, eye)) { pipe = (Pipe)(-1); currentPs = null!; _boundMaterial = null; }
+        Mark(GpuMark.GlassBegin);
         DrawTransparent(ref pipe, ref currentPs, ref lastColor);
+        Mark(GpuMark.GlassEnd);
         _bindOnce = false; _boundMaterial = null;
         if (DrawLightGradients(frame)) { pipe = (Pipe)(-1); currentPs = null!; }
         // Particles over everything solid and the glass (their own pipeline, like the decals').

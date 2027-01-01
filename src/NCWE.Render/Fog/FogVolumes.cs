@@ -7,6 +7,9 @@
 // box after the decals: the view ray is cut by the box and by the scene's depth, and the light the fog
 // scatters and the share it hides are added up along it (GameFogArea.cs has the game's amounts). The boxes
 // go to a light buffer of their own; one pass then puts it over the picture, in light, not in screen colours.
+// That buffer is half the scene's size each way, one ray for four pixels: fog has no detail of its own, and the game's is coarser
+// still. The pass over the picture takes, of the four nearest rays, those that end about where the pixel does, so that fog behind a
+// thing does not run over its edge. NCWE_PERF_OFF=fog-half: a ray for each pixel.
 // A fog node's box is the unit cube from -1 to +1 scaled by its placement (WolvenKit Blender
 // add-on: "CP77_UNIT_BOX_MINUS_ONE_TO_ONE_SCALED_BY_NODE_DATA"; the node has no size field).
 using System;
@@ -66,6 +69,18 @@ public sealed partial class D3DRenderer
 
 	private readonly int[] _fogOverCounts = new int[MaximumFogBoxes];
 
+	// The lamps that light the air at all. Two thirds of the game's have a scaleVolFog of 0: eight samples each, in every box and at
+	// every pixel, for nothing, and a place of the box's list taken from one that does.
+	private readonly bool[] _fogLamps = new bool[MaximumPreviewLights];
+
+	private static readonly bool FogLampsOnly = PerfSwitches.On("fog-lamps");
+
+	private void KeepFogLamp(int index, in PreviewLight lamp) => _fogLamps[index] = !FogLampsOnly || (lamp.Padding.Y > 0f && lamp.Color != Vector3.Zero);
+
+	private static readonly bool FogHalf = PerfSwitches.On("fog-half");
+
+	private ID3D11PixelShader? _fogHalfPs, _fogHalfMixPs;
+
 	private ID3D11Texture2D? _fogAir, _fogCopy;
 
 	private ID3D11RenderTargetView? _fogAirTarget;
@@ -76,7 +91,7 @@ public sealed partial class D3DRenderer
 
 	private ID3D11PixelShader? _fogMixPs;
 
-	private (int, int) _fogAirSize;
+	private (int, int) _fogAirSize, _fogCopySize;
 
 	private ID3D11Buffer? _fogLightBuffer;
 
@@ -187,7 +202,12 @@ public sealed partial class D3DRenderer
 		Context.IASetInputLayout(null);
 		Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
 		Context.VSSetShader(_fogVs);
-		Context.PSSetShader(_fogPs);
+		bool half = FogHalf;
+		Context.PSSetShader(half ? _fogHalfPs : _fogPs);
+		if (half)
+		{
+			Context.RSSetViewport(0, 0, _fogAirSize.Item1, _fogAirSize.Item2);
+		}
 		Context.VSSetShaderResource(14u, _fogView);
 		Context.PSSetShaderResource(14u, _fogView);
 		Context.PSSetShaderResource(12u, _depthSource);
@@ -212,8 +232,12 @@ public sealed partial class D3DRenderer
 		}
 		Context.OMSetBlendState(null);
 		Context.RSSetState(_rasterizer);
+		if (half)
+		{
+			Context.RSSetViewport(0, 0, SceneWidth, SceneHeight);
+		}
 		Context.VSSetShader(_fogMixVs);
-		Context.PSSetShader(_fogMixPs);
+		Context.PSSetShader(half ? _fogHalfMixPs : _fogMixPs);
 		Context.PSSetShaderResource(14u, _fogCopyView);
 		Context.PSSetShaderResource(15u, _fogAirView);
 		Context.Draw(3u, 0u);
@@ -247,6 +271,10 @@ public sealed partial class D3DRenderer
 			Vector3 size = new(new Vector3(g.M0.X, g.M1.X, g.M2.X).Length(), new Vector3(g.M0.Y, g.M1.Y, g.M2.Y).Length(), new Vector3(g.M0.Z, g.M1.Z, g.M2.Z).Length());
 			for (int i = 0; i < lights.Length && listed - first < FogLightsPerBox; i++)
 			{
+				if (!_fogLamps[i])
+				{
+					continue;
+				}
 				Vector3 p = lights[i].Position - origin;
 				Vector3 local = new(Vector3.Dot(p, g.I0.AsVector3()) + g.I0.W, Vector3.Dot(p, g.I1.AsVector3()) + g.I1.W, Vector3.Dot(p, g.I2.AsVector3()) + g.I2.W);
 				Vector3 outside = Vector3.Max(Vector3.Abs(local) - new Vector3(0.5f), Vector3.Zero) * size;
@@ -295,13 +323,15 @@ public sealed partial class D3DRenderer
 
 	private void EnsureFogAir()
 	{
-		if (_fogAir != null && _fogAirSize == (SceneWidth, SceneHeight))
+		(int, int) size = FogHalf ? ((SceneWidth + 1) / 2, (SceneHeight + 1) / 2) : (SceneWidth, SceneHeight);
+		if (_fogAir != null && _fogAirSize == size && _fogCopySize == (SceneWidth, SceneHeight))
 		{
 			return;
 		}
 		DisposeFogAir();
-		_fogAirSize = (SceneWidth, SceneHeight);
-		_fogAir = Device.CreateTexture2D(Format.R16G16B16A16_Float, (uint)SceneWidth, (uint)SceneHeight, 1u, 1u, null, BindFlags.ShaderResource | BindFlags.RenderTarget);
+		_fogAirSize = size;
+		_fogCopySize = (SceneWidth, SceneHeight);
+		_fogAir = Device.CreateTexture2D(Format.R16G16B16A16_Float, (uint)size.Item1, (uint)size.Item2, 1u, 1u, null, BindFlags.ShaderResource | BindFlags.RenderTarget);
 		_fogAirTarget = Device.CreateRenderTargetView(_fogAir);
 		_fogAirView = Device.CreateShaderResourceView(_fogAir);
 		_fogCopy = Device.CreateTexture2D(Format.B8G8R8A8_UNorm, (uint)SceneWidth, (uint)SceneHeight, 1u, 1u, null, BindFlags.ShaderResource);
@@ -359,6 +389,8 @@ public sealed partial class D3DRenderer
 		ReadOnlyMemory<byte> vs = ShaderCache.Compile(source, "FogVS", "NCWE.Fog", "vs_5_0");
 		_fogVs = Device.CreateVertexShader(vs.Span);
 		_fogPs = Device.CreatePixelShader(ShaderCache.Compile(source, "FogPS", "NCWE.Fog", "ps_5_0").Span);
+		_fogHalfPs = Device.CreatePixelShader(ShaderCache.Compile("#define FOG_HALF 1\n" + source, "FogPS", "NCWE.Fog", "ps_5_0").Span);
+		_fogHalfMixPs = Device.CreatePixelShader(ShaderCache.Compile("#define FOG_HALF 1\n" + (SampleCount > 1 ? "#define FOG_MSAA 1\n" : "") + FogMixShader, "MixPS", "NCWE.FogMix", "ps_5_0").Span);
 		_fogMixVs = Device.CreateVertexShader(ShaderCache.Compile(FogMixShader, "MixVS", "NCWE.FogMix", "vs_5_0").Span);
 		_fogMixPs = Device.CreatePixelShader(ShaderCache.Compile(FogMixShader, "MixPS", "NCWE.FogMix", "ps_5_0").Span);
 		_fogBuffer = Device.CreateBuffer(new BufferDescription((uint)(MaximumFogBoxes * Marshal.SizeOf<FogGpu>()), BindFlags.ShaderResource, ResourceUsage.Dynamic, CpuAccessFlags.Write, ResourceOptionFlags.BufferStructured, (uint)Marshal.SizeOf<FogGpu>()));
@@ -456,14 +488,17 @@ float4 FogPS(FOut v
   if (b.shape.x < 0) return float4(.5, 0, .5, .5);
   // Clear air: a volume with nothing in it only takes the place of others.
   if (b.shape.x <= 0) discard;
-  int2 pixel = int2(v.position.xy);
+  int2 pixel = int2(v.position.xy); float2 spot = v.position.xy;
+#ifdef FOG_HALF
+  pixel *= 2; spot = pixel + .5;
+#endif
 #ifdef FOG_MSAA
   float depth = SceneDepth.Load(pixel, 0); uint mark = SceneStencil.Load(pixel, 0).g;
 #else
   float depth = SceneDepth.Load(int3(pixel, 0)); uint mark = SceneStencil.Load(int3(pixel, 0)).g;
 #endif
   float3 eye = EyeFog.xyz;
-  float2 ndc = v.position.xy*float2(Eye.w, Origin.w)*float2(2, -2) + float2(-1, 1);
+  float2 ndc = spot*float2(Eye.w, Origin.w)*float2(2, -2) + float2(-1, 1);
   float4 h = mul(float4(ndc, max(depth, 1e-7), 1), InverseVP);
   float3 p = h.xyz/h.w;
   if ((mark & 1) != 0) { float3 d0 = p - eye; float pushed = max(length(d0), 1e-3); p = eye + d0/pushed*max((pushed - .35)/1.004, 0); }
@@ -514,9 +549,13 @@ float4 FogPS(FOut v
       float q = sqrt(h2 + .0025), ta = atan((from - tp)/q), tb = atan((to - tp)/q), sum = 0;
       [unroll] for (uint m = 0; m < 8; m++) {
         float along = q*tan(lerp(ta, tb, (m + jitter)/8)); float3 at = eye + dir*(tp + along);
-        float light = LampTo(li, l, at).light*Share(b, at, tp + along, ahead, overs)*(q*q + along*along);
-        [branch] if (light > 0 && b.extra.y > .5 && l.pad.z > .5) light *= LightShadow(l, at);
-        sum += light;
+        // Out of the lamp's cone for most points: the volumes ahead and the shadow are looked up only where it shines.
+        float light = LampTo(li, l, at).light*(q*q + along*along);
+        [branch] if (light > 0) {
+          light *= Share(b, at, tp + along, ahead, overs);
+          [branch] if (light > 0 && b.extra.y > .5 && l.pad.z > .5) light *= LightShadow(l, at);
+          sum += light;
+        }
       }
       // The light's own share in the fog (the game's scaleVolFog / 100, in pad.y).
       scatter += l.color*(sum*(tb - ta)/(8*q)*l.pad.y);
@@ -536,8 +575,30 @@ Texture2D<float4> Air : register(t15);
 StructuredBuffer<float4> StudioParams : register(t126);
 " + GradeFunction + @"
 float4 MixVS(uint i : SV_VertexID) : SV_POSITION { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+#ifdef FOG_HALF
+#ifdef FOG_MSAA
+Texture2DMS<float> SceneDepth : register(t12);
+float DepthOf(int2 p) { return SceneDepth.Load(p, 0); }
+#else
+Texture2D<float> SceneDepth : register(t12);
+float DepthOf(int2 p) { return SceneDepth.Load(int3(p, 0)); }
+#endif
+// The four rays round a pixel, each by how near it is and by how near to the pixel's its end is (depth goes as one over the distance).
+float4 AirOf(int2 pixel) {
+  uint w, h; Air.GetDimensions(w, h);
+  float2 at = pixel*.5; int2 base = int2(at); float2 part = at - base; float own = max(DepthOf(pixel), 1e-7); float4 sum = 0; float all = 0;
+  [unroll] for (uint k = 0; k < 4; k++) {
+    int2 o = int2(k & 1, k >> 1), q = min(base + o, int2(w, h) - 1); float2 s = lerp(1 - part, part, o);
+    float there = max(DepthOf(q*2), 1e-7), apart = abs(there - own)/max(there, own), weight = (s.x*s.y + 1e-3)/(1e-3 + apart*apart*40);
+    sum += Air.Load(int3(q, 0))*weight; all += weight;
+  }
+  return sum/all;
+}
+#else
+float4 AirOf(int2 pixel) { return Air.Load(int3(pixel, 0)); }
+#endif
 float4 MixPS(float4 position : SV_POSITION) : SV_TARGET {
-  int3 pixel = int3(position.xy, 0); float4 air = Air.Load(pixel);
+  int3 pixel = int3(position.xy, 0); float4 air = AirOf(pixel.xy);
   if (air.a < 1e-4 && max(air.r, max(air.g, air.b)) < 1e-6) discard;
   float4 shown = Shown.Load(pixel);
   // What the search for the light misses by falls out, since only the change it makes is drawn.

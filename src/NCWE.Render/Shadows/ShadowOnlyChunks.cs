@@ -5,7 +5,7 @@
 // as a scene part, and its scene pass draws such a part when its material is not one it hides: gi_visible_game_invisible.w2mesh
 // with a standard material, gi_shadowbox.w2mesh untextured (no material), a megabuilding's distant shadow mesh, a player
 // collision floor (read with check_scan's studio_scene at the jungle walkway, Jig-Jig Street and the Arasaka lobby).
-// - Both of Studio's scene loops (DrawOpaqueParallel and DrawBatches) look the batch's mesh up once in
+// - Both of Studio's scene loops (DrawOpaque and DrawBatches) look the batch's mesh up once in
 //   MeshShadowFlags.ShadowOnlyFlags, a table that holds only the meshes with a shadow-only chunk, and skip a part whose chunk is
 //   one. The part's index is its chunk's when its lod mask matches the chunk's (MeshShadowFlags.cs, ShadowChunkMasks).
 // - Only meshes whose flags are read count (the shadow maps ask for their casters, a scan or a list for the others): a mesh not

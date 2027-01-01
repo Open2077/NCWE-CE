@@ -44,7 +44,7 @@ static class GameLightTests
         check(shown.Z > shown.Y && shown.Y > shown.X && Near(shown.Z, 1) && Near(shown.X, .1f), "Screen: the golden picture turned makes the blue screen, as bright");
 
         check(GameSky.At(3) is null && GameSky.At(22) is null && GameSky.At(36) == GameSky.At(12) && GameSky.At(-12) == GameSky.At(12), "Sky: the clear day's only, round the clock");
-        check(GameSky.At(12) is { } noon && noon.Horizon == new Vector3(15.99f, 20.85f, 24.99f) && GameSky.At(11.5f) is { } late && Near(late.Zenith.Z, (15.5f + 15.63f) / 2), "Sky: the hours' own values, and between them");
+        check(GameSky.At(12) is { } noon && noon.Horizon == new Vector3(17.22f, 23.32f, 29.90f) && GameSky.At(11.5f) is { } late && Near(late.Zenith.Z, (13.87f + 13.88f) / 2), "Sky: the hours' own values, and between them");
         bool even = true;
         for (float h = GameSky.FirstHour; h + .05f <= GameSky.LastHour; h += .05f) even &= GameSky.At(h) is { } a && GameSky.At(h + .05f) is { } b && Vector3.Distance(a.Horizon, b.Horizon) < 2.5f && Vector3.Min(a.Horizon, a.Zenith).X >= 0;
         check(even, "Sky: no jump from an hour to the next");

@@ -2947,6 +2947,10 @@
   "Their distance": "Su distancia",
   "The game's lights, sounds and effects": "Luces, sonidos y efectos del juego",
   "The game's doors": "Puertas del juego",
+  "The game's icons": "Los iconos del juego",
+  "Ctrl + Shift + mouse wheel over the view": "Ctrl + Mayús + rueda del ratón sobre la vista",
+  "In metres from the camera. Icons farther than this are hidden; the selected ones always show.": "En metros desde la cámara. Los iconos más lejanos se ocultan; los seleccionados siempre se ven.",
+  "Icons farther than this are hidden; the selected ones always show. Also in the Camera button over the view.": "Los iconos más lejanos se ocultan; los seleccionados siempre se ven. También en el botón Cámara, sobre la vista.",
   "Distance of the game's icons": "Distancia de los iconos del juego",
   "The game's icons (lights, effects, sounds, doors) show within {0:0} m.": "Los iconos del juego (luces, efectos, sonidos, puertas) se muestran a menos de {0:0} m.",
   "Icons of your project's elements show within {0:0} m.": "Los iconos de los elementos de tu proyecto se muestran a menos de {0:0} m.",
@@ -4530,5 +4534,13 @@
   "Closest probe": "Sonda más cercana",
   "Global probe only": "Solo sonda global",
   "This probe only": "Solo esta sonda",
-  "Fill surrounding probes": "Rellenar sondas cercanas"
+  "Fill surrounding probes": "Rellenar sondas cercanas",
+  "Distance of your project's icons": "Distancia de los iconos de tu proyecto",
+  "Your project's icons within": "Iconos de tu proyecto hasta",
+  "The game's icons within": "Iconos del juego hasta",
+  "Icons farther than this are hidden; the selected ones always show. Also Ctrl+Shift+wheel in the 3D view.": "Los iconos más lejanos se ocultan; los seleccionados siempre se muestran. También con Ctrl+Mayús+rueda en la vista 3D.",
+  "The game's lights, effects, sounds and doors. View > Icons turns them on or off.": "Luces, efectos, sonidos y puertas del juego. Ver > Iconos activa o desactiva cada uno.",
+  "Ctrl + Shift + wheel": "Ctrl + Mayús + rueda",
+  "Smooth while moving": "Fluido en movimiento",
+  "While the camera moves, a view too heavy to keep this many frames a second is drawn in fewer pixels. It is sharp again as soon as it stops. 0: always sharp.": "Mientras la cámara se mueve, una vista demasiado pesada para mantener estos fotogramas por segundo se dibuja con menos píxeles. Vuelve a ser nítida en cuanto se detiene. 0: siempre nítida."
 }

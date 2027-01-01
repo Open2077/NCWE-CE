@@ -287,6 +287,7 @@ public sealed partial class MainWindow
         var selection = s.SelectedIds.ToArray();
         var previous = s.SwapIsolation(ids.ToHashSet(StringComparer.Ordinal));
         string status = s.Status;
+        using var whole = NCWE.Render.D3DRenderer.HoldFullView();
         try
         {
             s.Select(null);

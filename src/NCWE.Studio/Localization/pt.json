@@ -4555,5 +4555,18 @@
   "{0} added: size it with the Scale tool (4). The game's plants, litter and debris inside it are left out at export.": "{0} adicionada: ajuste o tamanho com a ferramenta Escala (4). As plantas, o lixo e os detritos do jogo dentro dela ficam de fora no export.",
   "The game's plants, litter and debris (cardboard, newspapers, leaves) standing inside a clearing are left out at export, piece by piece; the rest stays. Works on streets and indoors.": "As plantas, o lixo e os detritos do jogo (papelão, jornais, folhas) dentro de uma limpeza ficam de fora no export, peça por peça; o resto fica. Vale na rua e dentro de prédios.",
   "Add a plant clearing in front of the view": "Adicionar uma limpeza de plantas à frente da vista",
-  "A box of 4 x 4 x 3 m standing where you look: size it over the pieces to take out": "Uma caixa de 4 x 4 x 3 m onde você olha: ajuste o tamanho sobre as peças a tirar"
+  "A box of 4 x 4 x 3 m standing where you look: size it over the pieces to take out": "Uma caixa de 4 x 4 x 3 m onde você olha: ajuste o tamanho sobre as peças a tirar",
+  "The wheel over the view changes the speed, Ctrl+wheel the field of view, Ctrl+Shift+wheel how far your project's icons show.": "A roda sobre a vista muda a velocidade, Ctrl+roda o campo de visão, Ctrl+Shift+roda até onde os ícones do seu projeto aparecem.",
+  "The game's icons": "Os ícones do jogo",
+  "Ctrl + Shift + mouse wheel over the view": "Ctrl + Shift + roda do mouse sobre a vista",
+  "In metres from the camera. Icons farther than this are hidden; the selected ones always show.": "Em metros a partir da câmera. Ícones mais longe que isso ficam escondidos; os selecionados sempre aparecem.",
+  "Icons farther than this are hidden; the selected ones always show. Also in the Camera button over the view.": "Ícones mais longe que isso ficam escondidos; os selecionados sempre aparecem. Também no botão Câmera, em cima da vista.",
+  "Distance of your project's icons": "Distância dos ícones do seu projeto",
+  "Your project's icons within": "Ícones do seu projeto até",
+  "The game's icons within": "Ícones do jogo até",
+  "Icons farther than this are hidden; the selected ones always show. Also Ctrl+Shift+wheel in the 3D view.": "Ícones mais longe que isso ficam ocultos; os selecionados sempre aparecem. Também com Ctrl+Shift+roda na vista 3D.",
+  "The game's lights, effects, sounds and doors. View > Icons turns them on or off.": "Luzes, efeitos, sons e portas do jogo. Exibir > Ícones liga ou desliga cada um.",
+  "Ctrl + Shift + wheel": "Ctrl + Shift + roda",
+  "Smooth while moving": "Fluido em movimento",
+  "While the camera moves, a view too heavy to keep this many frames a second is drawn in fewer pixels. It is sharp again as soon as it stops. 0: always sharp.": "Enquanto a câmera se move, uma vista pesada demais para manter esta taxa de quadros é desenhada com menos pixels. Ela volta a ficar nítida assim que a câmera para. 0: sempre nítida."
 }
