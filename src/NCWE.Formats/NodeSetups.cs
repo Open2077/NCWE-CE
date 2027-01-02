@@ -79,6 +79,7 @@ public static class NodeSetups
             worldFoliageNode => (Stream | Cullable, 1),
             worldAISpotNode => (Stream | Building | Cullable | Peripheral | Enums.ENodeFlags.FLAG_FallbackDrop, 1),
             worldCompiledCommunityAreaNode => (Stream, 1),
+            worldNavigationNode => (Stream | Enums.ENodeFlags.FLAG_2DCheck | Cullable | Enums.ENodeFlags.FLAG_Culling_IsForceCulledAlways, 1),
             worldTriggerAreaNode or worldAmbientAreaNode => (Stream | Building, 255),
             _ => (Stream | Building, 1)
         };

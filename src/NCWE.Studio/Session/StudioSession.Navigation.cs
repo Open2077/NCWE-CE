@@ -17,7 +17,8 @@ namespace NCWE.Studio.Session;
 // walk and drive on, by kind of ground), and the project's navigation zones: boxes that rebuild
 // the mesh from the collision, block it, add a floor or change its kind. A tile follows its zones:
 // whenever they change, the tiles they touch are worked out again in the background and kept in
-// the project (NavTiles); the export writes them in the game's navigation sectors.
+// the project (NavTiles); the export writes them in the game's navigation sectors, or in sectors
+// of the project's own where the game has none.
 internal sealed partial class StudioSession
 {
     public bool ShowNavigation { get; set; }

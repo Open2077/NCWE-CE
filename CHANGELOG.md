@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Navigation where the game has none:** The export now carries the navigation mesh of places built outside the game's world, for people and vehicles. Tiles in a block the game has no navigation in used to be left out with a message. They are now written in navigation sectors of the project's own, listed in its streaming block. Tiles in the game's own navigation are written as before. Tiles with nothing walkable are not written.
+
 ## 1.0.0 — 2026-11-03
 
 NCWE Studio leaves beta with its first stable release for Cyberpunk 2077 2.5. This release includes the complete world editor, Animation Studio, Population workspace, cloud saves, live collaboration and MCP integration, alongside the improvements below.

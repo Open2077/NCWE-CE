@@ -43,7 +43,7 @@ public static class WorldResourceWriter
     public static GeneratedWorld Build(Guid project, IEnumerable<AuthoredPlacement> objects, IReadOnlyDictionary<ulong, ExportMeshInfo> meshes,
         IEnumerable<AuthoredRoadSegment>? roads = null, IEnumerable<(AuthoredElement Element, worldNode? Template, entEntityTemplate? DoorTemplate)>? elements = null,
         IEnumerable<AuthoredCollision>? collisions = null, IReadOnlyDictionary<string, worldNode>? objectTemplates = null,
-        IEnumerable<PreparedNode>? prepared = null, IEnumerable<GeneratedResource>? extraResources = null)
+        IEnumerable<PreparedNode>? prepared = null, IEnumerable<GeneratedResource>? extraResources = null, IReadOnlyCollection<Navigation.NavigationSector>? navigation = null)
     {
         var input = objects.OrderBy(o => o.Id, StringComparer.Ordinal).Select(o => new Entry(o.Id, o.Transform.Position, o, null, Template: objectTemplates?.GetValueOrDefault(o.Id)))
             .Concat((collisions ?? []).OrderBy(c => c.Id, StringComparer.Ordinal).Select(c => new Entry(c.Id, c.Transform.Position, null, null, Collision: c)))
@@ -58,7 +58,7 @@ public static class WorldResourceWriter
             .Concat((elements ?? []).Where(e => e.Element.Properties.Kind == ElementKind.Interior).OrderBy(e => e.Element.Id, StringComparer.Ordinal)
                 .SelectMany(e => InteriorNodes.Create(e.Element)).Select(p => new Entry(p.Id, p.Transform.Position, null, null, Prepared: p)))
             .Concat((prepared ?? []).Select(p => new Entry(p.Id, p.Transform.Position, null, null, Prepared: p))).ToArray();
-        if (project == Guid.Empty || input.Length == 0) throw new InvalidDataException("A custom world requires a project identity and added objects.");
+        if (project == Guid.Empty || input.Length == 0 && navigation is not { Count: > 0 }) throw new InvalidDataException("A custom world requires a project identity and added objects.");
         var resources = new List<GeneratedResource>(); var locations = new List<AuthoredResourceLocation>();
         var referenceHashes = new HashSet<ulong>();
         var block = new worldStreamingBlock(); int sectorNumber = 0;
@@ -168,6 +168,12 @@ public static class WorldResourceWriter
             });
             resources.Add(new(path, new CR2WFile { RootChunk = sector }));
         }
+        // The project's own navigation sectors are written by NavigationExporter: the block streams them in with the rest.
+        foreach (var sector in navigation ?? [])
+            block.Descriptors.Add(new worldStreamingSectorDescriptor {
+                Data = new(sector.Path), Level = Navigation.NavigationExporter.SectorLevel, Category = Enums.worldStreamingSectorCategory.Navigation, NumNodeRanges = 1,
+                StreamingBox = new() { Min = V4(sector.Streaming.Min.X, sector.Streaming.Min.Y, sector.Streaming.Min.Z, 1), Max = V4(sector.Streaming.Max.X, sector.Streaming.Max.Y, sector.Streaming.Max.Z, 1) }
+            });
         resources.Add(new(BlockPath(project), new CR2WFile { RootChunk = block }));
         resources.AddRange(extraResources ?? []);
         return new(BlockPath(project), resources.ToArray(), locations.ToArray());
@@ -262,6 +268,9 @@ public static class WorldResourceWriter
     {
         OodleBootstrap.LoadFromGame(gameDirectory);
         var logger = new ExportLogger(); var expected = new Dictionary<ulong, (GeneratedResource Resource, byte[] Bytes)>();
+        // The project's own navigation sectors come written too (NavigationExporter): those its block lists.
+        var navigation = world.Resources.Select(r => r.File.RootChunk).OfType<worldStreamingBlock>().SelectMany(b => b.Descriptors)
+            .Where(d => d.Category == Enums.worldStreamingSectorCategory.Navigation).Select(d => d.Data.DepotPath.GetResolvedText()).ToHashSet(StringComparer.OrdinalIgnoreCase);
         // Custom meshes and their textures, effects of the VFX library, already written and checked by their cookers.
         foreach (var extra in extraFiles ?? [])
         {
@@ -273,7 +282,7 @@ public static class WorldResourceWriter
                 if (reader.ReadFile(out var parsed) != EFileReadErrorCodes.NoError || parsed?.RootChunk is not (CMesh or CBitmapTexture or CMaterialInstance or CParticleSystem or worldEffect or worldTrafficPersistentResource
                     or worldTrafficPersistentLanePolygonResource or worldTrafficPersistentLaneConnectionsResource or worldTrafficPersistentSpatialResource
                     or worldFoliageCompiledResource or worldStreamingSector or animAnimSet or animAnimGraph or entEntityTemplate)
-                    || parsed.RootChunk is worldStreamingSector sector && !extra.Path.StartsWith(Navigation.GameNavigation.SectorFolder + "navigation_", StringComparison.OrdinalIgnoreCase)
+                    || parsed.RootChunk is worldStreamingSector sector && !extra.Path.StartsWith(Navigation.GameNavigation.SectorFolder + "navigation_", StringComparison.OrdinalIgnoreCase) && !navigation.Contains(extra.Path)
                         && !(extra.Path.Equals(CrowdProfiles.RegistryPath, StringComparison.OrdinalIgnoreCase) && sector.Nodes.Any(n => n.Chunk is worldCommunityRegistryNode)))
                     throw new InvalidDataException("A generated resource is invalid: " + extra.Path);
                 else parsed.Dispose();
@@ -402,11 +411,12 @@ public sealed partial class GameArchiveIndex
         IReadOnlyDictionary<ulong, ExportMeshInfo> meshes, string rawDirectory, string archivePath, CancellationToken cancellation = default,
         IReadOnlyCollection<AuthoredRoadSegment>? roads = null, IReadOnlyCollection<(AuthoredElement Element, worldNode? Template, entEntityTemplate? DoorTemplate)>? elements = null,
         IReadOnlyCollection<AuthoredCollision>? collisions = null, IReadOnlyDictionary<string, worldNode>? objectTemplates = null,
-        IReadOnlyCollection<CustomMeshes.CookedFile>? customFiles = null, IReadOnlyCollection<PreparedNode>? prepared = null, IReadOnlyCollection<GeneratedResource>? extraResources = null)
+        IReadOnlyCollection<CustomMeshes.CookedFile>? customFiles = null, IReadOnlyCollection<PreparedNode>? prepared = null, IReadOnlyCollection<GeneratedResource>? extraResources = null,
+        IReadOnlyCollection<Navigation.NavigationSector>? navigation = null)
     {
         await _worker.WaitAsync(cancellation);
         try { return await Task.Run(() => {
-            var world = WorldResourceWriter.Build(project, objects, meshes, roads, elements, collisions, objectTemplates, prepared, extraResources);
+            var world = WorldResourceWriter.Build(project, objects, meshes, roads, elements, collisions, objectTemplates, prepared, extraResources, navigation);
             try { return WorldResourceWriter.Pack(GameDirectory, world, rawDirectory, archivePath, cancellation, customFiles); }
             finally { foreach (var resource in world.Resources) resource.File.Dispose(); }
         }, cancellation); }
