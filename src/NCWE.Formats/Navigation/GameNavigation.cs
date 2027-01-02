@@ -46,15 +46,17 @@ public static class GameNavigation
     }
 
     // A block of one mesh as the game has it (no part: the game has no navigation there).
-    public static NavBlock Read(GameArchiveIndex index, NavAgent agent, int blockX, int blockY)
+    public static NavBlock Read(GameArchiveIndex index, NavAgent agent, int blockX, int blockY) => Read(index.ReadFile, agent, blockX, blockY);
+
+    // read: a file of the game by its path, null when it has none there.
+    internal static NavBlock Read(Func<string, CR2WFile?> read, NavAgent agent, int blockX, int blockY)
     {
         string resource = ResourcePath(agent, blockX, blockY);
         var parts = ImmutableArray.CreateBuilder<NavBlockPart>();
         var slots = new Dictionary<(int, int), int>();
         foreach (string path in SectorCandidates(blockX, blockY))
         {
-            if (!index.Contains(path)) continue;
-            using var file = index.ReadFile(path);
+            using var file = read(path);
             if (file is null) continue;
             if (Part(file, path, resource, agent, slots) is { } part) parts.Add(part);
         }

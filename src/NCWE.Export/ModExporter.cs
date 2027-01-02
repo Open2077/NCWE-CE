@@ -43,6 +43,7 @@ public static class ModExporter
             .Plan("sources", "Checking the edited game sectors", .3 * project.Sources.Count)
             .Plan("junctions", "Building the road junctions", project.Changes.Roads.Values.Any(r => r.Joins) ? 10 : 0)
             .Plan("terrain", "Shaping the terrain", cells + shaping > 0 ? 3 + 1.5 * (cells + shaping) : clearings > 0 ? 2 : 0)
+            .Plan("navigation", "Writing the navigation", navigation > 0 ? 2 + .3 * navigation : 0)
             .Plan("roads", "Bending the roads", .6 * roads)
             .Plan("elements", "Preparing lights, effects and other elements", .05 * elements)
             .Plan("elevators", "Building the elevators", .6 * elevators)
@@ -54,7 +55,6 @@ public static class ModExporter
             .Plan("meshedit", "Cooking the edited meshes", 3 * project.Changes.Added.Values.Count(a => a.MeshEdit is not null))
             .Plan("materials", "Writing the materials and the meshes wearing them", project.Changes.Added.Values.Count(a => !a.Materials.IsDefaultOrEmpty) * .5 + (project.Changes.Materials?.Count ?? 0) * .5)
             .Plan("traffic", "Writing the traffic lanes", (project.Changes.Traffic?.Count ?? 0) > 0 ? 8 : 0)
-            .Plan("navigation", "Writing the navigation", navigation > 0 ? 2 + .3 * navigation : 0)
             .Plan("archive", "Writing and checking the archive", anything ? 3 + .01 * (project.Changes.Added.Count + elements + 5 * roads) : 0)
             .Plan("finish", "Writing the manifest", .5);
     }
@@ -127,8 +127,18 @@ public static class ModExporter
             // Nothing found to clear: no change to write.
             if (terrain.Deletions.Count == 0) terrain = null;
         }
+        // Navigation: the game's navigation sectors with the tiles the project's zones change, at
+        // their own depot paths, and sectors of the project's own where the game has none.
+        NCWE.Formats.Navigation.NavigationExport? navigation = null;
+        if (project.Changes.NavTiles is { Count: > 0 } navTiles)
+        {
+            tracker.Begin("navigation");
+            progress?.Report($"Writing the navigation ({navTiles.Count} tiles)...");
+            navigation = await Task.Run(() => NCWE.Formats.Navigation.NavigationExporter.Build(index, project.Id, navTiles, cancellation), cancellation);
+            foreach (string skipped in navigation.Skipped) progress?.Report("Navigation: " + skipped);
+        }
         int terrainNodes = terrain?.Nodes.Count ?? 0;
-        string? block = project.Changes.Added.Count == 0 && project.Changes.Roads.Count == 0 && gameElements.Length == 0 && project.Changes.Collisions.Count == 0 && elevators.Length == 0 && terrainNodes == 0 ? null : WorldResourceWriter.BlockPath(project.Id);
+        string? block = project.Changes.Added.Count == 0 && project.Changes.Roads.Count == 0 && gameElements.Length == 0 && project.Changes.Collisions.Count == 0 && elevators.Length == 0 && terrainNodes == 0 && navigation is not { Sectors.Count: > 0 } ? null : WorldResourceWriter.BlockPath(project.Id);
         // Elevators and security areas: the device graph and the devices' states are merged into the world's.
         string? texts = elevators.Length == 0 ? null : ElevatorNodes.TextsPath(project.Id);
         bool securityAreas = gameElements.Any(e => e.Properties.Zone is { Kind: ZoneKind.Security });
@@ -387,17 +397,7 @@ public static class ModExporter
             var (trafficFiles, summary) = await Task.Run(() => TrafficExporter.Build(index, resolvedLanes), cancellation);
             customFiles.AddRange(trafficFiles); traffic = summary;
         }
-        // Navigation: the game's navigation sectors with the tiles the project's zones change, at
-        // their own depot paths.
-        NCWE.Formats.Navigation.NavigationExport? navigation = null;
-        if (project.Changes.NavTiles is { Count: > 0 } navTiles)
-        {
-            tracker.Begin("navigation");
-            progress?.Report($"Writing the navigation ({navTiles.Count} tiles)...");
-            navigation = await Task.Run(() => NCWE.Formats.Navigation.NavigationExporter.Build(index, navTiles, cancellation), cancellation);
-            customFiles.AddRange(navigation.Files);
-            foreach (string skipped in navigation.Skipped) progress?.Report("Navigation: " + skipped);
-        }
+        if (navigation is not null) customFiles.AddRange(navigation.Files);
         cancellation.ThrowIfCancellationRequested();
         // Each export is a new package. Failed generations stay marked partial and
         // cannot be installed (a cancelled one is removed); publishing is one same-volume
@@ -423,7 +423,7 @@ public static class ModExporter
                 progress?.Report("Writing and checking custom sectors and archive...");
                 packed = await index.PackAuthoredWorldAsync(project.Id, exported, meshes,
                     Path.Combine(working, "generated"), Path.Combine(modDirectory, modName + ".archive"), cancellation, segments, elements,
-                    collisions.ToArray(), objectTemplates, customFiles, prepared, deviceResources);
+                    collisions.ToArray(), objectTemplates, customFiles, prepared, deviceResources, navigation?.Sectors);
             }
             else if (customFiles.Count > 0)
             {
@@ -460,7 +460,7 @@ public static class ModExporter
                  elevators.Length == 0 ? "No elevator." : $"Elevators ({elevators.Length}): a lift (LiftDevice) per elevator, a call panel and a landing door per floor, floor markers and invisible shaft walls; their device graph and the lift's and call panels' states are merged into the world's .devices and .psrep (ArchiveXL resource patches, 1.20 or later); floor names are localization entries (every language). In-game check pending.",
                  terrain is null ? "The terrain is the game's." : terrain.Summary.Cells == 0 ? $"Plant clearings: {terrain.Summary.PlantsRemoved} game plants are left out ({terrain.Summary.PlantNodes} plant nodes replaced: deleted from their sector, a copy without those plants added). The terrain is the game's." : $"Terrain: {terrain.Summary.Cells} cells edited ({terrain.Summary.SculptedCells} sculpted, {terrain.Summary.PaintedCells} painted, {terrain.Summary.CutCells} cut open). Each edited cell's mesh replaces the game's own file (another mod replacing the same cells conflicts); {terrain.Summary.Collisions} collision height fields are replaced (deleted from their sector, an edited copy added){(terrain.Summary.CellsWithoutCollision > 0 ? $", {terrain.Summary.CellsWithoutCollision} cells had none to replace" : "")}; {terrain.Summary.Proxies} distant terrain meshes (seen beyond ~360 m) follow the heights and paint (holes stay closed there); {terrain.Summary.PlantsMoved} plants follow the ground and {terrain.Summary.PlantsRemoved} are removed (in holes or cleared) ({terrain.Summary.PlantNodes} plant nodes replaced). Objects on the ground follow it when you sculpt (they are edits of the project). Navigation (NPC and vehicle paths) is not regenerated.",
                  traffic is null ? "Traffic lanes are the game's." : $"Traffic lanes: {traffic.Edited} edited, {traffic.Deleted} disabled, {traffic.Created} drawn ({traffic.Total} in all). The archive replaces the game's traffic files (all.traffic_persistent, all.lane_polygons, all.lane_connections, all.spatial_representation): another mod replacing them conflicts. Traffic collisions are not regenerated.",
-                 navigation is null ? "Navigation (where characters and vehicles find their way) is the game's: nothing is rebuilt around what the project adds, moves or removes." : $"Navigation: {navigation.Tiles + navigation.Added} tiles of the game's navigation mesh follow the project's navigation zones ({navigation.Added} new, {navigation.Removed} emptied), in {navigation.Files.Count} navigation sectors written whole at their own depot paths (another mod replacing the same sectors conflicts). Outside the zones the mesh is the game's. Links between two places (doors, ladders, jumps) are the game's own.{(navigation.Skipped.Count == 0 ? "" : " Left out: " + string.Join("; ", navigation.Skipped) + ".")}"],
+                 NavigationNote(navigation)],
                 project.Changes.Roads.Count, segments.Count, project.Changes.Roads.Values.Sum(r => r.Replaces.Length),
                 gameElements.Length, gameElements.Sum(e => e.Replaces.Length), junctions.Plan.Junctions.Length);
             File.WriteAllText(Path.Combine(working, "manifest.json"), JsonSerializer.Serialize(manifest, ProjectStorage.JsonOptions));
@@ -472,6 +472,15 @@ public static class ModExporter
             tracker.Next("Export ready: " + destination);
             return new(destination, Path.Combine(destination, "manifest.json"), manifest);
         }
+    }
+
+    private static string NavigationNote(NCWE.Formats.Navigation.NavigationExport? navigation)
+    {
+        if (navigation is null) return "Navigation (where characters and vehicles find their way) is the game's: nothing is rebuilt around what the project adds, moves or removes.";
+        int own = navigation.Sectors.Count, game = navigation.Files.Count - own;
+        string changed = own > 0 && game == 0 ? "" : $" {navigation.Tiles + navigation.Added} tiles of the game's navigation mesh follow the project's navigation zones ({navigation.Added} new, {navigation.Removed} emptied), in {game} navigation sectors written whole at their own depot paths (another mod replacing the same sectors conflicts). Outside the zones the mesh is the game's.";
+        string added = own == 0 ? "" : $" {navigation.Sectors.Sum(s => s.Tiles)} tiles lie where the game has no navigation: this archive has navigation sectors of its own for them ({own}; another mod with navigation at the same place conflicts).";
+        return $"Navigation:{changed}{added} Links between two places (doors, ladders, jumps) are the game's own.{(navigation.Skipped.Count == 0 ? "" : " Left out: " + string.Join("; ", navigation.Skipped) + ".")}";
     }
 
     public static string HashFile(string path)

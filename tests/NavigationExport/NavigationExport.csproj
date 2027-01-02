@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/NCWE.Formats/NCWE.Formats.csproj" />
+    <!-- Its content: WolvenKit's own Kraken, which compresses a sector's buffers without the game's Oodle. -->
+    <PackageReference Include="WolvenKit.Core" Version="9.1.1-ncwe25.2" />
+  </ItemGroup>
+</Project>
